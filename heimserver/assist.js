@@ -200,7 +200,7 @@ async function orsMatrix(from, tos) {
   const dr = dayRec(); if (dr.ors >= ST.cfg.orsLimit) return null;
   dr.ors++; save();
   try {
-    const r = await fetch("https://api.heigit.org/openrouteservice/v2/matrix/driving-car", {
+    const r = await fetch(`https://api.heigit.org/openrouteservice/v2/matrix/${tempoLkw() ? "driving-hgv" : "driving-car"}`, { // Fahrzeit-Tempo laut Fahrzeugprofil
       method: "POST", headers: { Authorization: k, "Content-Type": "application/json", "User-Agent": UA },
       body: JSON.stringify({ locations: [[from.lon, from.lat], ...tos.map(t => [t.lon, t.lat])], sources: [0], destinations: tos.map((_, i) => i + 1), metrics: ["distance", "duration"] }),
       signal: AbortSignal.timeout(25000),
@@ -556,7 +556,7 @@ async function stars(items) {
 /* ---------------- Funktion 5: Fahrzeugprofil (gilt für alle Reisen, beide Handys) ---------------- */
 const FZ_FILE = path.join(DIR, "fahrzeug.json");
 const FZ_FIELDS = { art: 60, marke: 60, modell: 60, kennzeichen: 20, zulassung: 40, laenge: "n", breite: "n", hoehe: "n", gewicht: "n", kraftstoff: 20, abgasnorm: 20,
-  tank: "n", verbrauch: "n", frischwasser: "n", grauwasser: "n", personen: "n", namen: 80, besuch: "n", wasserTage: "n", einkaufTage: "n", duscheTage: "n" };
+  tank: "n", verbrauch: "n", frischwasser: "n", grauwasser: "n", personen: "n", namen: 80, besuch: "n", wasserTage: "n", einkaufTage: "n", duscheTage: "n", tempo: 10 };
 function fzGet() { return readJsonFile(FZ_FILE, null) || { upd: 0 }; }
 function fzPut(b) {
   const o = { upd: Date.now() };
@@ -612,7 +612,11 @@ async function routeCheck(b) {
   const steig = Math.max(0, ...((ex.steepness && ex.steepness.summary) || []).map(s => Math.abs(s.value)));
   const STEIG = ["unter 1 %", "1–3 %", "4–6 %", "7–9 %", "10–15 %", "über 16 %"];
   const wc = ((ex.waycategory && ex.waycategory.summary) || []).reduce((a, s) => a | s.value, 0);
-  const out = { km: Math.round((sum.distance || 0) / 100) / 10, min: Math.round((sum.duration || 0) / 60), steigung: steig >= 3 ? STEIG[steig] : null, faehre: !!(wc & 8), furt: !!(wc & 16), quelle: "openrouteservice + OpenStreetMap", abruf: ymd() };
+  const out = { km: Math.round((sum.distance || 0) / 100) / 10, min: Math.round((sum.duration || 0) / 60), steigung: steig >= 3 ? STEIG[steig] : null, faehre: !!(wc & 8), furt: !!(wc & 16), quelle: "openrouteservice + OpenStreetMap", abruf: ymd(),
+    massen: f.mitMassen || null, massenFehler: !!f.massenFehler };
+  // Fahrzeit in beiden Tempi: Route mit Maßen läuft mit Lkw-Tempo, dazu die Pkw-Zeit derselben Strecke
+  if (f.mitMassen) { out.minLkw = out.min; try { const fc = await orsDirections(pts, [], false); out.minPkw = Math.round((fc.properties.summary.duration || 0) / 60); } catch (e) { out.minPkw = null; } out.min = tempoLkw() || out.minPkw == null ? out.minLkw : out.minPkw; }
+  out.tempo = tempoLkw() ? "lkw" : "pkw";
   try { const laender = await routeCountries(ex, line); out.laender = laender.map(l => ({ cc: l.cc, name: l.name, km: Math.round(l.km) })); out.maut = routeTolls(ex, line, laender); } catch (e) { out.laender = null; out.maut = null; }
   // Grenzen und Single-Track entlang der Strecke aus OpenStreetMap (soweit eingetragen)
   const step = Math.max(1, Math.ceil(line.length / 140));
@@ -673,15 +677,25 @@ function routeTolls(ex, line, countries) {
     return { cc: c.cc || "", km: Math.round(t.km * 10) / 10, lat: line[t.von][1], lon: line[t.von][0], lat2: line[t.bis][1], lon2: line[t.bis][0] };
   });
 }
-async function orsDirections(pts, extras) {
+// Fahrzeugmaße für die Route: openrouteservice-Profil „driving-hgv“ mit Höhe/Breite/Länge/Gewicht (Fahrzeugart „goods“ = Lieferwagen bis 3,5 t)
+function fzMasse() { const f = fzGet(), R = {}; if (f.hoehe) R.height = f.hoehe; if (f.breite) R.width = f.breite; if (f.laenge) R.length = f.laenge; if (f.gewicht) R.weight = Math.round(f.gewicht / 100) / 10; return Object.keys(R).length ? R : null; }
+const tempoLkw = () => fzGet().tempo === "lkw";
+async function orsDirections(pts, extras, mitMassen = true) {
   const k = keys().ors; if (!k) return null;
   const dr = dayRec(); if (dr.ors >= ST.cfg.orsLimit) throw httpErr(429, "Tageslimit für Fahrzeit-Abfragen erreicht.");
   dr.ors++; save();
-  const r = await fetch("https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson", { method: "POST", signal: AbortSignal.timeout(45000),
-    headers: { Authorization: k, "Content-Type": "application/json", "User-Agent": UA }, body: JSON.stringify({ coordinates: pts, extra_info: extras, instructions: false }) });
-  if (!r.ok) { const t = (await r.text()).slice(0, 300); log("ors route", r.status, t); throw httpErr(502, /routable point/i.test(t) ? "Ein Punkt liegt zu weit von einer Straße entfernt." : "Die Route konnte nicht berechnet werden."); }
+  const R = mitMassen ? fzMasse() : null;
+  const body = { coordinates: pts, extra_info: extras, instructions: false };
+  if (R) body.options = { vehicle_type: "goods", profile_params: { restrictions: R } };
+  const r = await fetch(`https://api.heigit.org/openrouteservice/v2/directions/${R ? "driving-hgv" : "driving-car"}/geojson`, { method: "POST", signal: AbortSignal.timeout(45000),
+    headers: { Authorization: k, "Content-Type": "application/json", "User-Agent": UA }, body: JSON.stringify(body) });
+  if (!r.ok) {
+    const t = (await r.text()).slice(0, 300); log("ors route", r.status, t);
+    if (R && /"code":\s*2009|could not be found/i.test(t)) { const f = await orsDirections(pts, extras, false); f.massenFehler = true; return f; } // mit den Maßen keine Route → Pkw-Route zeigen, aber warnen
+    throw httpErr(502, /routable point/i.test(t) ? "Ein Punkt liegt zu weit von einer Straße entfernt." : "Die Route konnte nicht berechnet werden.");
+  }
   const g = await r.json(), f = (g.features || [])[0]; if (!f) throw httpErr(502, "Keine Route gefunden.");
-  return f;
+  f.mitMassen = R; return f;
 }
 // ganze Grobroute: mehrere Teilstrecken (bei Fähren unterbrochen), je Teilstrecke Länder und Mautstrecken
 async function korridor(b) {
@@ -694,7 +708,7 @@ async function korridor(b) {
     try {
       const f = await orsDirections(segs[i], ["tollways", "countryinfo"]), line = f.geometry.coordinates, ex = f.properties.extras || {}, sum = f.properties.summary || {};
       const laender = await routeCountries(ex, line);
-      out.push({ i, km: Math.round((sum.distance || 0) / 1000), min: Math.round((sum.duration || 0) / 60), laender: laender.map(l => ({ cc: l.cc, name: l.name, km: Math.round(l.km) })), maut: routeTolls(ex, line, laender) });
+      out.push({ i, km: Math.round((sum.distance || 0) / 1000), min: Math.round((sum.duration || 0) / 60), laender: laender.map(l => ({ cc: l.cc, name: l.name, km: Math.round(l.km) })), maut: routeTolls(ex, line, laender), massen: f.mitMassen || null, massenFehler: !!f.massenFehler });
     } catch (e) { out.push({ i, error: e.message }); }
   }
   return { segs: out, quelle: "openrouteservice + OpenStreetMap", abruf: ymd() };

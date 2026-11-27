@@ -91,7 +91,7 @@ const ASSIST = (() => {
     return `<span class="mut">${label || (it.ki ? "nicht gefunden" : "nicht geprüft")}</span>`;
   }
   function distHTML(it, von) {
-    if (it.fahrt) return `${num(it.fahrt.km, 1)} km · 🚗 ${fmtMin(it.fahrt.min)} ${von} <span class="asrc">(openrouteservice, Pkw-Rechnung, ${fmtDate(it.fahrt.abruf)})</span>`;
+    if (it.fahrt) return `${num(it.fahrt.km, 1)} km · 🚗 ${fmtMin(it.fahrt.min)} ${von} <span class="asrc">(openrouteservice, ${fz().tempo === "lkw" ? "Lkw-Tempo" : "Pkw-Tempo"}, ${fmtDate(it.fahrt.abruf)})</span>`;
     return `Luftlinie ${num(it.luft, 1)} km ${von} · <span class="mut">Fahrzeit unbekannt</span>`;
   }
   function starHTML(it) {
@@ -181,7 +181,7 @@ const ASSIST = (() => {
       ${uzHTML(uzCheck(set.center.name, set.center.cc), set.center.name)}
       ${sights ? "" : marktHTML(set)}${chips}${items.map(it => sights ? sightCard(it, set) : spotCard(it, set)).join("") || '<div class="card mut">Keine Vorschläge in dieser Rubrik.</div>'}
       ${set.ende ? `<div class="mut small" style="text-align:center;margin:8px 0">Keine weiteren passenden Vorschläge gefunden.</div>` : `<button class="btn big sec" data-act="asMore" data-a="${set.id}" ${A.busy ? "disabled" : ""}>${A.busy ? "⏳ lädt …" : "＋ Weitere laden"}</button>`}
-      <div class="mut small" style="margin-top:12px">Daten: © OpenStreetMap-Mitwirkende (ODbL), ersatzweise Wikipedia/Wikidata · Fahrzeiten: openrouteservice (wie für einen Pkw) · Sterne: Google Maps, nur mit Netz (dürfen nicht gespeichert werden) · Recherche: KI mit Websuche – jede Angabe mit Quelle und Abrufdatum.</div>`;
+      <div class="mut small" style="margin-top:12px">Daten: © OpenStreetMap-Mitwirkende (ODbL), ersatzweise Wikipedia/Wikidata · Fahrzeiten: openrouteservice (Tempo laut Fahrzeugprofil) · Sterne: Google Maps, nur mit Netz (dürfen nicht gespeichert werden) · Recherche: KI mit Websuche – jede Angabe mit Quelle und Abrufdatum.</div>`;
   }
   function dayOptions(sel) { return days().map(d => `<option value="${d}" ${d === sel ? "selected" : ""}>${fmtDay(d, { weekday: "short", day: "numeric", month: "short" })}</option>`).join(""); }
   function linksHTML(it, extra = "") {
@@ -430,7 +430,7 @@ const ASSIST = (() => {
   A.arr = {};
   function lastPos() { const tp = S.track.filter(p => !p.stop && Date.now() - p.t < 3 * 3600e3); return tp.length ? tp[tp.length - 1] : null; }
   async function legTimes(pts) {
-    const key = "legs_" + pts.map(p => (+p.lat).toFixed(4) + "," + (+p.lon).toFixed(4)).join(";");
+    const key = "legs_" + (fz().tempo === "lkw" ? "lkw_" : "") + pts.map(p => (+p.lat).toFixed(4) + "," + (+p.lon).toFixed(4)).join(";");
     const hit = await ADB.get("kv", key).catch(() => null); if (hit) return hit.v;
     const r = await call("times", { pts });
     if (r.off) return null;
@@ -443,13 +443,15 @@ const ASSIST = (() => {
     const s = spotP.spot, bis = s.rezeption_bis, isToday = d === today();
     const sights = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del && !(isToday && p.done)).sort((a, b) => (a.t || a.upd || 0) - (b.t || b.upd || 0));
     const prev = S.plan.find(p => p.k === "buch" && p.spot && p.d === prevDay(d) && !p.del);
-    let start = isToday ? lastPos() : null; if (!start && prev) start = prev.spot; if (!start) { const e = entryOf(d); if (e && e.pl && e.pl.lat != null) start = e.pl; }
+    const an = ferryAn(d);
+    let start = isToday ? lastPos() : null; if (!start && prev) start = prev.spot; if (!start && an) start = an.ziel; if (!start) { const e = entryOf(d); if (e && e.pl && e.pl.lat != null) start = e.pl; }
     const base = { planId: spotP.id, name: s.name, bis, d };
     if (!start) return { ...base, state: "unknown", why: "Startpunkt unbekannt (kein Platz für die Nacht davor eingetragen)" };
     let legs; try { legs = await legTimes([start, ...sights, s]); } catch (e) { return { ...base, state: "unknown", why: e.message }; }
     if (!legs || legs.some(x => !x)) return { ...base, state: "unknown", why: "Fahrzeit unbekannt (Fahrzeitdienst nicht eingerichtet oder Strecke nicht berechenbar)" };
     const f = fz(), visit = Math.max(0, +f.besuch || 0);
     let t0 = toMin(LS.get(`rt_as_abf_${S.trip.id}_${d}`, "09:30")) || 570;
+    if (an && start === an.ziel && toMin(an.ankunftZeit) != null) t0 = Math.max(t0, toMin(an.ankunftZeit) + 30); // nach der Fähre: Ankunft + 30 Min zum Ausschiffen
     if (isToday) { const n = new Date(); t0 = Math.max(t0, n.getHours() * 60 + n.getMinutes()); }
     const drive = legs.reduce((a, x) => a + x.min, 0), at = t0 + drive + visit * sights.length;
     const res = { ...base, at, drive, n: sights.length, visit };
@@ -468,10 +470,11 @@ const ASSIST = (() => {
     const has = S.plan.some(p => p.k === "buch" && p.spot && p.d === d && !p.del), fs = ferryOn(d), sec = sectionOn(d);
     let h = sec ? `<div class="small mut" style="margin-top:6px">📍 Gebiet: ${esc(sec.ti)}</div>` : "";
     for (const f of fs) h += `<div class="aline">⛴️ <b>${esc(f.strecke || f.ti)}</b> ${esc(f.zeit || "")} <span class="akat">fix</span>${(f.tk || []).length ? ` <button class="btn sm" data-act="asShowTk" data-a="${f.id}">🎫</button>` : ""}<div id="asFD_${f.id}" class="small"></div></div>`;
+    const an = ferryAn(d); if (an && an.d !== d) h += `<div class="aline">⛴️ Ankunft mit ${esc(an.strecke || "der Fähre")} in <b>${esc(an.ziel.name)}</b>${an.ankunftZeit ? " um " + esc(an.ankunftZeit) : ""} – von dort geht es weiter.</div>`;
     if (has || fs.length) h += `<div class="row small" style="margin-top:8px"><span class="mut">Abfahrt</span><input type="time" data-asabf="${d}" value="${esc(LS.get(`rt_as_abf_${S.trip.id}_${d}`, "09:30"))}"></div>`;
     if (has) h += `<div id="asArr_${d}">${arrHTML(A.arr[d]) || '<div class="aline mut">🕐 Ankunft wird berechnet …</div>'}</div>`;
     h += `<div id="asWx_${d}" class="small"></div>`;
-    if (has || fs.length || S.plan.some(p => p.k === "ort" && p.d === d && p.lat != null && !p.del)) h += `<div style="margin-top:6px"><button class="btn sm sec" data-act="asRC" data-a="${d}">🛣️ Route prüfen</button><div id="asRC_${d}" class="small"></div></div>`;
+    if (has || fs.length || (an && an.d !== d) || S.plan.some(p => p.k === "ort" && p.d === d && p.lat != null && !p.del)) h += `<div style="margin-top:6px"><button class="btn sm sec" data-act="asRC" data-a="${d}">🛣️ Route prüfen</button><div id="asRC_${d}" class="small"></div></div>`;
     return h;
   }
   async function fillArrivals(list) {
@@ -604,7 +607,9 @@ const ASSIST = (() => {
       <div class="card"><h3>Fahrzeug</h3><div class="row">${inp("art", "Art", "Kastenwagen")}</div><div class="row">${inp("marke", "Marke", "z. B. Ford")}${inp("modell", "Modell", "z. B. Transit Custom")}</div>
         <div class="row">${inp("kennzeichen", "Kennzeichen", "")}${inp("zulassung", "Zulassungsland", "z. B. Österreich")}</div></div>
       <div class="card"><h3>Maße mit Anbauten</h3><div class="row">${inp("laenge", "Länge (m)", "5,99", "number")}${inp("breite", "Breite (m, mit Spiegeln)", "2,30", "number")}</div>
-        <div class="row">${inp("hoehe", "Höhe (m)", "2,54", "number")}${inp("gewicht", "Zul. Gesamtgewicht (kg)", "3500", "number")}</div></div>
+        <div class="row">${inp("hoehe", "Höhe (m)", "2,54", "number")}${inp("gewicht", "Zul. Gesamtgewicht (kg)", "3500", "number")}</div>
+        <div class="mut small" style="margin-top:6px">Routen werden mit diesen Maßen gerechnet: Strecken mit zu niedrigen Brücken, zu schmalen oder zu schwachen Stellen (soweit in OpenStreetMap eingetragen) werden gemieden.</div>
+        <label>Fahrzeit rechnen</label><select data-fzf="tempo"><option value="pkw" ${f.tempo !== "lkw" ? "selected" : ""}>wie ein Pkw (Standard)</option><option value="lkw" ${f.tempo === "lkw" ? "selected" : ""}>vorsichtig wie ein Lkw (ca. 80 km/h, deutlich langsamer)</option></select></div>
       <div class="card"><h3>Antrieb</h3><div class="row">${sel("kraftstoff", "Kraftstoff", ["Diesel", "Benzin", "Elektro", "Hybrid", "Gas"])}${sel("abgasnorm", "Abgasnorm", ["Euro 3", "Euro 4", "Euro 5", "Euro 6", "Euro 6c", "Euro 6d", "Euro 6d-TEMP", "Euro 6e"])}</div>
         <div class="row">${inp("tank", "Tank (l)", "70", "number")}${inp("verbrauch", "Verbrauch (l/100 km)", "9", "number")}</div></div>
       <div class="card"><h3>Wasser und Versorgung</h3><div class="row">${inp("frischwasser", "Frischwasser (l)", "22", "number")}${inp("grauwasser", "Abwasser (l)", "15", "number")}</div>
@@ -671,6 +676,7 @@ const ASSIST = (() => {
   /* ---------- Funktion 8: Fähren und Ticket-Ablage ---------- */
   const ferries = () => S.plan.filter(p => p.k === "buch" && p.typ === "faehre" && !p.del).sort((a, b) => (a.d || "").localeCompare(b.d || "") || (a.zeit || "").localeCompare(b.zeit || ""));
   const ferryOn = d => ferries().filter(f => f.d === d);
+  const ferryAn = d => ferries().find(f => f.ziel && f.ziel.lat != null && (f.ankunftD || f.d) === d); // Fähre, die an diesem Tag ankommt (mit Ankunftshafen)
   function buchHTML() {
     const fs = ferries();
     return `<div class="card"><h3>⛴️ Fähren</h3>${fs.map(f => `<div class="it" style="align-items:flex-start"><div class="grow"><b>${esc(f.strecke || f.ti)}</b>
@@ -683,13 +689,16 @@ const ASSIST = (() => {
   async function mountBuch() { ensureTickets(); for (const f of ferries()) { const el = document.getElementById("asF_" + f.id); if (!el) continue; const r = await ferryCheck(f).catch(() => null); const e2 = document.getElementById("asF_" + f.id); if (e2) e2.innerHTML = ferryHTML(r); } }
   function ferrySheet(id) {
     const f = id ? S.plan.find(p => p.id === id) : { checkin: 30, puffer: 15 }, v = fz();
-    A._ferry = { hafen: f.hafen || null, start: f.start || null, id: id || null };
+    A._ferry = { hafen: f.hafen || null, start: f.start || null, ziel: f.ziel || null, id: id || null };
     const copy = (label, val) => val ? `<div class="row small" style="margin-top:4px"><span class="grow">${label}: <b>${esc(val)}</b></span><button class="btn sm sec" data-act="asCopyTxt" data-a="${esc(val)}">📋</button></div>` : "";
     openSheet(id ? "⛴️ Fähre bearbeiten" : "⛴️ Fähre eintragen", `<div class="card">
       <label>Strecke</label><input id="asFS" value="${esc(f.strecke || "")}" placeholder="z. B. Uig → Tarbert">
       <label>Fährgesellschaft</label><input id="asFB" value="${esc(f.betreiber || "")}" placeholder="z. B. CalMac">
       <div class="row"><div class="grow"><label>Datum</label><input id="asFD" type="date" value="${esc(f.d || "")}"></div><div><label>Abfahrt</label><input id="asFZ" type="time" style="width:130px;min-height:46px" value="${esc(f.zeit || "")}"></div></div>
       <label>Abfahrtshafen</label><div class="row"><input class="grow" id="asFH" value="${esc(f.hafen ? f.hafen.name : "")}" placeholder="z. B. Uig"><button class="btn sm" data-act="asFHafen">Suchen</button></div><div id="asFHR" class="list"></div>
+      <label>Ankunftshafen</label><div class="row"><input class="grow" id="asFAz" value="${esc(f.ziel ? f.ziel.name : "")}" placeholder="z. B. Hull"><button class="btn sm" data-act="asFZiel">Suchen</button></div><div id="asFAzR" class="list"></div>
+      <div class="row"><div class="grow"><label>Ankunft am</label><input id="asFAd" type="date" value="${esc(f.ankunftD || "")}"></div><div><label>um</label><input id="asFAt" type="time" style="width:130px;min-height:46px" value="${esc(f.ankunftZeit || "")}"></div></div>
+      <div class="mut small">Damit prüft die App auch die Strecke nach der Fähre (Länder, Maut, Engstellen) und rechnet die Ankunft am nächsten Platz ab dem Hafen. Nachtfähre: Ankunftstag ist der nächste Tag.</div>
       <label>Losfahren von (optional)</label><div class="row"><input class="grow" id="asFSt" value="${esc(f.start ? f.start.name : "")}" placeholder="z. B. Venlo"><button class="btn sm" data-act="asFStart">Suchen</button></div><div id="asFStR" class="list"></div>
       <div class="mut small">Für „spätestens losfahren“. Leer lassen, wenn ein Übernachtungsplatz für die Nacht davor eingetragen ist.</div>
       <div class="row"><div class="grow"><label>Check-in-Frist (Min vorher)</label><input id="asFC" type="number" inputmode="numeric" value="${esc(f.checkin ?? 30)}"></div><div class="grow"><label>Puffer (Min)</label><input id="asFP" type="number" inputmode="numeric" value="${esc(f.puffer ?? 15)}"></div></div>
@@ -706,6 +715,7 @@ const ASSIST = (() => {
     const strecke = g("asFS"), d = g("asFD"), zeit = g("asFZ");
     if (!strecke || !d || !zeit) return toast("Strecke, Datum und Abfahrt bitte ausfüllen");
     const o = { strecke, betreiber: g("asFB"), d, zeit, hafen: A._ferry.hafen && A._ferry.hafen.name === g("asFH") ? A._ferry.hafen : (g("asFH") ? { name: g("asFH") } : null),
+      ziel: A._ferry.ziel && A._ferry.ziel.name === g("asFAz") && A._ferry.ziel.lat != null ? A._ferry.ziel : (g("asFAz") ? { name: g("asFAz") } : null), ankunftD: g("asFAd") || "", ankunftZeit: g("asFAt") || "",
       start: A._ferry.start && A._ferry.start.name === g("asFSt") && A._ferry.start.lat != null ? A._ferry.start : null,
       checkin: Math.max(0, +g("asFC") || 0), puffer: Math.max(0, +g("asFP") || 0), preis: g("asFPr"), nr: g("asFN"), url: /^https?:\/\//.test(g("asFU")) ? g("asFU") : "" };
     o.ti = "⛴️ " + strecke + " " + zeit; o.note = [o.betreiber, o.checkin ? `Check-in ${o.checkin} Min vorher` : "", o.nr ? "Nr. " + o.nr : "", o.preis].filter(Boolean).join(" · ");
@@ -831,7 +841,7 @@ const ASSIST = (() => {
     }
     return `<div class="card"><h3>🗺️ Grobroute</h3>
       ${ev.map(e => e.s ? `<div class="it"><div class="grow" data-act="asSec" data-a="${e.s.id}" style="cursor:pointer"><b>📍 ${esc(e.s.ti)}</b><div class="mut small">${fmtShort(e.s.von)} – ${fmtShort(e.s.bis)} · ${diffDays(e.s.von, e.s.bis) + 1} Tage${e.s.note ? " · " + esc(e.s.note) : ""}</div></div><span class="aschev" data-act="asSec" data-a="${e.s.id}">›</span></div>`
-        : `<div class="it"><div class="grow"><b>⛴️ ${esc(e.f.strecke || e.f.ti)}</b> <span class="akat">fix</span><div class="mut small">${fmtDay(e.f.d, { weekday: "short", day: "numeric", month: "short" })} · ${esc(e.f.zeit || "")}${e.f.hafen ? " · ab " + esc(e.f.hafen.name) : ""}</div><div id="asR_${e.f.id}" class="small mut"></div></div></div>`).join("") || '<div class="mut small">Teil die Reise in Gebiete mit Zeitraum ein (z. B. „Isle of Skye, 3 Tage“). Fähren aus „Buchung“ erscheinen hier als feste Termine.</div>'}
+        : `<div class="it"><div class="grow"><b>⛴️ ${esc(e.f.strecke || e.f.ti)}</b> <span class="akat">fix</span><div class="mut small">${fmtDay(e.f.d, { weekday: "short", day: "numeric", month: "short" })} · ${esc(e.f.zeit || "")}${e.f.hafen ? " · ab " + esc(e.f.hafen.name) : ""}${e.f.ziel ? " → " + esc(e.f.ziel.name) + (e.f.ankunftZeit ? " an " + (e.f.ankunftD && e.f.ankunftD !== e.f.d ? fmtShort(e.f.ankunftD) + " " : "") + esc(e.f.ankunftZeit) : "") : ""}</div><div id="asR_${e.f.id}" class="small mut"></div></div></div>`).join("") || '<div class="mut small">Teil die Reise in Gebiete mit Zeitraum ein (z. B. „Isle of Skye, 3 Tage“). Fähren aus „Buchung“ erscheinen hier als feste Termine.</div>'}
       ${gaps.length && (sec.length || fs.length) ? `<div style="margin-top:8px">${gaps.join("")}</div>` : ""}
       <div class="row" style="margin-top:8px"><button class="btn sec" data-act="asSec">＋ Abschnitt (Gebiet)</button><button class="btn sec" data-act="asKor">🌍 Länder &amp; Maut prüfen</button></div>
       ${korHTML()}${vignWarnings()}</div>`;
@@ -938,18 +948,21 @@ const ASSIST = (() => {
     const sights = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del).sort((a, b) => (a.t || a.upd || 0) - (b.t || b.upd || 0));
     const fs = ferryOn(d).filter(f => f.hafen && f.hafen.lat != null);
     let start = d === today() ? lastPos() : null; if (!start && prev) start = prev.spot;
-    const pts = [start, ...sights, ...fs.map(f => f.hafen), spotP && spotP.spot].filter(Boolean);
+    const an = ferryAn(d); if (!start && an && !fs.includes(an)) start = an.ziel; // Ankunftstag nach einer Nachtfähre: Start am Ankunftshafen
+    const pts = [start, ...sights, ...fs.flatMap(f => f.ziel && f.ziel.lat != null && (f.ankunftD || f.d) === d ? [f.hafen, f.ziel] : [f.hafen]), spotP && spotP.spot].filter(Boolean);
     return start ? pts : [];
   }
   async function routeCheckDay(d) {
     const el = document.getElementById("asRC_" + d); if (!el) return;
     const pts = dayPts(d); if (pts.length < 2) { el.innerHTML = '<span class="mut">Für die Routenprüfung braucht es einen Start (Platz der Nacht davor) und mindestens ein Ziel oder einen Platz.</span>'; return; }
-    const key = "route_" + pts.map(p => (+p.lat).toFixed(4) + "," + (+p.lon).toFixed(4)).join(";") + "_" + JSON.stringify([fz().hoehe, fz().breite, fz().gewicht]);
+    const key = "route2_" + pts.map(p => (+p.lat).toFixed(4) + "," + (+p.lon).toFixed(4)).join(";") + "_" + JSON.stringify([fz().hoehe, fz().breite, fz().laenge, fz().gewicht, fz().tempo || "pkw"]);
     let r = await ADB.get("kv", key).then(x => x && x.v).catch(() => null);
     if (!r) { el.innerHTML = '<span class="mut">🛣️ Route wird geprüft …</span>'; try { const f = fz(); r = await withProg("🛣️ Route prüfen", "Route, Steigungen und Engstellen werden geprüft (openrouteservice + OpenStreetMap) …", () => call("route", { pts: pts.map(p => ({ lat: p.lat, lon: p.lon })), fz: { hoehe: +f.hoehe || null, breite: +f.breite || null, gewicht: +f.gewicht || null } }), 40, "dauert meist unter einer Minute"); if (!r.off && r.osmOk) await ADB.put("kv", { id: key, v: r, at: Date.now() }); } catch (e) { el.innerHTML = `<span class="aswarn">${esc(e.message)}</span>`; return; } }
     if (r.off) { el.innerHTML = '<span class="mut">Routenprüfung braucht den openrouteservice-Schlüssel am Heimserver.</span>'; return; }
     const lim = r.grenzen || [], bad = lim.filter(x => x.status === "passt nicht"), knapp = lim.filter(x => x.status === "knapp");
-    el.innerHTML = `<div class="aline">🛣️ ${num(r.km, 1)} km · ${fmtMin(r.min)} reine Fahrzeit</div>`
+    el.innerHTML = `<div class="aline">🛣️ ${num(r.km, 1)} km · reine Fahrzeit ${r.minPkw != null && r.minLkw != null ? `${fmtMin(r.minPkw)} (Pkw-Tempo) bis ${fmtMin(r.minLkw)} (Lkw-Tempo)` : fmtMin(r.min)}</div>`
+      + (r.massenFehler ? `<div class="aline asbad">❌ Mit deinen Maßen findet openrouteservice keine Route – gezeigt ist die Pkw-Route. Sie hat vermutlich eine Engstelle (Höhe, Breite oder Gewicht)! Bitte Strecke prüfen.</div>`
+        : r.massen ? `<div class="aline asok">✓ Route berechnet mit deinen Maßen (${[r.massen.height && m2(r.massen.height) + " m hoch", r.massen.width && m2(r.massen.width) + " m breit", r.massen.length && m2(r.massen.length) + " m lang", r.massen.weight && num(r.massen.weight, 1) + " t"].filter(Boolean).join(", ")}) – Google Maps kennt dein Fahrzeug nicht und fährt vielleicht anders.</div>` : "")
       + (r.steigung ? `<div class="aline">⛰️ Steigungen bis ${r.steigung}</div>` : "")
       + (r.ausweichstellen || r.einspurig ? `<div class="aline aswarn">↔️ Single-Track-Straße: ${r.ausweichstellen ? r.ausweichstellen + " Ausweichstellen" : ""}${r.ausweichstellen && r.einspurig ? ", " : ""}${r.einspurig ? r.einspurig + " einspurige Abschnitte" : ""} auf der Strecke</div>` : "")
       + (r.faehre ? `<div class="aline">⛴️ Die Route enthält eine Fährstrecke</div>` : "") + (r.furt ? `<div class="aline aswarn">🌊 Furt auf der Strecke</div>` : "")
@@ -958,7 +971,7 @@ const ASSIST = (() => {
         : `<div class="aline mut">Keine Höhen-, Breiten- oder Gewichtsgrenzen in OpenStreetMap entlang der Strecke eingetragen (heißt nicht, dass es keine gibt).</div>`)
       + (bad.length ? `<div class="aline asbad">❌ ${bad.length} Engstelle(n) passen nicht – Google Maps kennt dein Fahrzeug nicht, bitte Umweg planen.</div>` : knapp.length ? `<div class="aline aswarn">⚠️ Knappe Stellen – langsam fahren.</div>` : "")
       + mautHTML(r, d)
-      + `<div class="asrc">Quelle: openrouteservice (Pkw-Route) + OpenStreetMap, ${fmtDate(r.abruf)}</div>`;
+      + `<div class="asrc">Quelle: openrouteservice (${r.massen ? "Route mit Fahrzeugmaßen" : "Pkw-Route"}) + OpenStreetMap, ${fmtDate(r.abruf)}</div>`;
     if (r.maut && d === today()) { const old = LS.get("rt_as_maut_heute", {}); LS.set("rt_as_maut_heute", { d, maut: r.maut, warned: old.d === d ? old.warned || [] : [] }); }
   }
 
@@ -1134,7 +1147,8 @@ const ASSIST = (() => {
     const ev = [];
     for (const s of sections()) if (s.lat != null) ev.push({ d: s.von, o: 2, p: { lat: s.lat, lon: s.lon, name: s.ti } });
     for (const p of S.plan) if (p.k === "buch" && p.spot && p.d && !p.del && p.spot.lat != null) ev.push({ d: p.d, o: 3, p: { lat: p.spot.lat, lon: p.spot.lon, name: p.spot.name } });
-    for (const f of ferries()) { if (!f.d) continue; if (f.start && f.start.lat != null) ev.push({ d: f.d, o: 0, p: { lat: f.start.lat, lon: f.start.lon, name: f.start.name } }); if (f.hafen && f.hafen.lat != null) ev.push({ d: f.d, o: 1, p: { lat: f.hafen.lat, lon: f.hafen.lon, name: f.hafen.name }, brk: true }); }
+    for (const f of ferries()) { if (!f.d) continue; if (f.start && f.start.lat != null) ev.push({ d: f.d, o: 0, p: { lat: f.start.lat, lon: f.start.lon, name: f.start.name } }); if (f.hafen && f.hafen.lat != null) ev.push({ d: f.d, o: 1, p: { lat: f.hafen.lat, lon: f.hafen.lon, name: f.hafen.name }, brk: true });
+      if (f.ziel && f.ziel.lat != null) { const ad = f.ankunftD || f.d; ev.push({ d: ad, o: ad > f.d ? -1 : 1.5, p: { lat: f.ziel.lat, lon: f.ziel.lon, name: f.ziel.name } }); } } // nach der Fähre geht es am Ankunftshafen weiter
     ev.sort((a, b) => a.d.localeCompare(b.d) || a.o - b.o);
     const segs = [[]];
     for (const e of ev) { const cur = segs[segs.length - 1]; const last = cur[cur.length - 1]; if (!last || Math.abs(last.lat - e.p.lat) + Math.abs(last.lon - e.p.lon) > 0.01) cur.push(e.p); if (e.brk) segs.push([]); }
@@ -1143,7 +1157,8 @@ const ASSIST = (() => {
   function korHTML() {
     const kor = LS.get(korKey(), null);
     if (!kor) return `<div class="small mut" style="margin-top:8px">Länder, Maut und Vignetten entlang der Grobroute: noch nicht geprüft.</div>`;
-    return `<div style="margin-top:8px">` + (kor.segs || []).map((s, i) => `<div class="small" style="margin-top:8px"><b>Teilstrecke ${i + 1}: ${esc(kor.namen[i] || "")}</b>${s.error ? ` – <span class="aswarn">${esc(s.error)}</span>` : ` · ${num(s.km)} km`}</div>${s.error ? "" : mautHTML(s, kor.tage[i])}`).join("") + `<div class="asrc">Geprüft am ${fmtDT(kor.at)} · openrouteservice + OpenStreetMap</div></div>`;
+    return `<div style="margin-top:8px">` + (kor.segs || []).map((s, i) => `<div class="small" style="margin-top:8px"><b>Teilstrecke ${i + 1}: ${esc(kor.namen[i] || "")}</b>${s.error ? ` – <span class="aswarn">${esc(s.error)}</span>` : ` · ${num(s.km)} km`}</div>${s.massenFehler ? `<div class="aline asbad">❌ Mit deinen Maßen keine Route gefunden – vermutlich eine Engstelle auf dieser Teilstrecke. Bitte die Tage einzeln mit „Route prüfen“ ansehen.</div>` : s.massen ? `<div class="asrc">✓ mit deinen Fahrzeugmaßen gerechnet</div>` : ""}${s.error ? "" : mautHTML(s, kor.tage[i])}`).join("")
+      + (ferries().some(f => f.hafen && !(f.ziel && f.ziel.lat != null)) ? `<div class="aline aswarn small">⛴️ Bei einer Fähre fehlt der Ankunftshafen – die Strecke danach wird nicht geprüft (Fähre bearbeiten → „Ankunftshafen“).</div>` : "") + `<div class="asrc">Geprüft am ${fmtDT(kor.at)} · openrouteservice + OpenStreetMap</div></div>`;
   }
   async function korRun() {
     const segs = korSegs();
@@ -1459,6 +1474,13 @@ const ASSIST = (() => {
       catch (e) { box.innerHTML = '<div class="mut small">Ortssuche braucht Netz.</div>'; }
     },
     asFStAll: () => ACTS.asFStart(true),
+    async asFZiel(all) {
+      const q = $("#asFAz").value.trim(); if (!q) return; const box = $("#asFAzR"); box.innerHTML = '<div class="mut small">Suche …</div>';
+      try { const r = await withProg("🔎 Ankunftshafen suchen", "Orte werden gesucht (OpenStreetMap) …", () => searchPlaces(q, all === true)); A._zres = r.list; box.innerHTML = placeListHTML(r, "asFZPick", "asFZAll"); }
+      catch (e) { box.innerHTML = '<div class="mut small">Ortssuche braucht Netz.</div>'; }
+    },
+    asFZAll: () => ACTS.asFZiel(true),
+    async asFZPick(a) { const x = A._zres[+a], name = $("#asFAz").value.trim() || x.name || x.display_name.split(",")[0]; const c = await withProg("📌 Ankunftshafen übernehmen", "Land und Region werden ermittelt …", () => centerFrom(+x.lat, +x.lon, name, "", true)); A._ferry.ziel = { name, lat: c.lat, lon: c.lon, cc: c.cc }; $("#asFAz").value = name; $("#asFAzR").innerHTML = `<div class="mut small">✓ ${esc(name)} gewählt</div>`; },
     asFStPick(a) { const x = A._sres[+a], name = $("#asFSt").value.trim() || x.name || x.display_name.split(",")[0]; A._ferry.start = { name, lat: +x.lat, lon: +x.lon }; $("#asFSt").value = name; $("#asFStR").innerHTML = `<div class="mut small">✓ ${esc(name)} gewählt</div>`; },
     async asFHPick(a) { const x = A._hres[+a], name = $("#asFH").value.trim() || x.name || x.display_name.split(",")[0]; const c = await withProg("📌 Hafen übernehmen", "Land und Region werden ermittelt …", () => centerFrom(+x.lat, +x.lon, name, "", true)); A._ferry.hafen = { name, lat: c.lat, lon: c.lon, cc: c.cc }; $("#asFH").value = name; $("#asFHR").innerHTML = `<div class="mut small">✓ ${esc(name)} gewählt</div>`; },
     async asCopyTxt(a) { try { await navigator.clipboard.writeText(a); toast("📋 Kopiert: " + a); } catch (e) { toast(a); } },
