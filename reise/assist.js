@@ -69,7 +69,9 @@ const ASSIST = (() => {
   const hm = m => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(Math.round(m) % 60).padStart(2, "0")}`;
   const toMin = s => { const m = /^(\d{1,2}):(\d\d)/.exec(s || ""); return m ? +m[1] * 60 + +m[2] : null; };
   // Fahrzeugprofil (Funktion 5): liegt am Heimserver, gilt für alle Reisen; im Handy zwischengespeichert
-  const FZ_DEF = { art: "Kastenwagen (Campervan)", personen: 2, besuch: 90, kraftstoff: "Diesel", frischwasser: 22, grauwasser: 15, wasserTage: 3, einkaufTage: 2, duscheTage: 1 };
+  const FZ_DEF = { art: "Kastenwagen (Campervan)", personen: 2, besuch: 90, kraftstoff: "Diesel", frischwasser: 22, grauwasser: 15, wasserTage: 3, einkaufTage: 2, duscheTage: 1, vmax: 115, pauseMin: 15, pauseAlle: 2 };
+  // Pausen auf längeren Strecken (Fahrzeugprofil: z. B. 15 Min alle 2 Std Fahrt)
+  const pausen = min => { const f = fz(), alle = +f.pauseAlle, p = +f.pauseMin; return alle > 0 && p > 0 ? Math.floor((min || 0) / (alle * 60)) * p : 0; };
   const fz = () => Object.assign({}, FZ_DEF, LS.get("rt_as_fz", {}), LS.get("rt_as_fz2", {}));
   async function loadFz() {
     try {
@@ -91,7 +93,7 @@ const ASSIST = (() => {
     return `<span class="mut">${label || (it.ki ? "nicht gefunden" : "nicht geprüft")}</span>`;
   }
   function distHTML(it, von) {
-    if (it.fahrt) return `${num(it.fahrt.km, 1)} km · 🚗 ${fmtMin(it.fahrt.min)} ${von} <span class="asrc">(openrouteservice, ${fz().tempo === "lkw" ? "Lkw-Tempo" : "Pkw-Tempo"}, ${fmtDate(it.fahrt.abruf)})</span>`;
+    if (it.fahrt) return `${num(it.fahrt.km, 1)} km · 🚗 ${fmtMin(it.fahrt.min)} ${von} <span class="asrc">(openrouteservice, Pkw-Rechnung, ${fmtDate(it.fahrt.abruf)})</span>`;
     return `Luftlinie ${num(it.luft, 1)} km ${von} · <span class="mut">Fahrzeit unbekannt</span>`;
   }
   function starHTML(it) {
@@ -181,7 +183,7 @@ const ASSIST = (() => {
       ${uzHTML(uzCheck(set.center.name, set.center.cc), set.center.name)}
       ${sights ? "" : marktHTML(set)}${chips}${items.map(it => sights ? sightCard(it, set) : spotCard(it, set)).join("") || '<div class="card mut">Keine Vorschläge in dieser Rubrik.</div>'}
       ${set.ende ? `<div class="mut small" style="text-align:center;margin:8px 0">Keine weiteren passenden Vorschläge gefunden.</div>` : `<button class="btn big sec" data-act="asMore" data-a="${set.id}" ${A.busy ? "disabled" : ""}>${A.busy ? "⏳ lädt …" : "＋ Weitere laden"}</button>`}
-      <div class="mut small" style="margin-top:12px">Daten: © OpenStreetMap-Mitwirkende (ODbL), ersatzweise Wikipedia/Wikidata · Fahrzeiten: openrouteservice (Tempo laut Fahrzeugprofil) · Sterne: Google Maps, nur mit Netz (dürfen nicht gespeichert werden) · Recherche: KI mit Websuche – jede Angabe mit Quelle und Abrufdatum.</div>`;
+      <div class="mut small" style="margin-top:12px">Daten: © OpenStreetMap-Mitwirkende (ODbL), ersatzweise Wikipedia/Wikidata · Fahrzeiten: openrouteservice (wie für einen Pkw) · Sterne: Google Maps, nur mit Netz (dürfen nicht gespeichert werden) · Recherche: KI mit Websuche – jede Angabe mit Quelle und Abrufdatum.</div>`;
   }
   function dayOptions(sel) { return days().map(d => `<option value="${d}" ${d === sel ? "selected" : ""}>${fmtDay(d, { weekday: "short", day: "numeric", month: "short" })}</option>`).join(""); }
   function linksHTML(it, extra = "") {
@@ -430,7 +432,7 @@ const ASSIST = (() => {
   A.arr = {};
   function lastPos() { const tp = S.track.filter(p => !p.stop && Date.now() - p.t < 3 * 3600e3); return tp.length ? tp[tp.length - 1] : null; }
   async function legTimes(pts) {
-    const key = "legs_" + (fz().tempo === "lkw" ? "lkw_" : "") + pts.map(p => (+p.lat).toFixed(4) + "," + (+p.lon).toFixed(4)).join(";");
+    const key = "legs_v" + (fz().vmax || 115) + "_" + pts.map(p => (+p.lat).toFixed(4) + "," + (+p.lon).toFixed(4)).join(";");
     const hit = await ADB.get("kv", key).catch(() => null); if (hit) return hit.v;
     const r = await call("times", { pts });
     if (r.off) return null;
@@ -453,15 +455,15 @@ const ASSIST = (() => {
     let t0 = toMin(LS.get(`rt_as_abf_${S.trip.id}_${d}`, "09:30")) || 570;
     if (an && start === an.ziel && toMin(an.ankunftZeit) != null) t0 = Math.max(t0, toMin(an.ankunftZeit) + 30); // nach der Fähre: Ankunft + 30 Min zum Ausschiffen
     if (isToday) { const n = new Date(); t0 = Math.max(t0, n.getHours() * 60 + n.getMinutes()); }
-    const drive = legs.reduce((a, x) => a + x.min, 0), at = t0 + drive + visit * sights.length;
-    const res = { ...base, at, drive, n: sights.length, visit };
+    const drive = legs.reduce((a, x) => a + x.min, 0), pz = pausen(drive), at = t0 + drive + pz + visit * sights.length;
+    const res = { ...base, at, drive, pz, n: sights.length, visit };
     if (bis == null) return { ...res, state: "nobis" };
     return { ...res, state: at > toMin(bis) ? "warn" : "ok" };
   }
   function arrHTML(r, big) {
     if (!r) return "";
     if (r.state === "unknown") return `<div class="aline mut">🕐 Ankunft am Platz: unbekannt – ${esc(r.why)}</div>`;
-    const how = `<span class="asrc">(${fmtMin(r.drive)} Fahrt${r.n ? ` + ${r.n} × ${r.visit} Min Besuch` : ""}, Fahrzeiten openrouteservice)</span>`;
+    const how = `<span class="asrc">(${fmtMin(r.drive)} Fahrt${r.pz ? ` + ${r.pz} Min Pausen` : ""}${r.n ? ` + ${r.n} × ${r.visit} Min Besuch` : ""}, Fahrzeiten openrouteservice, höchstens ${fz().vmax || 115} km/h)</span>`;
     if (r.state === "nobis") return `<div class="aline">🕐 Ankunft am Platz ca. ${hm(r.at)} ${how} · <span class="mut">Rezeptionsschluss unbekannt</span></div>`;
     if (r.state === "ok") return `<div class="aline">🕐 Ankunft ca. ${hm(r.at)}, Rezeption bis ${r.bis} ✓ ${how}</div>`;
     return `<div class="${big ? "card note" : "aline aswarn"}">⚠️ <b>Ankunft ca. ${hm(r.at)} – Rezeption ${esc(r.name)} nur bis ${r.bis}.</b> ${how}<div class="row" style="margin-top:6px"><button class="btn sm warn" data-act="asLate" data-a="${r.planId}">🌙 Spätankunfts-Text</button></div></div>`;
@@ -609,7 +611,9 @@ const ASSIST = (() => {
       <div class="card"><h3>Maße mit Anbauten</h3><div class="row">${inp("laenge", "Länge (m)", "5,99", "number")}${inp("breite", "Breite (m, mit Spiegeln)", "2,30", "number")}</div>
         <div class="row">${inp("hoehe", "Höhe (m)", "2,54", "number")}${inp("gewicht", "Zul. Gesamtgewicht (kg)", "3500", "number")}</div>
         <div class="mut small" style="margin-top:6px">Routen werden mit diesen Maßen gerechnet: Strecken mit zu niedrigen Brücken, zu schmalen oder zu schwachen Stellen (soweit in OpenStreetMap eingetragen) werden gemieden.</div>
-        <label>Fahrzeit rechnen</label><select data-fzf="tempo"><option value="pkw" ${f.tempo !== "lkw" ? "selected" : ""}>wie ein Pkw (Standard)</option><option value="lkw" ${f.tempo === "lkw" ? "selected" : ""}>vorsichtig wie ein Lkw (ca. 80 km/h, deutlich langsamer)</option></select></div>
+        <h3 style="margin-top:14px">Fahrzeit</h3>
+        <div class="row">${inp("vmax", "Höchstens (km/h)", "115", "number")}${inp("pauseMin", "Pause (Min)", "15", "number")}${inp("pauseAlle", "alle … Std Fahrt", "2", "number")}</div>
+        <div class="mut small">Für Ankunftszeit und „spätestens losfahren“ zur Fähre. Fährst du am Stück: Pause 0. openrouteservice rechnet mit 80 bis 130 km/h.</div></div>
       <div class="card"><h3>Antrieb</h3><div class="row">${sel("kraftstoff", "Kraftstoff", ["Diesel", "Benzin", "Elektro", "Hybrid", "Gas"])}${sel("abgasnorm", "Abgasnorm", ["Euro 3", "Euro 4", "Euro 5", "Euro 6", "Euro 6c", "Euro 6d", "Euro 6d-TEMP", "Euro 6e"])}</div>
         <div class="row">${inp("tank", "Tank (l)", "70", "number")}${inp("verbrauch", "Verbrauch (l/100 km)", "9", "number")}</div></div>
       <div class="card"><h3>Wasser und Versorgung</h3><div class="row">${inp("frischwasser", "Frischwasser (l)", "22", "number")}${inp("grauwasser", "Abwasser (l)", "15", "number")}</div>
@@ -882,10 +886,10 @@ const ASSIST = (() => {
     let direct, plan = null;
     try { direct = await legTimes([start, f.hafen]); } catch (e) { return { state: "nozeit2", why: e.message }; }
     if (!direct || !direct[0]) return { state: "nozeit2", why: "Fahrzeit unbekannt" };
-    const latest = dep - (f.checkin || 0) - (f.puffer || 0) - direct[0].min;
-    if (sights.length) { try { const legs = await legTimes([start, ...sights, f.hafen]); if (legs && legs.every(Boolean)) { const t0 = toMin(LS.get(`rt_as_abf_${S.trip.id}_${f.d}`, "09:30")) || 570, visit = +fz().besuch || 90; plan = { at: t0 + legs.reduce((a, x) => a + x.min, 0) + visit * sights.length, n: sights.length }; } } catch (e) {} }
+    const pz = pausen(direct[0].min), latest = dep - (f.checkin || 0) - (f.puffer || 0) - direct[0].min - pz;
+    if (sights.length) { try { const legs = await legTimes([start, ...sights, f.hafen]); if (legs && legs.every(Boolean)) { const t0 = toMin(LS.get(`rt_as_abf_${S.trip.id}_${f.d}`, "09:30")) || 570, visit = +fz().besuch || 90; plan = { at: t0 + legs.reduce((a, x) => a + x.min, 0) + pausen(legs.reduce((a, x) => a + x.min, 0)) + visit * sights.length, n: sights.length }; } } catch (e) {} }
     const now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
-    return { state: "ok", f, latest, drive: direct[0].min, from, isToday, knapp: isToday && nowMin > latest - 30, zuSpaet: isToday && nowMin > latest, plan, planZuSpaet: plan && plan.at > dep - (f.checkin || 0) };
+    return { state: "ok", f, latest, drive: direct[0].min, pz, from, isToday, knapp: isToday && nowMin > latest - 30, zuSpaet: isToday && nowMin > latest, plan, planZuSpaet: plan && plan.at > dep - (f.checkin || 0) };
   }
   function ferryHTML(r) {
     if (!r) return "";
@@ -893,7 +897,7 @@ const ASSIST = (() => {
     if (r.state === "nostart") return `<span class="mut">Späteste Abfahrt: unbekannt – Startpunkt fehlt: bei der Fähre „Losfahren von“ eintragen (✏️) oder einen Platz für die Nacht davor buchen</span>`;
     if (r.state !== "ok") return `<span class="mut">Späteste Abfahrt: unbekannt (${esc(r.why || "Fahrzeit fehlt")})</span>`;
     const head = r.zuSpaet ? `<b class="asbad">⚠️ Eigentlich schon zu spät – sofort losfahren und bei der Fährgesellschaft melden!</b>` : r.knapp ? `<b class="aswarn">⚠️ Knapp – jetzt losfahren!</b> ` : "";
-    return `${head}🕐 Spätestens um <b>${hm(Math.max(0, r.latest))}</b> losfahren <span class="asrc">(${fmtMin(r.drive)} Fahrt ab ${esc(r.from || "Start")}, Check-in ${r.f.checkin || 0} Min, Puffer ${r.f.puffer || 0} Min; Fahrzeit openrouteservice)</span>`
+    return `${head}🕐 Spätestens um <b>${hm(Math.max(0, r.latest))}</b> losfahren <span class="asrc">(${fmtMin(r.drive)} Fahrt${r.pz ? ` + ${r.pz} Min Pausen` : ""} ab ${esc(r.from || "Start")}, höchstens ${fz().vmax || 115} km/h, Check-in ${r.f.checkin || 0} Min, Puffer ${r.f.puffer || 0} Min; Fahrzeit openrouteservice)</span>`
       + (r.plan ? (r.planZuSpaet ? `<div class="asbad">❌ Der Tagesplan (${r.plan.n} Ziel/e) passt nicht vor die Fähre – Ankunft am Hafen erst ca. ${hm(r.plan.at)}.</div>` : `<div class="asok">✓ Tagesplan passt: am Hafen ca. ${hm(r.plan.at)}</div>`) : "");
   }
 
@@ -955,12 +959,13 @@ const ASSIST = (() => {
   async function routeCheckDay(d) {
     const el = document.getElementById("asRC_" + d); if (!el) return;
     const pts = dayPts(d); if (pts.length < 2) { el.innerHTML = '<span class="mut">Für die Routenprüfung braucht es einen Start (Platz der Nacht davor) und mindestens ein Ziel oder einen Platz.</span>'; return; }
-    const key = "route2_" + pts.map(p => (+p.lat).toFixed(4) + "," + (+p.lon).toFixed(4)).join(";") + "_" + JSON.stringify([fz().hoehe, fz().breite, fz().laenge, fz().gewicht, fz().tempo || "pkw"]);
+    const key = "route2_" + pts.map(p => (+p.lat).toFixed(4) + "," + (+p.lon).toFixed(4)).join(";") + "_" + JSON.stringify([fz().hoehe, fz().breite, fz().laenge, fz().gewicht, fz().vmax || 115]);
     let r = await ADB.get("kv", key).then(x => x && x.v).catch(() => null);
     if (!r) { el.innerHTML = '<span class="mut">🛣️ Route wird geprüft …</span>'; try { const f = fz(); r = await withProg("🛣️ Route prüfen", "Route, Steigungen und Engstellen werden geprüft (openrouteservice + OpenStreetMap) …", () => call("route", { pts: pts.map(p => ({ lat: p.lat, lon: p.lon })), fz: { hoehe: +f.hoehe || null, breite: +f.breite || null, gewicht: +f.gewicht || null } }), 40, "dauert meist unter einer Minute"); if (!r.off && r.osmOk) await ADB.put("kv", { id: key, v: r, at: Date.now() }); } catch (e) { el.innerHTML = `<span class="aswarn">${esc(e.message)}</span>`; return; } }
     if (r.off) { el.innerHTML = '<span class="mut">Routenprüfung braucht den openrouteservice-Schlüssel am Heimserver.</span>'; return; }
     const lim = r.grenzen || [], bad = lim.filter(x => x.status === "passt nicht"), knapp = lim.filter(x => x.status === "knapp");
-    el.innerHTML = `<div class="aline">🛣️ ${num(r.km, 1)} km · reine Fahrzeit ${r.minPkw != null && r.minLkw != null ? `${fmtMin(r.minPkw)} (Pkw-Tempo) bis ${fmtMin(r.minLkw)} (Lkw-Tempo)` : fmtMin(r.min)}</div>`
+    const pz = pausen(r.min);
+    el.innerHTML = `<div class="aline">🛣️ ${num(r.km, 1)} km · Fahrzeit ${fmtMin(r.min)}${r.vmax ? ` (höchstens ${r.vmax} km/h)` : ""}${pz ? ` + ${pz} Min Pausen = <b>${fmtMin(r.min + pz)}</b>` : ""}</div>`
       + (r.massenFehler ? `<div class="aline asbad">❌ Mit deinen Maßen findet openrouteservice keine Route – gezeigt ist die Pkw-Route. Sie hat vermutlich eine Engstelle (Höhe, Breite oder Gewicht)! Bitte Strecke prüfen.</div>`
         : r.massen ? `<div class="aline asok">✓ Route berechnet mit deinen Maßen (${[r.massen.height && m2(r.massen.height) + " m hoch", r.massen.width && m2(r.massen.width) + " m breit", r.massen.length && m2(r.massen.length) + " m lang", r.massen.weight && num(r.massen.weight, 1) + " t"].filter(Boolean).join(", ")}) – Google Maps kennt dein Fahrzeug nicht und fährt vielleicht anders.</div>` : "")
       + (r.steigung ? `<div class="aline">⛰️ Steigungen bis ${r.steigung}</div>` : "")

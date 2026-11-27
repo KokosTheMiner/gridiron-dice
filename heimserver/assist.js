@@ -200,7 +200,7 @@ async function orsMatrix(from, tos) {
   const dr = dayRec(); if (dr.ors >= ST.cfg.orsLimit) return null;
   dr.ors++; save();
   try {
-    const r = await fetch(`https://api.heigit.org/openrouteservice/v2/matrix/${tempoLkw() ? "driving-hgv" : "driving-car"}`, { // Fahrzeit-Tempo laut Fahrzeugprofil
+    const r = await fetch("https://api.heigit.org/openrouteservice/v2/matrix/driving-car", {
       method: "POST", headers: { Authorization: k, "Content-Type": "application/json", "User-Agent": UA },
       body: JSON.stringify({ locations: [[from.lon, from.lat], ...tos.map(t => [t.lon, t.lat])], sources: [0], destinations: tos.map((_, i) => i + 1), metrics: ["distance", "duration"] }),
       signal: AbortSignal.timeout(25000),
@@ -556,7 +556,7 @@ async function stars(items) {
 /* ---------------- Funktion 5: Fahrzeugprofil (gilt für alle Reisen, beide Handys) ---------------- */
 const FZ_FILE = path.join(DIR, "fahrzeug.json");
 const FZ_FIELDS = { art: 60, marke: 60, modell: 60, kennzeichen: 20, zulassung: 40, laenge: "n", breite: "n", hoehe: "n", gewicht: "n", kraftstoff: 20, abgasnorm: 20,
-  tank: "n", verbrauch: "n", frischwasser: "n", grauwasser: "n", personen: "n", namen: 80, besuch: "n", wasserTage: "n", einkaufTage: "n", duscheTage: "n", tempo: 10 };
+  tank: "n", verbrauch: "n", frischwasser: "n", grauwasser: "n", personen: "n", namen: 80, besuch: "n", wasserTage: "n", einkaufTage: "n", duscheTage: "n", tempo: 10, vmax: "n", pauseMin: "n", pauseAlle: "n" };
 function fzGet() { return readJsonFile(FZ_FILE, null) || { upd: 0 }; }
 function fzPut(b) {
   const o = { upd: Date.now() };
@@ -614,9 +614,9 @@ async function routeCheck(b) {
   const wc = ((ex.waycategory && ex.waycategory.summary) || []).reduce((a, s) => a | s.value, 0);
   const out = { km: Math.round((sum.distance || 0) / 100) / 10, min: Math.round((sum.duration || 0) / 60), steigung: steig >= 3 ? STEIG[steig] : null, faehre: !!(wc & 8), furt: !!(wc & 16), quelle: "openrouteservice + OpenStreetMap", abruf: ymd(),
     massen: f.mitMassen || null, massenFehler: !!f.massenFehler };
-  // Fahrzeit in beiden Tempi: Route mit Maßen läuft mit Lkw-Tempo, dazu die Pkw-Zeit derselben Strecke
-  if (f.mitMassen) { out.minLkw = out.min; try { const fc = await orsDirections(pts, [], false); out.minPkw = Math.round((fc.properties.summary.duration || 0) / 60); } catch (e) { out.minPkw = null; } out.min = tempoLkw() || out.minPkw == null ? out.minLkw : out.minPkw; }
-  out.tempo = tempoLkw() ? "lkw" : "pkw";
+  // Fahrzeit wie ein Pkw mit deiner Höchstgeschwindigkeit (die Route mit Maßen läuft sonst mit Lkw-Tempo)
+  try { const fc = await orsDirections(pts, [], false, true); out.min = Math.round((fc.properties.summary.duration || 0) / 60); } catch (e) {}
+  out.vmax = vmax();
   try { const laender = await routeCountries(ex, line); out.laender = laender.map(l => ({ cc: l.cc, name: l.name, km: Math.round(l.km) })); out.maut = routeTolls(ex, line, laender); } catch (e) { out.laender = null; out.maut = null; }
   // Grenzen und Single-Track entlang der Strecke aus OpenStreetMap (soweit eingetragen)
   const step = Math.max(1, Math.ceil(line.length / 140));
@@ -679,14 +679,25 @@ function routeTolls(ex, line, countries) {
 }
 // Fahrzeugmaße für die Route: openrouteservice-Profil „driving-hgv“ mit Höhe/Breite/Länge/Gewicht (Fahrzeugart „goods“ = Lieferwagen bis 3,5 t)
 function fzMasse() { const f = fzGet(), R = {}; if (f.hoehe) R.height = f.hoehe; if (f.breite) R.width = f.breite; if (f.laenge) R.length = f.laenge; if (f.gewicht) R.weight = Math.round(f.gewicht / 100) / 10; return Object.keys(R).length ? R : null; }
-const tempoLkw = () => fzGet().tempo === "lkw";
-async function orsDirections(pts, extras, mitMassen = true) {
+const vmax = () => { const v = +fzGet().vmax || 115; return Math.max(80, Math.min(130, Math.round(v))); }; // openrouteservice erlaubt 80–130 km/h
+// eine Strecke als Pkw mit Höchstgeschwindigkeit laut Fahrzeugprofil (für Ankunft, Fähre)
+async function orsLeg(a, b) {
+  const k = keys().ors; if (!k) return null; const dr = dayRec(); if (dr.ors >= ST.cfg.orsLimit) return null; dr.ors++; save();
+  try {
+    const r = await fetch("https://api.heigit.org/openrouteservice/v2/directions/driving-car", { method: "POST", signal: AbortSignal.timeout(30000), headers: { Authorization: k, "Content-Type": "application/json", "User-Agent": UA },
+      body: JSON.stringify({ coordinates: [[a.lon, a.lat], [b.lon, b.lat]], instructions: false, maximum_speed: vmax() }) });
+    if (!r.ok) { log("ors leg", r.status, (await r.text()).slice(0, 200)); return null; }
+    const s = ((await r.json()).routes || [])[0]; return s ? { km: Math.round(s.summary.distance / 100) / 10, min: Math.round(s.summary.duration / 60), vmax: vmax() } : null;
+  } catch (e) { log("ors leg", e.message); return null; }
+}
+async function orsDirections(pts, extras, mitMassen = true, mitVmax = false) {
   const k = keys().ors; if (!k) return null;
   const dr = dayRec(); if (dr.ors >= ST.cfg.orsLimit) throw httpErr(429, "Tageslimit für Fahrzeit-Abfragen erreicht.");
   dr.ors++; save();
   const R = mitMassen ? fzMasse() : null;
   const body = { coordinates: pts, extra_info: extras, instructions: false };
   if (R) body.options = { vehicle_type: "goods", profile_params: { restrictions: R } };
+  else if (mitVmax) body.maximum_speed = vmax();
   const r = await fetch(`https://api.heigit.org/openrouteservice/v2/directions/${R ? "driving-hgv" : "driving-car"}/geojson`, { method: "POST", signal: AbortSignal.timeout(45000),
     headers: { Authorization: k, "Content-Type": "application/json", "User-Agent": UA }, body: JSON.stringify(body) });
   if (!r.ok) {
@@ -995,7 +1006,7 @@ async function handle(req, res, url, p, h) {
       if (pts.length < 2) return h.json(res, 400, { error: "Punkte fehlen" });
       if (!keys().ors) return h.json(res, 200, { off: true });
       const legs = [];
-      for (let i = 0; i < pts.length - 1; i++) { const m = await orsMatrix(pts[i], [pts[i + 1]]); legs.push(m && m[0] && m[0].min != null ? m[0] : null); }
+      for (let i = 0; i < pts.length - 1; i++) legs.push(await orsLeg(pts[i], pts[i + 1]));
       return h.json(res, 200, { legs, quelle: "openrouteservice", abruf: ymd() });
     }
     return h.json(res, 404, { error: "Nicht gefunden" });
