@@ -610,6 +610,8 @@ const ASSIST = (() => {
         <div class="row">${inp("kennzeichen", "Kennzeichen", "")}${inp("zulassung", "Zulassungsland", "z. B. Österreich")}</div></div>
       <div class="card"><h3>Maße mit Anbauten</h3><div class="row">${inp("laenge", "Länge (m)", "5,99", "number")}${inp("breite", "Breite (m, mit Spiegeln)", "2,30", "number")}</div>
         <div class="row">${inp("hoehe", "Höhe (m)", "2,54", "number")}${inp("gewicht", "Zul. Gesamtgewicht (kg)", "3500", "number")}</div>
+        <div class="row">${inp("leergewicht", "Leergewicht (kg)", "z. B. 2422", "number")}<div class="grow"></div></div>
+        <div class="mut small">Das Leergewicht entscheidet z. B. in Großbritannien über das Tempolimit (unter 3,05 t wie ein Pkw).</div>
         <div class="mut small" style="margin-top:6px">Routen werden mit diesen Maßen gerechnet: Strecken mit zu niedrigen Brücken, zu schmalen oder zu schwachen Stellen (soweit in OpenStreetMap eingetragen) werden gemieden.</div>
         <h3 style="margin-top:14px">Fahrzeit</h3>
         <div class="row">${inp("vmax", "Höchstens (km/h)", "115", "number")}${inp("pauseMin", "Pause (Min)", "15", "number")}${inp("pauseAlle", "alle … Std Fahrt", "2", "number")}</div>

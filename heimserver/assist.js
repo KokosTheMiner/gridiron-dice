@@ -555,7 +555,7 @@ async function stars(items) {
 
 /* ---------------- Funktion 5: Fahrzeugprofil (gilt für alle Reisen, beide Handys) ---------------- */
 const FZ_FILE = path.join(DIR, "fahrzeug.json");
-const FZ_FIELDS = { art: 60, marke: 60, modell: 60, kennzeichen: 20, zulassung: 40, laenge: "n", breite: "n", hoehe: "n", gewicht: "n", kraftstoff: 20, abgasnorm: 20,
+const FZ_FIELDS = { art: 60, marke: 60, modell: 60, kennzeichen: 20, zulassung: 40, laenge: "n", breite: "n", hoehe: "n", gewicht: "n", kraftstoff: 20, abgasnorm: 20, leergewicht: "n",
   tank: "n", verbrauch: "n", frischwasser: "n", grauwasser: "n", personen: "n", namen: 80, besuch: "n", wasserTage: "n", einkaufTage: "n", duscheTage: "n", tempo: 10, vmax: "n", pauseMin: "n", pauseAlle: "n" };
 function fzGet() { return readJsonFile(FZ_FILE, null) || { upd: 0 }; }
 function fzPut(b) {
@@ -747,7 +747,7 @@ async function landCard(b, trip) {
   const cc = String(b.cc || "").toLowerCase().slice(0, 2); if (!/^[a-z]{2}$/.test(cc)) throw httpErr(400, "Länderkürzel fehlt");
   if (!kiReady()) throw httpErr(503, "Die KI ist am Heimserver nicht eingerichtet.");
   const fz = fzGet(), name = str(b.name, 60) || cc.toUpperCase(), abruf = ymd();
-  const fzTxt = `Kastenwagen-Wohnmobil (Pkw-Klasse bis 3,5 t)${fz.gewicht ? `, zulässiges Gesamtgewicht ${fz.gewicht} kg` : ""}${fz.hoehe ? `, Höhe ${fz.hoehe} m` : ""}${fz.laenge ? `, Länge ${fz.laenge} m` : ""}, Kraftstoff ${fz.kraftstoff || "Diesel"}, Abgasnorm ${fz.abgasnorm || "unbekannt"}, zugelassen in ${fz.zulassung || "Österreich"}`;
+  const fzTxt = `Kastenwagen-Wohnmobil (Pkw-Klasse bis 3,5 t)${fz.gewicht ? `, zulässiges Gesamtgewicht ${fz.gewicht} kg` : ""}${fz.leergewicht ? `, Leergewicht ${fz.leergewicht} kg` : ""}${fz.hoehe ? `, Höhe ${fz.hoehe} m` : ""}${fz.laenge ? `, Länge ${fz.laenge} m` : ""}, Kraftstoff ${fz.kraftstoff || "Diesel"}, Abgasnorm ${fz.abgasnorm || "unbekannt"}, zugelassen in ${fz.zulassung || "Österreich"}`;
   phase(b, `KI recherchiert Maut, Umweltzonen und Verkehrsregeln für ${name} …`);
   const res = await ki({ kind: "land", trip, model: MODEL_BIG, effort: "medium", finalTool: "ergebnis", maxTokens: 16000,
     system: "Du recherchierst für Reisende mit einem Wohnmobil die aktuellen, offiziellen Regeln eines Landes.\n" + RULES.replace("Höchstens zwei Seiten pro Ort.", "Höchstens acht Seiten insgesamt.") + `
