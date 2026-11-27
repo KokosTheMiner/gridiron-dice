@@ -506,13 +506,13 @@ async function bookingText(b, trip) {
   const daysUntil = Math.round((Date.parse(ankunft) - Date.parse(ymd())) / 864e5);
   const ausnahme = s.vorlauf_tage != null && s.vorlauf_tage > daysUntil;
   const input = { platz: str(s.name, 120), sprache: LANGNAME[lang], ankunft, wochentag: new Date(ankunft + "T12:00Z").toLocaleDateString("de-AT", { weekday: "long" }), naechte: Math.max(1, Math.min(30, +b.naechte || 1)), uhrzeit: str(b.uhrzeit, 5) || null,
-    personen: Math.max(1, Math.min(9, +b.personen || 2)), namen: str(b.namen, 80) || null,
+    personen: Math.max(1, Math.min(9, +b.personen || 2)), namen: str(b.namen, 80) || null, stromanschluss_gewuenscht: b.strom !== false,
     fahrzeug: { art: str(v.art, 60) || "Kastenwagen (Campervan)", laenge_m: v.laenge || null, hoehe_m: v.hoehe || null, kennzeichen: str(v.kennzeichen, 20) || null },
     rezeption_bis: s.rezeption_bis || null, vorlauf: (s.vorlauf && s.vorlauf.wert) || null, ausnahme_noetig: ausnahme, tage_bis_ankunft: daysUntil };
   const key = "text_" + sha(input), hit = cacheGet(key);
   if (hit) return { ...hit, cached: true };
   const user = `Schreibe zwei kurze, höfliche Anfragen (E-Mail/Nachricht) an diesen Campingplatz in der Sprache: ${input.sprache}.
-1. "normal": Anfrage für einen Stellplatz mit den Angaben unten (Ankunftstag, Nächte, Personen, Fahrzeug mit Länge/Höhe falls angegeben, voraussichtliche Ankunftszeit falls angegeben).
+1. "normal": Anfrage für einen Stellplatz mit den Angaben unten (Ankunftstag, Nächte, Personen, Fahrzeug mit Länge/Höhe falls angegeben, voraussichtliche Ankunftszeit falls angegeben). Ist stromanschluss_gewuenscht true, ausdrücklich nach einem Stellplatz MIT Stromanschluss fragen (englisch: "pitch with electric hook-up").
 2. "spaet": dieselbe Anfrage, aber für späte Ankunft: frage nach Self-Check-in oder einer späten Anreise-Möglichkeit${input.rezeption_bis ? ` (Rezeption laut Webseite bis ${input.rezeption_bis})` : ""}.
 ${ausnahme ? `Wichtig: Der Platz verlangt laut Webseite eine längere Vorlaufzeit ("${input.vorlauf}"), bis zur Ankunft sind es nur ${daysUntil} Tag(e). Frage deshalb in beiden Texten ausdrücklich, ob ausnahmsweise trotzdem ein freier Platz für diesen Tag möglich ist.` : ""}
 Nichts erfinden: keine Preise, keine Wünsche oder Angaben, die unten nicht stehen. Fehlende Angaben einfach weglassen. Unterschreibe mit den Namen, falls angegeben.
@@ -556,7 +556,7 @@ async function stars(items) {
 /* ---------------- Funktion 5: Fahrzeugprofil (gilt für alle Reisen, beide Handys) ---------------- */
 const FZ_FILE = path.join(DIR, "fahrzeug.json");
 const FZ_FIELDS = { art: 60, marke: 60, modell: 60, kennzeichen: 20, zulassung: 40, laenge: "n", breite: "n", hoehe: "n", gewicht: "n", kraftstoff: 20, abgasnorm: 20, leergewicht: "n",
-  tank: "n", verbrauch: "n", frischwasser: "n", grauwasser: "n", personen: "n", namen: 80, besuch: "n", wasserTage: "n", einkaufTage: "n", duscheTage: "n", tempo: 10, vmax: "n", pauseMin: "n", pauseAlle: "n" };
+  tank: "n", verbrauch: "n", frischwasser: "n", grauwasser: "n", personen: "n", namen: 80, besuch: "n", wasserTage: "n", einkaufTage: "n", duscheTage: "n", tempo: 10, vmax: "n", pauseMin: "n", pauseAlle: "n", strom: 10 };
 function fzGet() { return readJsonFile(FZ_FILE, null) || { upd: 0 }; }
 function fzPut(b) {
   const o = { upd: Date.now() };

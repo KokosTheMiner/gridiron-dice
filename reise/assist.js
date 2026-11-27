@@ -420,7 +420,7 @@ const ASSIST = (() => {
     const f = fz(); const d = $("#asTD").value, n = +$("#asTN").value || 1, u = $("#asTU").value, pers = +$("#asTP").value || f.personen;
     const btn = document.querySelector('[data-act="asTextGo"]'); if (btn) { btn.disabled = true; btn.textContent = "⏳ Text wird geschrieben …"; }
     try {
-      const r = await withProg("✉️ Buchungstext", "Die KI schreibt den Text (Landessprache + Deutsch) …", () => call("text", { spot: p.spot, ankunft: d, naechte: n, uhrzeit: u, personen: pers, namen: f.namen, fahrzeug: { art: f.art, laenge: f.laenge ? Math.round(+f.laenge * 100) / 100 : null, hoehe: f.hoehe ? Math.round(+f.hoehe * 100) / 100 : null, kennzeichen: f.kennzeichen } }), 15, "dauert meist 5 bis 15 Sekunden");
+      const r = await withProg("✉️ Buchungstext", "Die KI schreibt den Text (Landessprache + Deutsch) …", () => call("text", { spot: p.spot, ankunft: d, naechte: n, uhrzeit: u, personen: pers, namen: f.namen, strom: f.strom !== "nein", fahrzeug: { art: f.art, laenge: f.laenge ? Math.round(+f.laenge * 100) / 100 : null, hoehe: f.hoehe ? Math.round(+f.hoehe * 100) / 100 : null, kennzeichen: f.kennzeichen } }), 15, "dauert meist 5 bis 15 Sekunden");
       p.d = d; p.nights = n; p.bt = { normal: r.normal, spaet: r.spaet, sprache: r.sprache, ausnahme: r.ausnahme, at: Date.now(), uhrzeit: u };
       await put("plan", p);
       if (r.cached) toast("Aus dem Zwischenspeicher – keine neuen Kosten");
@@ -622,7 +622,8 @@ const ASSIST = (() => {
         <div class="row">${inp("wasserTage", "Wasser reicht (Tage)", "3", "number")}${inp("einkaufTage", "Einkauf alle (Tage)", "2", "number")}</div>
         <div class="mut small">Die App zählt die Tage seit „Aufgefüllt“ / „Abwasser geleert“ und warnt, wenn die Tage erreicht sind. Nach einer Freisteh-Nacht schlägt sie nur Plätze mit Dusche vor.</div></div>
       <div class="card"><h3>Für Buchungen</h3><div class="row">${inp("personen", "Personen", "2", "number")}${inp("besuch", "Besuchsdauer pro Ziel (Min)", "90", "number")}</div>
-        <div class="row">${inp("namen", "Namen für die Unterschrift", "z. B. Anna und Max Muster")}</div></div>
+        <div class="row">${inp("namen", "Namen für die Unterschrift", "z. B. Anna und Max Muster")}</div>
+        <label>Stromanschluss</label><select data-fzf="strom"><option value="ja" ${f.strom !== "nein" ? "selected" : ""}>⚡ immer gewünscht – Buchungstext fragt danach</option><option value="nein" ${f.strom === "nein" ? "selected" : ""}>nicht nötig</option></select></div>
       <div class="card"><h3>Schon bezahlte Maut, Vignetten, Registrierungen</h3><div class="mut small">Für gedeckte Strecken kommt keine Mautwarnung mehr – nur noch, wenn etwas bald abläuft oder eine Strecke eigene Maut hat.</div><div id="asVign"></div>
         <button class="btn sm sec" style="margin-top:8px" data-act="asVignAdd">＋ Eintrag</button></div>
       <button class="btn big" data-act="asFzSave">💾 Speichern</button>`, () => drawVign());
@@ -1525,7 +1526,7 @@ const ASSIST = (() => {
       <div class="row"><div class="grow"><label>Art</label><select id="asHA"><option value="camping">⛺ Campingplatz</option><option value="stellplatz">🚐 Stellplatz</option><option value="frei">🌄 Freisteh-Platz</option></select></div></div>
       <label>Preis pro Nacht</label><input id="asHP" placeholder="z. B. 35–50 € (2 Personen)">
       <div class="row"><div class="grow"><label>Rezeption bis</label><input id="asHR" type="time" style="min-height:46px"></div><div class="grow"><label>Vorlaufzeit (optional)</label><input id="asHV" placeholder="z. B. 2 Tage vorher buchen"></div></div>
-      <div class="chips" style="margin-top:10px"><label class="ck"><input type="checkbox" class="check" id="asHD"> 🚿 Dusche</label><label class="ck"><input type="checkbox" class="check" id="asHW"> 💧 Frischwasser</label><label class="ck"><input type="checkbox" class="check" id="asHG"> 🚽 Abwasser</label></div>
+      <div class="chips" style="margin-top:10px"><label class="ck"><input type="checkbox" class="check" id="asHD"> 🚿 Dusche</label><label class="ck"><input type="checkbox" class="check" id="asHW"> 💧 Frischwasser</label><label class="ck"><input type="checkbox" class="check" id="asHG"> 🚽 Abwasser</label><label class="ck"><input type="checkbox" class="check" id="asHS"> ⚡ Strom</label></div>
       <div class="row"><div class="grow"><label>Telefon</label><input id="asHT" inputmode="tel" placeholder="+44 …"></div><div class="grow"><label>E-Mail</label><input id="asHE" inputmode="email"></div></div>
       <label>Webseite des Platzes (optional)</label><input id="asHWeb" placeholder="https://…">
       <div class="row"><div class="grow"><label>Ankunftstag</label><select id="asHDay">${dayOptions(A.day || defaultDay())}</select></div><div><label>Nächte</label><input id="asHNi" type="number" min="1" max="30" value="1" inputmode="numeric" style="width:90px"></div></div>
@@ -1540,7 +1541,7 @@ const ASSIST = (() => {
     const web = /^https?:\/\//.test(g("asHWeb")) ? g("asHWeb") : null, tage = /(\d+)\s*tag/i.exec(g("asHV"));
     const spot = { id: "hand:" + uid(), name, art: g("asHA"), lat: pos ? pos.lat : null, lon: pos ? pos.lon : null, cc: pos ? pos.cc : (A._hand.li.cc || ""), hand: true, link, abruf: today(), ki: true,
       preis: v(g("asHP")), rezeption: v(g("asHR") ? "bis " + g("asHR") : ""), rezeption_bis: g("asHR") || null, vorlauf: v(g("asHV")), vorlauf_tage: tage ? +tage[1] : null,
-      dusche: ja("asHD"), frischwasser: ja("asHW"), grauwasser: ja("asHG"), telefon: v(g("asHT")), email: v(g("asHE")), offiziell: web, osm: { "addr:city": A._hand.li.ort || "" } };
+      dusche: ja("asHD"), frischwasser: ja("asHW"), grauwasser: ja("asHG"), strom: ja("asHS"), telefon: v(g("asHT")), email: v(g("asHE")), offiziell: web, osm: { "addr:city": A._hand.li.ort || "" } };
     const d = $("#asHDay").value, n = Math.max(1, Math.min(30, +g("asHNi") || 1));
     const note = [spot.preis.wert ? "Preis: " + spot.preis.wert : "", spot.rezeption_bis ? "Rezeption bis " + spot.rezeption_bis : "", n > 1 ? n + " Nächte" : "", link ? hostOf(link) : ""].filter(Boolean).join(" · ");
     const p = await addPlan({ k: "buch", ti: (spot.art === "stellplatz" ? "🚐 " : spot.art === "frei" ? "🌄 " : "🏕️ ") + name, d, note, t: Date.now(), src: "hand", nights: n, spot, url: link || web || null });
@@ -1629,7 +1630,10 @@ const ASSIST = (() => {
     async asHFind(all) {
       const q = $("#asHO").value.trim() || (/^z. B./.test($("#asHO").placeholder) ? "" : $("#asHO").placeholder); if (!q) return toast("Ort oder Koordinaten eingeben"); const box = $("#asHOR"); box.innerHTML = '<div class="mut small">Suche …</div>';
       // Koordinaten direkt eingefügt (z. B. aus Campercontact „57.09105, -2.23966“): Position übernehmen, ohne zu suchen
-      const k = q.match(/^\s*(-?\d{1,2}\.\d+)\s*[,; ]\s*(-?\d{1,3}\.\d+)\s*$/);
+      let k = q.match(/^\s*(-?\d{1,2}\.\d+)\s*[,; ]\s*(-?\d{1,3}\.\d+)\s*$/);
+      // auch Grad/Minuten/Sekunden wie „56° 58' 16" N, 2° 12' 20" W“
+      const dms = q.match(/(\d{1,2})\s*°\s*(\d{1,2})\s*['′’]\s*([\d.,]+)\s*(?:["″”]|'')?\s*([NS])\s*[,;]?\s*(\d{1,3})\s*°\s*(\d{1,2})\s*['′’]\s*([\d.,]+)\s*(?:["″”]|'')?\s*([EOW])/i);
+      if (!k && dms) { const dec = (g, m, s, h) => (+g + +m / 60 + parseFloat(String(s).replace(",", ".")) / 3600) * (/[SW]/i.test(h) ? -1 : 1); k = [q, dec(dms[1], dms[2], dms[3], dms[4]).toFixed(6), dec(dms[5], dms[6], dms[7], dms[8]).toFixed(6)]; }
       if (k && Math.abs(+k[1]) <= 90 && Math.abs(+k[2]) <= 180) {
         const c = await withProg("📌 Koordinaten übernehmen", "Land und Region werden ermittelt …", () => centerFrom(+k[1], +k[2], $("#asHN").value.trim(), A._hand.li.cc, true));
         A._hand.pos = { lat: c.lat, lon: c.lon, cc: c.cc }; box.innerHTML = `<div class="mut small">✓ Position übernommen: ${esc(c.full || c.name)}</div>`; return;
