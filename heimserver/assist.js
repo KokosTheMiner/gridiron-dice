@@ -1,0 +1,990 @@
+// Reiseassistent für das Reisetagebuch (Stufe 1)
+// - Sehenswürdigkeiten (OpenStreetMap + KI-Recherche mit Websuche)
+// - Übernachtungsplätze (OpenStreetMap + KI-Recherche), Freisteh-Tabelle
+// - Buchungstexte (KI, Landessprache), Fahrzeiten (openrouteservice), Sterne (Google Places, nur live)
+// - Kostenschutz: Tageslimit, Kosten pro Tag und Reise, Testphase mit Bestätigung, Zwischenspeicher
+// Die Schlüssel liegen NUR hier am Heimserver in geheim/schluessel.json und gehen nie an die App.
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+
+const DIR = path.join(__dirname, "data", "assist");
+const CACHE = path.join(DIR, "cache");
+const HIST = path.join(DIR, "verlauf");
+const STATE_FILE = path.join(DIR, "stand.json");
+const FREI_FILE = path.join(DIR, "freistehen.json");
+const SECRET = path.join(__dirname, "geheim", "schluessel.json");
+for (const d of [DIR, CACHE, HIST]) fs.mkdirSync(d, { recursive: true });
+
+const UA = "Reisetagebuch-Heimserver/1.0";
+const MODEL_BIG = "claude-sonnet-5-5";   // Vorschläge und Bewertungen
+const MODEL_SMALL = "claude-haiku-5-5";  // Buchungstexte (später Belege)
+// US-Dollar pro 1 Mio. Tokens (Anthropic-Preisliste); Websuche 10 $ pro 1000 Suchen
+const PRICE = {
+  "claude-sonnet-5-5": { i: 2, o: 10, cw: 2.5, cr: 0.1 },
+  "claude-sonnet-5": { i: 2, o: 10, cw: 2.5, cr: 0.2 },
+  "claude-haiku-5-5": { i: 0.1, o: 0.5, cw: 0.125, cr: 0.01 },
+};
+const SEARCH_USD = 0.01;
+const CACHE_DAYS = 3;
+const log = (...a) => console.log(new Date().toISOString(), "[assist]", ...a);
+const ymd = (ms = Date.now()) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Vienna", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+const httpErr = (code, msg, extra) => Object.assign(new Error(msg), { code, extra });
+const sha = v => crypto.createHash("sha1").update(JSON.stringify(v)).digest("hex").slice(0, 20);
+function writeJson(f, v) { const tmp = f + ".tmp"; fs.writeFileSync(tmp, JSON.stringify(v)); fs.renameSync(tmp, f); }
+function readJsonFile(f, d) { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) { return d; } }
+function dist(a, b) { const R = 6371000, r = Math.PI / 180; const dLa = (b.lat - a.lat) * r, dLo = (b.lon - a.lon) * r; const h = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); }
+const str = (s, n = 300) => String(s == null ? "" : s).slice(0, n);
+
+/* ---------------- Stand: Einstellungen + Verbrauch ---------------- */
+let ST = readJsonFile(STATE_FILE, {});
+ST.cfg = Object.assign({ limit: 15, test: true, gLimit: 30, orsLimit: 400 }, ST.cfg || {});
+ST.days = ST.days || {}; ST.trips = ST.trips || {}; ST.avg = ST.avg || {};
+let saveT = null;
+function save() { clearTimeout(saveT); saveT = setTimeout(flush, 300); }
+function flush() { clearTimeout(saveT); try { writeJson(STATE_FILE, ST); } catch (e) { log("speichern", e.message); } }
+function dayRec() { const d = ymd(); if (!ST.days[d]) { ST.days[d] = { n: 0, usd: 0, g: 0, ors: 0 }; const ks = Object.keys(ST.days).sort(); while (ks.length > 400) delete ST.days[ks.shift()]; } return ST.days[d]; }
+function tripRec(t) { return ST.trips[t] = ST.trips[t] || { n: 0, usd: 0 }; }
+
+/* ---------------- Schlüssel (nur am Heimserver) ---------------- */
+const clean = s => (typeof s === "string" && s.trim() && !/^HIER/i.test(s.trim())) ? s.trim() : "";
+function keys() { const j = readJsonFile(SECRET, {}); return { anthropic: clean(j.anthropic), ors: clean(j.openrouteservice), google: clean(j.google) }; }
+let SDK = null, sdkErr = null;
+function sdk() {
+  if (SDK) return SDK;
+  try { const m = require("@anthropic-ai/sdk"); SDK = m.default || m; sdkErr = null; } catch (e) { sdkErr = e.message; }
+  return SDK;
+}
+
+/* ---------------- KI-Aufruf mit Kostenschutz ---------------- */
+function costOf(r) {
+  const u = r.usage || {}, p = PRICE[r.model] || PRICE[MODEL_BIG];
+  const tok = ((u.input_tokens || 0) * p.i + (u.output_tokens || 0) * p.o + (u.cache_creation_input_tokens || 0) * p.cw + (u.cache_read_input_tokens || 0) * p.cr) / 1e6;
+  return tok + ((u.server_tool_use && u.server_tool_use.web_search_requests) || 0) * SEARCH_USD;
+}
+function collectUrls(v, set, depth = 0) {
+  if (!v || depth > 12) return;
+  if (Array.isArray(v)) { for (const x of v) collectUrls(x, set, depth + 1); return; }
+  if (typeof v === "object") for (const [k, x] of Object.entries(v)) { if (k === "url" && typeof x === "string") set.add(x); else collectUrls(x, set, depth + 1); }
+}
+function kiReady() { const k = keys(); return !!(k.anthropic && sdk()); }
+function kiStatus() { const k = keys(); return { anthropic: !!k.anthropic, sdk: !!sdk(), sdkErr: sdk() ? null : sdkErr }; }
+
+async function ki({ kind, trip, model, system, user, tools, effort, format, finalTool, maxTokens = 16000 }) {
+  const k = keys();
+  if (!k.anthropic) throw httpErr(503, "Der KI-Schlüssel fehlt am Heimserver.");
+  const A = sdk(); if (!A) throw httpErr(503, "Das Anthropic-Paket fehlt am Heimserver.");
+  const dr = dayRec();
+  if (dr.n >= ST.cfg.limit) throw httpErr(429, `Tageslimit erreicht: heute schon ${dr.n} von ${ST.cfg.limit} KI-Anfragen. Morgen geht es weiter, oder du erhöhst das Limit unter Mehr → Reiseassistent.`);
+  dr.n++; tripRec(trip).n++; save();
+  const client = new A({ apiKey: k.anthropic, maxRetries: 1, timeout: 300000 });
+  const urls = new Set(), trace = []; let usd = 0, out = null;
+  const messages = [{ role: "user", content: user }];
+  try {
+    for (let i = 0; i < 5 && out == null; i++) {
+      const params = { model, max_tokens: maxTokens, system, messages, output_config: { effort } };
+      if (format) params.output_config.format = format;
+      if (tools) params.tools = tools;
+      const r = model === MODEL_BIG
+        ? await client.beta.messages.create({ ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" })
+        : await client.messages.create(params);
+      usd += costOf(r); collectUrls(r.content, urls); trace.push({ stop: r.stop_reason, model: r.model, usage: r.usage, content: r.content });
+      if (r.stop_reason === "refusal") throw httpErr(502, "Die KI hat diese Anfrage abgelehnt.");
+      if (finalTool) {
+        const tu = r.content.find(b => b.type === "tool_use" && b.name === finalTool);
+        if (tu) { out = tu.input; break; }
+        messages.push({ role: "assistant", content: r.content });
+        if (r.stop_reason !== "pause_turn") messages.push({ role: "user", content: `Bitte melde das Ergebnis jetzt mit dem Werkzeug „${finalTool}“.` });
+      } else {
+        if (r.stop_reason === "pause_turn") { messages.push({ role: "assistant", content: r.content }); continue; }
+        if (r.stop_reason === "max_tokens") throw httpErr(502, "Die KI-Antwort war zu lang.");
+        const txt = r.content.filter(b => b.type === "text").map(b => b.text).join("");
+        try { out = JSON.parse(txt); } catch (e) { throw httpErr(502, "Die KI-Antwort war nicht lesbar."); }
+      }
+    }
+  } catch (e) {
+    if (e.code) throw e;
+    if (e instanceof A.AuthenticationError) throw httpErr(503, "Der KI-Schlüssel am Heimserver ist ungültig.");
+    if (e instanceof A.PermissionDeniedError) throw httpErr(503, "Der KI-Schlüssel hat keine Berechtigung.");
+    if (e instanceof A.RateLimitError) throw httpErr(503, "Die KI ist gerade überlastet – bitte in einer Minute nochmal.");
+    if (e instanceof A.APIError) { log("KI-Fehler", e.status, e.message); throw httpErr(502, `KI-Fehler (${e.status || "?"}). Falls das öfter passiert: Guthaben in der Claude Console prüfen. Details stehen im Heimserver-Protokoll.`); }
+    log("KI-Verbindung", e.message); throw httpErr(502, "Keine Verbindung zur KI.");
+  } finally {
+    const d = dayRec(); d.usd += usd; tripRec(trip).usd += usd;
+    if (out == null && usd === 0) { d.n = Math.max(0, d.n - 1); tripRec(trip).n = Math.max(0, tripRec(trip).n - 1); } // Fehlschlag ohne Kosten zählt nicht zum Tageslimit
+    const a = ST.avg[kind] = ST.avg[kind] || { n: 0, usd: 0 }; if (usd > 0) { a.n++; a.usd += usd; }
+    save(); if (usd) log(kind, trip, model, "$" + usd.toFixed(4));
+    try { const s = JSON.stringify({ at: new Date().toISOString(), kind, out, urls: [...urls], trace }); writeJson(path.join(DIR, "letzte-antwort.json"), s.length < 600000 ? JSON.parse(s) : { at: new Date().toISOString(), kind, out, urls: [...urls], gekuerzt: true }); } catch (e) {} // zur Fehlersuche (keine Schlüssel darin)
+  }
+  if (out == null) throw httpErr(502, "Die KI hat kein Ergebnis geliefert.");
+  return { out, urls, usd };
+}
+const estimate = kind => { const a = ST.avg[kind]; return a && a.n ? a.usd / a.n : ({ sights: 0.15, spots: 0.12, text: 0.002, land: 0.3, bewertung: 0.08, beleg: 0.004, entwurf: 0.02 }[kind] || 0.1); };
+
+// Quelle prüfen: nur Seiten, die die KI in dieser Anfrage tatsächlich gefunden/gelesen hat (oder OSM)
+function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, "").toLowerCase(); } catch (e) { return ""; } }
+function checker(urls, extraHosts = [], max = 200) {
+  const hosts = new Set([...urls].map(hostOf).filter(Boolean)); for (const h of extraHosts) if (h) hosts.add(h);
+  return v => {
+    if (!v || v.wert == null || String(v.wert).trim() === "") return { wert: null, quelle: null };
+    if (v.quelle === "osm") return { wert: str(v.wert, max), quelle: "osm" };
+    if (!v.quelle || !/^https?:\/\//.test(v.quelle) || !hosts.has(hostOf(v.quelle)) || BLOCKED.some(b => hostOf(v.quelle).endsWith(b))) return { wert: null, quelle: null, verworfen: 1 };
+    return { wert: str(v.wert, max), quelle: str(v.quelle, 500) };
+  };
+}
+
+/* ---------------- OpenStreetMap (Overpass) ---------------- */
+const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+async function overpass(q) {
+  const t0 = Date.now();
+  for (const ep of OVERPASS) {
+    // der Hauptserver lehnt bei Überlast sofort ab ("at capacity") – kurz warten und nochmal, ehe die Ausweich-Server drankommen
+    for (let tries = ep === OVERPASS[0] ? 4 : 1; tries > 0; tries--) {
+      if (Date.now() - t0 > 100000) break;
+      let quick = false;
+      try {
+        const r = await fetch(ep, { method: "POST", headers: { "User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded" }, body: "data=" + encodeURIComponent(q), signal: AbortSignal.timeout(ep === OVERPASS[0] ? 50000 : 25000) });
+        if (r.ok) return (await r.json()).elements || [];
+        log("overpass", ep, r.status); quick = [429, 502, 503, 504].includes(r.status);
+      } catch (e) { log("overpass", ep, e.message); }
+      if (!quick) break;
+      await new Promise(r => setTimeout(r, 4000));
+    }
+  }
+  throw httpErr(503, "OpenStreetMap ist gerade überlastet – bitte in ein paar Minuten nochmal versuchen. (Es sind keine KI-Kosten entstanden.)");
+}
+
+/* Ausweg für Sehenswürdigkeiten, wenn OpenStreetMap überlastet ist: Wikipedia-Umkreissuche + Wikidata-Art */
+const WD_KAT = { Q23413: "burg", Q16560: "burg", Q751876: "burg", Q57821: "burg", Q1785071: "burg", Q879050: "burg", Q3947: "burg",
+  Q3957: "ort", Q532: "ort", Q515: "ort", Q5084: "ort", Q1115575: "ort",
+  Q22698: "park", Q1107656: "park", Q167346: "park", Q46169: "natur", Q179049: "natur",
+  Q8502: "natur", Q34038: "natur", Q6017969: "natur", Q40080: "natur", Q35509: "natur", Q107679: "natur", Q39594: "natur", Q23397: "natur", Q54050: "natur", Q185113: "natur",
+  Q33506: "museum", Q207694: "museum", Q1007870: "museum", Q2772772: "museum",
+  Q16970: "kirche", Q2977: "kirche", Q44613: "kirche", Q160742: "kirche", Q109607: "kirche", Q108325: "kirche", Q56242215: "kirche",
+  Q17715832: "burg", Q1129743: "burg", Q1595639: "museum", Q17431399: "museum", Q2087181: "museum", Q24398318: "kirche", Q1088552: "kirche", Q105731: "sonst", Q12280: "sonst", Q1081138: "sonst", Q23442: "natur", Q150784: "natur", Q1437299: "park", Q2616791: "sonst",
+  Q4989906: "sonst", Q839954: "sonst", Q12518: "sonst", Q570116: "sonst", Q1497364: "sonst", Q10387575: "sonst" };
+async function wikiCandidates(c, R, exclude) {
+  const lang = /^(de|at|ch)/.test(c.cc || "") ? "de" : "en";
+  const u = `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&generator=geosearch&ggscoord=${c.lat}|${c.lon}&ggsradius=${Math.min(R, 10000)}&ggslimit=150&prop=coordinates|pageprops&ppprop=wikibase_item&colimit=max`;
+  const j = await (await fetch(u, { headers: { "User-Agent": UA + " (privat)" }, signal: AbortSignal.timeout(20000) })).json();
+  const pages = Object.values((j.query && j.query.pages) || {}).filter(p => p.pageprops && p.pageprops.wikibase_item && p.coordinates);
+  if (!pages.length) return [];
+  const ids = [...new Set(pages.map(p => p.pageprops.wikibase_item))], w = { entities: {} };
+  for (let i = 0; i < ids.length; i += 50) { // Wikidata erlaubt 50 Kennungen pro Abfrage
+    const r = await (await fetch(`https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=claims|labels|sitelinks&languages=de|en&ids=${ids.slice(i, i + 50).join("|")}`, { headers: { "User-Agent": UA + " (privat)" }, signal: AbortSignal.timeout(20000) })).json();
+    Object.assign(w.entities, r.entities || {});
+  }
+  const out = [];
+  for (const p of pages) {
+    const q = p.pageprops.wikibase_item, e = (w.entities || {})[q]; if (!e) continue;
+    const id = "wd:" + q; if (exclude.has(id)) continue;
+    const kinds = ((e.claims && e.claims.P31) || []).map(x => x.mainsnak && x.mainsnak.datavalue && x.mainsnak.datavalue.value.id).filter(Boolean);
+    const kat = kinds.map(k => WD_KAT[k]).find(Boolean); if (!kat) continue;
+    const pos = { lat: p.coordinates[0].lat, lon: p.coordinates[0].lon }, d = dist(c, pos);
+    const name = (e.labels.de && e.labels.de.value) || p.title;
+    const bekannt = Math.min(Object.keys(e.sitelinks || {}).length, 60) / 12;
+    out.push({ id, name, name_orig: p.title, lat: pos.lat, lon: pos.lon, kat, score: bekannt + (kat === "ort" ? -0.7 : 0) - 2.5 * d / R, tags: { wikidata: q, wikipedia: lang + ":" + p.title } });
+  }
+  return out.sort((a, b) => b.score - a.score);
+}
+const elPos = e => e.lat != null ? { lat: e.lat, lon: e.lon } : e.center ? { lat: e.center.lat, lon: e.center.lon } : null;
+const normName = s => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+const TAGKEEP = ["website", "contact:website", "url", "phone", "contact:phone", "email", "contact:email", "opening_hours", "fee", "charge", "wikipedia", "wikidata", "heritage", "reservation", "capacity", "shower", "drinking_water", "toilets", "power_supply", "maxlength", "maxheight", "motorhome", "caravans", "tents", "check_in", "check_out", "description", "operator", "addr:city", "addr:place", "addr:street", "addr:postcode", "overnight", "camp_site", "access", "tourism", "historic", "leisure", "natural", "amenity", "place", "castle_type"];
+function keepTags(t) { const o = {}; for (const k of TAGKEEP) if (t[k] != null) o[k] = str(t[k], 200); return o; }
+const webOf = t => t.website || t["contact:website"] || t.url || null;
+
+/* ---------------- Fahrzeiten (openrouteservice, darf gespeichert werden) ---------------- */
+async function orsMatrix(from, tos) {
+  const k = keys().ors; if (!k || !from || !tos.length) return null;
+  const dr = dayRec(); if (dr.ors >= ST.cfg.orsLimit) return null;
+  dr.ors++; save();
+  try {
+    const r = await fetch("https://api.heigit.org/openrouteservice/v2/matrix/driving-car", {
+      method: "POST", headers: { Authorization: k, "Content-Type": "application/json", "User-Agent": UA },
+      body: JSON.stringify({ locations: [[from.lon, from.lat], ...tos.map(t => [t.lon, t.lat])], sources: [0], destinations: tos.map((_, i) => i + 1), metrics: ["distance", "duration"] }),
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!r.ok) { log("ors", r.status, (await r.text()).slice(0, 200)); return null; }
+    const j = await r.json(), D = (j.distances || [[]])[0] || [], T = (j.durations || [[]])[0] || [];
+    return tos.map((_, i) => ({ km: D[i] != null ? Math.round(D[i] / 100) / 10 : null, min: T[i] != null ? Math.round(T[i] / 60) : null }));
+  } catch (e) { log("ors", e.message); return null; }
+}
+async function addTimes(center, items) {
+  const m = await orsMatrix(center, items);
+  const abruf = ymd();
+  items.forEach((it, i) => {
+    it.luft = Math.round(dist(center, it) / 100) / 10;
+    const x = m && m[i];
+    it.fahrt = x && x.min != null ? { km: x.km, min: x.min, quelle: "openrouteservice", abruf } : null;
+  });
+}
+
+/* ---------------- Verlauf pro Reise (damit beide Handys die Vorschläge sehen) ---------------- */
+const histFile = tid => path.join(HIST, tid + ".json");
+function histGet(tid) { return readJsonFile(histFile(tid), []); }
+function histPut(tid, set) {
+  const list = histGet(tid).filter(s => s.id !== set.id); list.unshift(set);
+  while (list.length > 80) list.pop();
+  writeJson(histFile(tid), list);
+}
+function cacheGet(key) { const f = path.join(CACHE, key + ".json"); try { const st = fs.statSync(f); if (Date.now() - st.mtimeMs < CACHE_DAYS * 864e5) return JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) {} return null; }
+function cachePut(key, v) { try { writeJson(path.join(CACHE, key + ".json"), v); } catch (e) {} }
+setInterval(() => { try { for (const f of fs.readdirSync(CACHE)) { const p = path.join(CACHE, f); if (Date.now() - fs.statSync(p).mtimeMs > 30 * 864e5) fs.unlinkSync(p); } } catch (e) {} }, 6 * 3600e3);
+
+/* ---------------- Funktion 1: Sehenswürdigkeiten ---------------- */
+const phase = (b, t) => { if (b && b._job) b._job.phase = t; }; // Suchschritt für die Fortschrittsanzeige
+const KAT = ["burg", "ort", "park", "natur", "museum", "kirche", "sonst"];
+function katOf(t) {
+  const h = t.historic || "", to = t.tourism || "";
+  if (/^(castle|palace|manor|fort|castle_wall)$/.test(h) || t.castle_type) return "burg";
+  if (t.place) return "ort";
+  if (/^(park|garden)$/.test(t.leisure || "") || to === "garden") return "park";
+  if (to === "museum" || to === "gallery") return "museum";
+  if (t.amenity === "place_of_worship" || /^(church|monastery|abbey|ruins|chapel|wayside_cross)$/.test(h)) return "kirche";
+  if (to === "viewpoint" || t.natural || t.leisure === "nature_reserve") return "natur";
+  return "sonst";
+}
+function sightQuery(c, R) {
+  const a = `(around:${R},${c.lat.toFixed(5)},${c.lon.toFixed(5)})`;
+  return `[out:json][timeout:40];(
+nwr${a}["tourism"~"^(attraction|museum|viewpoint|gallery|zoo|aquarium|theme_park)$"]["name"];
+nwr${a}["historic"~"^(castle|palace|manor|fort|ruins|monastery|abbey|archaeological_site)$"]["name"];
+nwr${a}["historic"~"^(monument|memorial|church|tower)$"]["name"]["wikidata"];
+nwr${a}["leisure"~"^(park|garden|nature_reserve)$"]["name"]["wikidata"];
+nwr${a}["amenity"="place_of_worship"]["name"]["wikidata"];
+nwr${a}["natural"~"^(peak|waterfall|beach|cave_entrance|cliff|bay|arch)$"]["name"]["wikidata"];
+node${a}["place"~"^(town|village)$"]["name"]["wikidata"];
+);out center tags 500;`;
+}
+function sightCandidates(els, c, R, exclude) {
+  const best = new Map();
+  for (const e of els) {
+    const t = e.tags || {}, p = elPos(e); if (!p || !t.name) continue;
+    if (/^(private|no)$/.test(t.access || "")) continue;
+    const id = "osm:" + e.type[0] + e.id; if (exclude.has(id)) continue;
+    const d = dist(c, p);
+    const score = (t.wikidata ? 3 : 0) + (t.wikipedia ? 2 : 0) + (webOf(t) ? 1 : 0) + (t.tourism === "attraction" ? 1 : 0) + (t.heritage ? 1 : 0) - 2.5 * d / R;
+    const nn = normName(t["name:de"] || t.name), key = nn;
+    const prev = best.get(key);
+    if (prev && dist(prev, p) < 3000 && prev.score >= score) continue;
+    best.set(key, { id, name: t["name:de"] || t.name, name_orig: t.name, lat: p.lat, lon: p.lon, kat: katOf(t), score, tags: keepTags(t) });
+  }
+  return [...best.values()].sort((a, b) => b.score - a.score);
+}
+// Leerer Text = nicht gefunden (die KI erlaubt nur 16 "darf leer sein"-Felder je Schema, darum keine null-Werte hier)
+const VAL = { type: "object", additionalProperties: false, required: ["wert", "quelle"], properties: { wert: { type: "string", description: "leer, wenn nicht gefunden" }, quelle: { type: "string", description: "URL der Seite, leer wenn nicht gefunden" } } };
+const SIGHT_TOOL = {
+  name: "ergebnis", description: "Meldet das fertige Rechercheergebnis für alle Ziele. Genau einmal am Ende aufrufen.", strict: true,
+  input_schema: { type: "object", additionalProperties: false, required: ["ziele"], properties: { ziele: { type: "array", items: {
+    type: "object", additionalProperties: false,
+    required: ["id", "kurz", "kat", "eintritt", "offiziell", "park_gebuehr", "park_hoehe", "park_zeiten", "drinnen"],
+    properties: {
+      id: { type: "string" }, kurz: { type: "string" }, kat: { type: "string", enum: KAT },
+      eintritt: VAL, offiziell: { type: ["string", "null"] }, park_gebuehr: VAL, park_hoehe: VAL, park_zeiten: VAL, drinnen: { type: ["boolean", "null"] },
+    } } } } },
+};
+// Einfache, direkte Websuche (die Variante mit Code-Filterung hat im Test ihre Versuche mit Ausprobieren verbraucht)
+// KI-generierte Reiseseiten sind keine verlässliche Quelle – gesperrt (bei Suche, Abruf und in der Quellenprüfung)
+const BLOCKED = ["mindtrip.ai", "wanderboat.ai", "layla.ai", "roamaround.io", "tripplanner.ai", "wonderplan.ai", "ixigo.com"];
+const webTools = (search, fetch) => [{ type: "web_search_20250305", name: "web_search", max_uses: search, blocked_domains: BLOCKED }, { type: "web_fetch_20250910", name: "web_fetch", max_uses: fetch, max_content_tokens: 8000, blocked_domains: BLOCKED }];
+// web_fetch darf nur Adressen laden, die wörtlich in der Anfrage stehen – darum die bekannten Webseiten ausdrücklich auflisten
+const webList = list => { const u = list.map(p => webOf(p.tags)).filter(x => /^https?:\/\//.test(x || "")); return u.length ? `Bekannte Webseiten (dürfen direkt mit web_fetch geladen werden, genau so geschrieben):\n${u.join("\n")}` : ""; };
+const RULES = `Regeln (sehr wichtig):
+- Nutze web_search und web_fetch. Gib einen Wert nur an, wenn du ihn in dieser Recherche auf einer Webseite gelesen hast, und nenne genau diese Seite als "quelle" (vollständige URL).
+- Findest du nichts Verlässliches, lass "wert" und "quelle" leer (""). Schätze nie, runde nie, erfinde nichts, übernimm keine Werte aus dem Gedächtnis.
+- Preise genau so wie auf der Seite, mit Währung und Bedingung (z. B. "£12 Erwachsene"). Gilt eine Angabe nur saisonal, schreib die Saison dazu.
+- Alle Texte auf Deutsch, kurz.
+- Recherchiere sparsam: zuerst die bekannte Webseite mit web_fetch laden; nur wenn das nicht klappt oder nichts drinsteht, mit web_search suchen und dann ein passendes Suchergebnis laden. Höchstens zwei Seiten pro Ort.
+- Preise von Buchungsportalen (z. B. pitchup) sind erlaubt, dann genau diese Seite als Quelle nennen.`;
+
+async function sights(b, trip) {
+  const c = { lat: +b.center.lat, lon: +b.center.lon, name: str(b.center.name, 120), cc: str(b.center.cc, 10) };
+  if (!isFinite(c.lat) || !isFinite(c.lon)) throw httpErr(400, "Ort fehlt");
+  let R = Math.min(Math.max(+b.radius || 25000, 2000), 80000);
+  const exclude = new Set((b.exclude || []).map(String));
+  phase(b, "Ziele werden bei OpenStreetMap gesucht …");
+  let cands, quelleHinweis = null;
+  if (Array.isArray(b.items) && b.items.length) { // Funktion 12: unterwegs gemerkte Orte – der Assistent ergänzt Eintritt, Infos und Entfernung
+    cands = b.items.slice(0, 6).map(x => ({ id: "merk:" + str(x.id, 40), name: str(x.name, 120), name_orig: str(x.name, 120), lat: +x.lat, lon: +x.lon, kat: "sonst", tags: {} })).filter(x => isFinite(x.lat) && isFinite(x.lon) && !exclude.has(x.id));
+  } else try {
+    cands = sightCandidates(await overpass(sightQuery(c, R)), c, R, exclude);
+    if (cands.length < 5 && R < 80000) { R = Math.min(R * 2, 80000); cands = sightCandidates(await overpass(sightQuery(c, R)), c, R, exclude); }
+  } catch (e) {
+    if (e.code !== 503) throw e;
+    phase(b, "OpenStreetMap ist überlastet – Wikipedia wird gefragt …");
+    try { cands = await wikiCandidates(c, R, exclude); } catch (e2) { log("wikipedia", e2.message); throw e; }
+    quelleHinweis = "OpenStreetMap war überlastet – die Ziele kommen diesmal aus Wikipedia/Wikidata (nur bis 10 km Umkreis).";
+  }
+  // Abwechslung: zuerst höchstens 2 Ziele je Art, dann auffüllen (insgesamt 6)
+  const pick = [], cnt = {};
+  for (const x of cands) { if (pick.length >= 6) break; if ((cnt[x.kat] || 0) < 2) { pick.push(x); cnt[x.kat] = (cnt[x.kat] || 0) + 1; } }
+  for (const x of cands) { if (pick.length >= 6) break; if (!pick.includes(x)) pick.push(x); }
+  if (!pick.length) return { items: [], ende: true, hinweis: (exclude.size ? "Keine weiteren passenden Ziele in diesem Umkreis gefunden." : "In diesem Umkreis wurde nichts Passendes gefunden.") + (quelleHinweis ? " " + quelleHinweis : "") };
+  const abruf = ymd();
+  let hinweis = quelleHinweis, kiOk = false, res = null;
+  if (kiReady() && dayRec().n < ST.cfg.limit) { phase(b, `KI recherchiert ${pick.length} Ziele (Kurzinfo, Eintritt, Parken) …`);
+    const user = `Region/Tagesziel: ${c.name || "unbekannt"} (Land: ${c.cc || "unbekannt"}). Heute ist ${abruf}.
+Recherchiere für jedes dieser Ziele: zwei Sätze Kurzinfo, Eintritt, offizielle Webseite, Parken (Gebühr, Höhenbeschränkung, Zeiten – bei park_zeiten nur Park- oder Öffnungszeiten, keine Hinweise zu Zufahrt oder Größe), ob es drinnen/geschützt ist, und bestätige die Art (kat: burg=Burg oder Schloss, ort=Stadt oder Ort, park=Park oder Garten, natur=Natur und Aussichtspunkt, museum=Museum, kirche=Kirche/Kloster/Ruine, sonst=Sonstiges).
+Hat ein Ziel laut OpenStreetMap fee=no, darfst du bei eintritt wert "frei" mit quelle "osm" melden. Für Orte (Städte/Dörfer) bleibt der Eintritt leer.
+Ziele (JSON aus OpenStreetMap/Wikipedia):
+${JSON.stringify(pick.map(p => ({ id: p.id, name: p.name_orig, kat: p.kat, lat: +p.lat.toFixed(5), lon: +p.lon.toFixed(5), tags: p.tags })))}
+${webList(pick)}`;
+    try {
+      res = await ki({ kind: "sights", trip, model: MODEL_BIG, effort: "medium", finalTool: "ergebnis", system: "Du recherchierst Fakten für Reisende mit einem Kastenwagen-Wohnmobil.\n" + RULES,
+        user, tools: webTools(7, 10).concat(SIGHT_TOOL) });
+      kiOk = true;
+    } catch (e) { if (e.code === 429 || e.code === 503) hinweis = [hinweis, e.message + " Gezeigt werden nur Grunddaten."].filter(Boolean).join(" "); else throw e; }
+  } else hinweis = [hinweis, kiReady() ? `Tageslimit erreicht (${ST.cfg.limit} KI-Anfragen). Gezeigt werden nur Grunddaten.` : "Die KI ist am Heimserver noch nicht eingerichtet. Gezeigt werden nur Grunddaten."].filter(Boolean).join(" ");
+  const byId = new Map(((res && res.out.ziele) || []).map(z => [z.id, z]));
+  const items = pick.map(p => {
+    const z = byId.get(p.id), osmWeb = webOf(p.tags);
+    const chk = checker(res ? res.urls : [], [hostOf(osmWeb)]);
+    let eintritt = z ? chk(z.eintritt) : { wert: null, quelle: null };
+    if (eintritt.quelle === "osm" && !(p.tags.fee === "no" && /frei|kostenlos/i.test(eintritt.wert))) eintritt = { wert: null, quelle: null };
+    if (!z && p.tags.fee === "no") eintritt = { wert: "frei", quelle: "osm" };
+    const offiziell = (z && z.offiziell && (hostOf(z.offiziell) && (res.urls.has(z.offiziell) || [...res.urls].some(u => hostOf(u) === hostOf(z.offiziell)) || hostOf(z.offiziell) === hostOf(osmWeb)))) ? z.offiziell : osmWeb;
+    const park = z ? { gebuehr: chk(z.park_gebuehr), hoehe: chk(z.park_hoehe), zeiten: chk(z.park_zeiten) } : null;
+    if (park) for (const k of Object.keys(park)) if (park[k].quelle === "osm") park[k] = { wert: null, quelle: null };
+    return { id: p.id, name: p.name, name_orig: p.name_orig, lat: p.lat, lon: p.lon, kat: z && KAT.includes(z.kat) ? z.kat : p.kat,
+      kurz: z ? str(z.kurz, 500) : null, eintritt, offiziell, park, drinnen: z ? z.drinnen : null, osm: p.tags, ki: !!z, abruf };
+  });
+  phase(b, "Fahrzeiten werden berechnet …"); await addTimes(c, items);
+  return { items, ende: cands.length <= pick.length, hinweis, ki: kiOk };
+}
+
+/* ---------------- Funktion 2: Übernachtungsplätze ---------------- */
+const FREI_DEFAULT = [
+  { cc: "gb-sct", land: "Schottland", status: "ungeprueft", vorschlaege: false, geprueft: null, quelle: "https://www.outdooraccess-scotland.scot/",
+    regel: "Entwurf von Opus (27.11.2026), bitte prüfen: Das Zugangsrecht nach dem Scottish Outdoor Access Code deckt Wildcampen mit Zelt, aber keine motorisierten Fahrzeuge. Übernachten im Wohnmobil ist davon nicht gedeckt; es gelten Beschilderung, Parkregeln und Erlaubnis der Grundbesitzer. Im Loch Lomond & The Trossachs National Park gibt es saisonale Zonen mit Genehmigungspflicht." },
+  { cc: "gb-eng", land: "England", status: "ungeprueft", vorschlaege: false, geprueft: null, quelle: "",
+    regel: "Entwurf von Opus (27.11.2026), bitte prüfen und Quelle eintragen: Kein allgemeines Recht zum Wildcampen; Übernachten nur mit Erlaubnis der Grundbesitzer bzw. wo Beschilderung und örtliche Regeln es erlauben." },
+  { cc: "gb-wls", land: "Wales", status: "ungeprueft", vorschlaege: false, geprueft: null, quelle: "",
+    regel: "Entwurf von Opus (27.11.2026), bitte prüfen und Quelle eintragen: Kein allgemeines Recht zum Wildcampen; Übernachten nur mit Erlaubnis der Grundbesitzer bzw. wo Beschilderung und örtliche Regeln es erlauben." },
+  { cc: "de", land: "Deutschland", status: "ungeprueft", vorschlaege: false, geprueft: null, quelle: "",
+    regel: "Entwurf von Opus (27.11.2026), bitte prüfen und Quelle eintragen: Einmaliges Übernachten im Fahrzeug zur Wiederherstellung der Fahrtüchtigkeit wird auf öffentlichen Parkplätzen meist geduldet, wenn es nicht verboten ist; kein Campingverhalten (Tisch, Stühle, Markise). Regeln je Bundesland und Gemeinde, in Schutzgebieten verboten." },
+];
+function freiGet() { return readJsonFile(FREI_FILE, null) || { rows: FREI_DEFAULT, upd: 0 }; }
+function freiPut(b) {
+  if (!b || !Array.isArray(b.rows)) throw httpErr(400, "rows fehlen");
+  const rows = b.rows.slice(0, 80).map(r => ({ cc: str(r.cc, 12).toLowerCase(), land: str(r.land, 60), status: ["moeglich", "eingeschraenkt", "nicht", "ungeprueft"].includes(r.status) ? r.status : "ungeprueft",
+    vorschlaege: !!r.vorschlaege, geprueft: r.geprueft ? str(r.geprueft, 10) : null, quelle: str(r.quelle, 500), regel: str(r.regel, 2000) })).filter(r => r.cc && r.land);
+  const v = { rows, upd: Date.now() }; writeJson(FREI_FILE, v); return v;
+}
+const LANG = { gb: "en", ie: "en", us: "en", de: "de", at: "de", ch: "de", li: "de", fr: "fr", be: "fr", lu: "fr", mc: "fr", it: "it", sm: "it", es: "es", pt: "pt", nl: "nl", dk: "da", se: "sv", no: "no", fi: "fi", is: "en", pl: "pl", cz: "cs", sk: "sk", si: "sl", hr: "hr", hu: "hu", gr: "el", ro: "ro", bg: "bg" };
+const langOf = cc => LANG[String(cc || "").slice(0, 2).toLowerCase()] || "en";
+function spotQuery(c, R, markt) {
+  const a = `(around:${R},${c.lat.toFixed(5)},${c.lon.toFixed(5)})`;
+  return `[out:json][timeout:40];(
+nwr${a}["tourism"~"^(camp_site|caravan_site)$"];
+nwr${a}["amenity"="parking"]["motorhome"~"^(yes|designated)$"];
+nwr${a}["amenity"="parking"]["overnight"="yes"];
+${markt ? `nwr(around:${Math.min(R, 12000)},${c.lat.toFixed(5)},${c.lon.toFixed(5)})["shop"="supermarket"]["name"];` : ""}
+);out center tags 500;`;
+}
+// Funktion 6: Supermarkt in der Nähe (alle 2 Tage) – nur OpenStreetMap-Daten mit Öffnungszeiten, wie eingetragen
+function marktList(els, c) {
+  return els.filter(e => e.tags && e.tags.shop === "supermarket" && elPos(e)).map(e => { const p = elPos(e), t = e.tags;
+    return { name: t.name, marke: t.brand || null, lat: p.lat, lon: p.lon, luft: Math.round(dist(c, p) / 100) / 10, oeffnung: t.opening_hours || null, quelle: "osm" }; })
+    .sort((a, b) => a.luft - b.luft).slice(0, 3);
+}
+function spotCandidates(els, c, R, exclude, freiOk) {
+  const out = [];
+  for (const e of els) {
+    const t = e.tags || {}, p = elPos(e); if (!p) continue;
+    const id = "osm:" + e.type[0] + e.id; if (exclude.has(id)) continue;
+    if (/^(private|no)$/.test(t.access || "") || t.disused || t["disused:tourism"]) continue;
+    if (t.motorhome === "no" || (t.caravans === "no" && t.motorhome !== "yes") || t.camp_site === "backcountry" || t.backcountry === "yes") continue;
+    let art;
+    if (t.tourism === "camp_site") art = "camping";
+    else if (t.tourism === "caravan_site" || (t.amenity === "parking" && /^(yes|designated)$/.test(t.motorhome || ""))) art = "stellplatz";
+    else if (t.amenity === "parking" && t.overnight === "yes" && t.fee !== "yes") art = "frei";
+    else continue;
+    if (art === "frei" && !freiOk) continue;
+    const d = dist(c, p);
+    const score = (t.name ? 2 : 0) + (webOf(t) ? 2 : 0) + ((t.phone || t["contact:phone"] || t.email || t["contact:email"]) ? 1 : 0) - 4 * d / R;
+    out.push({ id, art, name: t.name || (art === "frei" ? "Parkplatz mit Übernachtung (OpenStreetMap)" : art === "stellplatz" ? "Stellplatz ohne Namen" : "Campingplatz ohne Namen"), lat: p.lat, lon: p.lon, score, ohneName: !t.name, tags: keepTags(t) });
+  }
+  return out.sort((a, b) => b.score - a.score);
+}
+const SPOT_TOOL = {
+  name: "ergebnis", description: "Meldet das fertige Rechercheergebnis für alle Plätze. Genau einmal am Ende aufrufen.", strict: true,
+  input_schema: { type: "object", additionalProperties: false, required: ["plaetze"], properties: { plaetze: { type: "array", items: {
+    type: "object", additionalProperties: false,
+    required: ["id", "preis", "geoeffnet", "rezeption", "rezeption_bis", "vorlauf", "vorlauf_tage", "nur_online", "offiziell", "email", "telefon", "buchung_url", "dusche", "frischwasser", "grauwasser", "einschraenkung", "max_laenge_m"],
+    properties: {
+      id: { type: "string" }, preis: VAL, geoeffnet: VAL, rezeption: VAL, rezeption_bis: { type: ["string", "null"] },
+      vorlauf: VAL, vorlauf_tage: { type: ["integer", "null"] }, nur_online: { type: ["boolean", "null"] },
+      offiziell: { type: ["string", "null"] }, email: VAL, telefon: VAL, buchung_url: { type: ["string", "null"] },
+      dusche: VAL, frischwasser: VAL, grauwasser: VAL, einschraenkung: VAL, max_laenge_m: { type: ["number", "null"] },
+    } } } } },
+};
+async function spots(b, trip) {
+  const c = { lat: +b.center.lat, lon: +b.center.lon, name: str(b.center.name, 120), cc: str(b.center.cc, 10).toLowerCase() };
+  if (!isFinite(c.lat) || !isFinite(c.lon)) throw httpErr(400, "Ort fehlt");
+  let R = Math.min(Math.max(+b.radius || 15000, 2000), 60000);
+  const exclude = new Set((b.exclude || []).map(String));
+  const frei = freiGet().rows.find(r => r.cc === c.cc || (c.cc.length === 2 && r.cc === c.cc));
+  const freiOk = !!(frei && frei.vorschlaege) && !b.keinFrei; // Funktion 6: nach einer Freisteh-Nacht immer ein Campingplatz
+  const fz = b.fz || {};
+  phase(b, "Plätze werden bei OpenStreetMap gesucht …");
+  let els = await overpass(spotQuery(c, R, !!b.einkauf)), cands = spotCandidates(els, c, R, exclude, freiOk);
+  if (cands.filter(x => x.art !== "frei").length < 3 && R < 60000) { R = Math.min(R * 2, 60000); els = await overpass(spotQuery(c, R, !!b.einkauf)); cands = spotCandidates(els, c, R, exclude, freiOk); }
+  const markt = b.einkauf ? marktList(els, c) : null;
+  // Plätze ohne Namen nur, wenn es sonst zu wenige gibt (dazu lässt sich kaum etwas recherchieren oder anfragen)
+  const campAll = cands.filter(x => x.art !== "frei"), camp = [...campAll.filter(x => !x.ohneName), ...campAll.filter(x => x.ohneName)], fr = cands.filter(x => x.art === "frei");
+  const nFrei = fr.length ? 1 : 0;
+  const pick = [...camp.slice(0, 4 - nFrei), ...fr.slice(0, nFrei)];
+  const freiHinweis = b.keinFrei ? "Die letzte Nacht war frei gestanden – heute nur Camping- und Stellplätze (mit Dusche, Wasser und Entsorgung)." : !c.cc ? "Land unbekannt – deshalb keine Freisteh-Vorschläge." : !frei ? "Dieses Land steht nicht in der Freisteh-Tabelle – deshalb keine Freisteh-Vorschläge." : !freiOk ? `Freisteh-Vorschläge für ${frei.land} sind in der Tabelle ausgeschaltet.` : null;
+  if (!pick.length) return { items: [], ende: true, hinweis: (exclude.size ? "Keine weiteren Plätze in diesem Umkreis gefunden." : "In diesem Umkreis wurde bei OpenStreetMap kein Platz gefunden – die Gegend ist dort schwach erfasst.") + (freiHinweis ? " " + freiHinweis : "") };
+  const abruf = ymd();
+  const research = pick.filter(p => p.art !== "frei");
+  let hinweis = null, kiOk = false, res = null;
+  if (research.length && kiReady() && dayRec().n < ST.cfg.limit) { phase(b, `KI liest die Webseiten von ${research.length} Plätzen (Preis, Rezeption, Vorlaufzeit) …`);
+    const user = `Gegend: ${c.name || "unbekannt"} (Land: ${c.cc || "unbekannt"}). Heute ist ${abruf}. Geplante Ankunft: ${str(b.day, 10) || "morgen"}.
+Recherchiere für jeden dieser Camping- bzw. Stellplätze auf der offiziellen Webseite (oder einer Buchungsseite des Platzes):
+- preis: Preis pro Nacht für 2 Erwachsene mit Kastenwagen/Wohnmobil (genau wie angegeben, mit Saison),
+- geoeffnet: Saison/Öffnungszeit des Platzes,
+- rezeption: Rezeptionszeiten als Text; rezeption_bis: späteste normale Rezeptionszeit als "HH:MM" (nur wenn gefunden, sonst null),
+- vorlauf: wie früh man buchen muss (z. B. "mind. 2 Tage vorher", "nur online", "keine Reservierung nötig"); vorlauf_tage: Mindestvorlauf in Tagen (0 = am selben Tag möglich, null = unbekannt); nur_online,
+- offiziell: offizielle Webseite; email und telefon für Anfragen; buchung_url: Seite zum Online-Buchen,
+- dusche, frischwasser (Frischwasser auffüllen), grauwasser (Abwasser/Grauwasser entleeren): jeweils wert "ja" oder "nein" (mit kurzer Bedingung, z. B. "ja, Münzdusche") – nur wenn auf der Seite genannt,
+- einschraenkung: Größen- oder Längenbeschränkung für Fahrzeuge, enge/steile Zufahrt oder niedrige Durchfahrt – nur wenn auf der Seite genannt; max_laenge_m: erlaubte Höchstlänge in Metern, falls dort als Zahl genannt (sonst null).
+${fz.laenge || fz.hoehe ? `Zur Einordnung (nicht bewerten, nur berichten): unser Fahrzeug ist ${fz.laenge ? fz.laenge + " m lang" : ""}${fz.laenge && fz.hoehe ? ", " : ""}${fz.hoehe ? fz.hoehe + " m hoch" : ""}.` : ""}
+Plätze (JSON aus OpenStreetMap):
+${JSON.stringify(research.map(p => ({ id: p.id, art: p.art, name: p.name, lat: +p.lat.toFixed(5), lon: +p.lon.toFixed(5), tags: p.tags })))}
+${webList(research)}`;
+    try {
+      res = await ki({ kind: "spots", trip, model: MODEL_BIG, effort: "medium", finalTool: "ergebnis", system: "Du recherchierst Übernachtungsplätze für Reisende mit einem Kastenwagen-Wohnmobil.\n" + RULES,
+        user, tools: webTools(7, 10).concat(SPOT_TOOL) });
+      kiOk = true;
+    } catch (e) { if (e.code === 429 || e.code === 503) hinweis = e.message + " Gezeigt werden nur die Grunddaten aus OpenStreetMap."; else throw e; }
+  } else if (research.length) hinweis = kiReady() ? `Tageslimit erreicht (${ST.cfg.limit} KI-Anfragen). Gezeigt werden nur die Grunddaten aus OpenStreetMap.` : "Die KI ist am Heimserver noch nicht eingerichtet. Gezeigt werden nur die Grunddaten aus OpenStreetMap.";
+  const byId = new Map(((res && res.out.plaetze) || []).map(z => [z.id, z]));
+  const daysUntil = b.day ? Math.round((Date.parse(b.day) - Date.parse(abruf)) / 864e5) : 1;
+  const items = pick.map(p => {
+    const z = byId.get(p.id), osmWeb = webOf(p.tags), chk = checker(res ? res.urls : [], [hostOf(osmWeb)]);
+    const f = v => { const x = chk(v); return x.quelle === "osm" ? { wert: null, quelle: null } : x; };
+    const it = { id: p.id, art: p.art, name: p.name, lat: p.lat, lon: p.lon, osm: p.tags, abruf, ki: !!z, sprache: langOf(c.cc), cc: c.cc };
+    if (z) {
+      Object.assign(it, { preis: f(z.preis), geoeffnet: f(z.geoeffnet), rezeption: f(z.rezeption), vorlauf: f(z.vorlauf), email: f(z.email), telefon: f(z.telefon), nur_online: z.nur_online,
+        dusche: f(z.dusche), frischwasser: f(z.frischwasser), grauwasser: f(z.grauwasser), einschraenkung: f(z.einschraenkung) });
+      it.max_laenge_m = it.einschraenkung.wert && typeof z.max_laenge_m === "number" && z.max_laenge_m > 2 && z.max_laenge_m < 30 ? z.max_laenge_m : null;
+      it.rezeption_bis = it.rezeption.wert && /^\d{1,2}:\d\d$/.test(z.rezeption_bis || "") ? z.rezeption_bis.padStart(5, "0") : null;
+      it.vorlauf_tage = it.vorlauf.wert && Number.isInteger(z.vorlauf_tage) ? z.vorlauf_tage : null;
+      const okHost = u => u && res && [...res.urls].some(x => hostOf(x) === hostOf(u));
+      it.offiziell = okHost(z.offiziell) || (z.offiziell && hostOf(z.offiziell) === hostOf(osmWeb)) ? z.offiziell : osmWeb;
+      it.buchung_url = okHost(z.buchung_url) ? z.buchung_url : null;
+    } else it.offiziell = osmWeb;
+    // Kontakt aus OSM, wenn die KI nichts hat
+    if (!(it.telefon && it.telefon.wert) && (p.tags.phone || p.tags["contact:phone"])) it.telefon = { wert: p.tags.phone || p.tags["contact:phone"], quelle: "osm" };
+    if (!(it.email && it.email.wert) && (p.tags.email || p.tags["contact:email"])) it.email = { wert: p.tags.email || p.tags["contact:email"], quelle: "osm" };
+    // Versorgung aus OSM, wenn die KI nichts gefunden hat (Quelle "OpenStreetMap")
+    const osmJa = (k, tag) => { if (!(it[k] && it[k].wert) && /^(yes|customers)$/.test(p.tags[tag] || "")) it[k] = { wert: "ja", quelle: "osm" }; };
+    osmJa("dusche", "shower"); osmJa("frischwasser", "drinking_water");
+    if (p.art === "frei") it.regel = frei ? { land: frei.land, status: frei.status, text: frei.regel, quelle: frei.quelle, geprueft: frei.geprueft } : null;
+    it.spaet = it.vorlauf_tage != null && it.vorlauf_tage > daysUntil;
+    return it;
+  });
+  // Funktion 6: an Duschtagen keine Plätze, die laut Quelle keine Dusche haben
+  let ohneDusche = 0, list = items;
+  if (b.brauchtDusche) { list = items.filter(it => !(it.dusche && /^nein/i.test(it.dusche.wert || ""))); ohneDusche = items.length - list.length; }
+  phase(b, "Fahrzeiten werden berechnet …"); await addTimes(c, list);
+  list.sort((a, b) => (a.spaet - b.spaet));
+  const duschHinweis = ohneDusche ? `${ohneDusche} Platz/Plätze ohne Dusche ausgeblendet (heute ist ein Duschtag).` : null;
+  return { items: list, markt, ende: cands.length <= pick.length, hinweis: [hinweis, freiHinweis, duschHinweis].filter(Boolean).join(" ") || null, ki: kiOk };
+}
+
+/* ---------------- Funktion 3: Buchungstext (Haiku) ---------------- */
+const LANGNAME = { en: "Englisch", de: "Deutsch", fr: "Französisch", it: "Italienisch", es: "Spanisch", pt: "Portugiesisch", nl: "Niederländisch", da: "Dänisch", sv: "Schwedisch", no: "Norwegisch", fi: "Finnisch", pl: "Polnisch", cs: "Tschechisch", sk: "Slowakisch", sl: "Slowenisch", hr: "Kroatisch", hu: "Ungarisch", el: "Griechisch", ro: "Rumänisch", bg: "Bulgarisch" };
+const TXT = { type: "object", additionalProperties: false, required: ["betreff", "text", "deutsch"], properties: { betreff: { type: "string" }, text: { type: "string" }, deutsch: { type: "string" } } };
+async function bookingText(b, trip) {
+  const s = b.spot || {}, v = b.fahrzeug || {};
+  const lang = LANGNAME[s.sprache] ? s.sprache : langOf(s.cc);
+  const ankunft = /^\d{4}-\d\d-\d\d$/.test(b.ankunft || "") ? b.ankunft : null;
+  if (!ankunft || !s.name) throw httpErr(400, "Platz oder Ankunftstag fehlt");
+  const daysUntil = Math.round((Date.parse(ankunft) - Date.parse(ymd())) / 864e5);
+  const ausnahme = s.vorlauf_tage != null && s.vorlauf_tage > daysUntil;
+  const input = { platz: str(s.name, 120), sprache: LANGNAME[lang], ankunft, wochentag: new Date(ankunft + "T12:00Z").toLocaleDateString("de-AT", { weekday: "long" }), naechte: Math.max(1, Math.min(30, +b.naechte || 1)), uhrzeit: str(b.uhrzeit, 5) || null,
+    personen: Math.max(1, Math.min(9, +b.personen || 2)), namen: str(b.namen, 80) || null,
+    fahrzeug: { art: str(v.art, 60) || "Kastenwagen (Campervan)", laenge_m: v.laenge || null, hoehe_m: v.hoehe || null, kennzeichen: str(v.kennzeichen, 20) || null },
+    rezeption_bis: s.rezeption_bis || null, vorlauf: (s.vorlauf && s.vorlauf.wert) || null, ausnahme_noetig: ausnahme, tage_bis_ankunft: daysUntil };
+  const key = "text_" + sha(input), hit = cacheGet(key);
+  if (hit) return { ...hit, cached: true };
+  const user = `Schreibe zwei kurze, höfliche Anfragen (E-Mail/Nachricht) an diesen Campingplatz in der Sprache: ${input.sprache}.
+1. "normal": Anfrage für einen Stellplatz mit den Angaben unten (Ankunftstag, Nächte, Personen, Fahrzeug mit Länge/Höhe falls angegeben, voraussichtliche Ankunftszeit falls angegeben).
+2. "spaet": dieselbe Anfrage, aber für späte Ankunft: frage nach Self-Check-in oder einer späten Anreise-Möglichkeit${input.rezeption_bis ? ` (Rezeption laut Webseite bis ${input.rezeption_bis})` : ""}.
+${ausnahme ? `Wichtig: Der Platz verlangt laut Webseite eine längere Vorlaufzeit ("${input.vorlauf}"), bis zur Ankunft sind es nur ${daysUntil} Tag(e). Frage deshalb in beiden Texten ausdrücklich, ob ausnahmsweise trotzdem ein freier Platz für diesen Tag möglich ist.` : ""}
+Nichts erfinden: keine Preise, keine Wünsche oder Angaben, die unten nicht stehen. Fehlende Angaben einfach weglassen. Unterschreibe mit den Namen, falls angegeben.
+Zu jedem Text: "betreff" (kurz, in der Landessprache), "text" (in der Landessprache), "deutsch" (sinngemäße deutsche Übersetzung).
+Angaben: ${JSON.stringify(input)}`;
+  const r = await ki({ kind: "text", trip, model: MODEL_SMALL, effort: "low", maxTokens: 4000, user,
+    system: "Du schreibst kurze, freundliche Buchungsanfragen für Reisende. Antworte nur mit dem verlangten JSON.",
+    format: { type: "json_schema", schema: { type: "object", additionalProperties: false, required: ["normal", "spaet"], properties: { normal: TXT, spaet: TXT } } } });
+  const out = { normal: r.out.normal, spaet: r.out.spaet, sprache: lang, ausnahme, at: Date.now() };
+  cachePut(key, out);
+  return { ...out, usd: r.usd };
+}
+
+/* ---------------- Sterne (Google Places) – werden NICHT gespeichert ---------------- */
+async function stars(items) {
+  const k = keys().google; if (!k) return { off: true };
+  const out = {}, dr = dayRec();
+  for (const it of (items || []).slice(0, 12)) {
+    if (!it || !it.key || !isFinite(+it.lat) || !isFinite(+it.lon)) continue;
+    if (dr.g >= ST.cfg.gLimit) { out._limit = true; break; }
+    dr.g++; save();
+    try {
+      let p = null;
+      if (it.gid && /^[A-Za-z0-9_-]{10,300}$/.test(it.gid)) {
+        const r = await fetch(`https://places.googleapis.com/v1/places/${it.gid}`, { headers: { "X-Goog-Api-Key": k, "X-Goog-FieldMask": "id,rating,userRatingCount,googleMapsUri,location" }, signal: AbortSignal.timeout(15000) });
+        if (r.ok) p = await r.json(); else log("places", r.status);
+      } else {
+        const r = await fetch("https://places.googleapis.com/v1/places:searchText", { method: "POST", signal: AbortSignal.timeout(15000),
+          headers: { "X-Goog-Api-Key": k, "X-Goog-FieldMask": "places.id,places.rating,places.userRatingCount,places.googleMapsUri,places.location", "Content-Type": "application/json" },
+          body: JSON.stringify({ textQuery: str(it.name, 120), maxResultCount: 1, languageCode: "de", locationBias: { circle: { center: { latitude: +it.lat, longitude: +it.lon }, radius: 500 } } }) });
+        if (r.ok) p = ((await r.json()).places || [])[0] || null; else log("places", r.status, (await r.text()).slice(0, 200));
+      }
+      if (p && p.location && dist({ lat: p.location.latitude, lon: p.location.longitude }, { lat: +it.lat, lon: +it.lon }) < 400)
+        out[it.key] = { gid: p.id, r: p.rating != null ? p.rating : null, n: p.userRatingCount || 0, url: p.googleMapsUri || null };
+      else out[it.key] = { gid: null };
+    } catch (e) { log("places", e.message); }
+  }
+  return out;
+}
+
+/* ---------------- Funktion 5: Fahrzeugprofil (gilt für alle Reisen, beide Handys) ---------------- */
+const FZ_FILE = path.join(DIR, "fahrzeug.json");
+const FZ_FIELDS = { art: 60, marke: 60, modell: 60, kennzeichen: 20, zulassung: 40, laenge: "n", breite: "n", hoehe: "n", gewicht: "n", kraftstoff: 20, abgasnorm: 20,
+  tank: "n", verbrauch: "n", frischwasser: "n", grauwasser: "n", personen: "n", namen: 80, besuch: "n", wasserTage: "n", einkaufTage: "n", duscheTage: "n" };
+function fzGet() { return readJsonFile(FZ_FILE, null) || { upd: 0 }; }
+function fzPut(b) {
+  const o = { upd: Date.now() };
+  for (const [k, t] of Object.entries(FZ_FIELDS)) {
+    const v = b && b[k]; if (v == null || v === "") continue;
+    if (t === "n") { const n = parseFloat(String(v).replace(",", ".")); if (isFinite(n) && n >= 0 && n < 100000) o[k] = n; } else o[k] = str(v, t);
+  }
+  // bereits bezahlte Maut/Vignetten/Registrierungen (Funktion 5): Land, Art, gültig ab/bis
+  if (Array.isArray(b && b.vign)) o.vign = b.vign.slice(0, 30).map(x => ({ cc: str(x.cc, 2).toLowerCase(), art: str(x.art, 60), von: /^\d{4}-\d\d-\d\d$/.test(x.von) ? x.von : "", bis: /^\d{4}-\d\d-\d\d$/.test(x.bis) ? x.bis : "", notiz: str(x.notiz, 120) })).filter(x => /^[a-z]{2}$/.test(x.cc) && x.art);
+  writeJson(FZ_FILE, o); return o;
+}
+
+/* ---------------- Funktion 8: Ticket-Ablage (privat, nie mit Freunden geteilt) ---------------- */
+const TK = path.join(DIR, "tickets");
+const TK_MIME = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
+
+/* ---------------- Funktion 13: Werkstatt in der Nähe ---------------- */
+async function werkstatt(b) {
+  const c = { lat: +b.lat, lon: +b.lon }; if (!isFinite(c.lat) || !isFinite(c.lon)) throw httpErr(400, "Standort fehlt");
+  const q = R => { const a = `(around:${R},${c.lat.toFixed(5)},${c.lon.toFixed(5)})`; return `[out:json][timeout:30];(
+nwr${a}["shop"="car_repair"];nwr${a}["craft"="car_repair"];nwr${a}["shop"="car"]["service"~"repair"];nwr${a}["shop"="car"]["brand"~"ford",i];nwr${a}["shop"="truck_repair"];
+);out center tags 200;`; };
+  let R = 25000, els = await overpass(q(R));
+  if (els.length < 3) { R = 60000; els = await overpass(q(R)); }
+  const seen = new Set(), items = [];
+  for (const e of els) {
+    const t = e.tags || {}, p = elPos(e); if (!p) continue;
+    const key = normName(t.name) + Math.round(p.lat * 500) + Math.round(p.lon * 500); if (seen.has(key)) continue; seen.add(key);
+    const text = [t.name, t.brand, t.operator, t["service:vehicle:brand"], Object.keys(t).filter(k => /^service:vehicle:/.test(k) && t[k] === "yes").join(" ")].join(" ");
+    items.push({ id: "osm:" + e.type[0] + e.id, name: t.name || "Werkstatt ohne Namen", lat: p.lat, lon: p.lon, luft: Math.round(dist(c, p) / 100) / 10,
+      ford: /ford|transit/i.test(text), lkw: t.shop === "truck_repair" || /truck|lkw|transporter|van/i.test(text),
+      oeffnung: t.opening_hours || null, telefon: t.phone || t["contact:phone"] || null, web: webOf(t), marke: t.brand || null, ohneName: !t.name });
+  }
+  items.sort((a, b) => (b.ford - a.ford) || (a.ohneName - b.ohneName) || (a.luft - b.luft));
+  const top = items.slice(0, 8);
+  await addTimes(c, top);
+  return { items: top, abruf: ymd(), radius: R };
+}
+
+/* ---------------- Funktion 5: Route prüfen (Steigungen, Fähren, Single-Track, Höhen-/Breiten-/Gewichtsgrenzen) ---------------- */
+function parseMeter(v) {
+  const s = String(v || "").trim().toLowerCase(); if (!s || /default|none|below|unsigned/.test(s)) return null;
+  const ft = s.match(/^(\d+)\s*'\s*(\d+)?\s*"?$/); if (ft) return Math.round((+ft[1] * 0.3048 + (+ft[2] || 0) * 0.0254) * 100) / 100;
+  const m = s.replace(",", ".").match(/^([\d.]+)\s*(m)?$/); return m ? +m[1] : null;
+}
+function parseTonnen(v) { const m = String(v || "").replace(",", ".").match(/^([\d.]+)\s*(t)?$/i); return m ? +m[1] : null; }
+async function routeCheck(b) {
+  if (!keys().ors) return { off: true };
+  const pts = (b.pts || []).slice(0, 12).map(x => [+x.lon, +x.lat]).filter(x => isFinite(x[0]) && isFinite(x[1]));
+  if (pts.length < 2) throw httpErr(400, "Punkte fehlen");
+  const f = await orsDirections(pts, ["steepness", "waycategory", "tollways", "countryinfo"]);
+  const sum = f.properties.summary || {}, ex = f.properties.extras || {}, line = f.geometry.coordinates;
+  const steig = Math.max(0, ...((ex.steepness && ex.steepness.summary) || []).map(s => Math.abs(s.value)));
+  const STEIG = ["unter 1 %", "1–3 %", "4–6 %", "7–9 %", "10–15 %", "über 16 %"];
+  const wc = ((ex.waycategory && ex.waycategory.summary) || []).reduce((a, s) => a | s.value, 0);
+  const out = { km: Math.round((sum.distance || 0) / 100) / 10, min: Math.round((sum.duration || 0) / 60), steigung: steig >= 3 ? STEIG[steig] : null, faehre: !!(wc & 8), furt: !!(wc & 16), quelle: "openrouteservice + OpenStreetMap", abruf: ymd() };
+  try { const laender = await routeCountries(ex, line); out.laender = laender.map(l => ({ cc: l.cc, name: l.name, km: Math.round(l.km) })); out.maut = routeTolls(ex, line, laender); } catch (e) { out.laender = null; out.maut = null; }
+  // Grenzen und Single-Track entlang der Strecke aus OpenStreetMap (soweit eingetragen)
+  const step = Math.max(1, Math.ceil(line.length / 140));
+  const thin = line.filter((_, i) => i % step === 0 || i === line.length - 1).map(([lo, la]) => `${la.toFixed(5)},${lo.toFixed(5)}`).join(",");
+  try {
+    const els = await overpass(`[out:json][timeout:40];(way(around:12,${thin})["maxheight"];node(around:12,${thin})["maxheight"];way(around:12,${thin})["maxwidth"];way(around:12,${thin})["maxweight"];node(around:12,${thin})["highway"="passing_place"];way(around:8,${thin})["lanes"="1"]["highway"~"^(primary|secondary|tertiary|unclassified)$"];);out center tags 400;`);
+    const fz = b.fz || {}, limits = [];
+    for (const e of els) {
+      const t = e.tags || {}, p = elPos(e);
+      for (const [tag, art, soll, parse] of [["maxheight", "Höhe", fz.hoehe, parseMeter], ["maxwidth", "Breite", fz.breite, parseMeter], ["maxweight", "Gewicht", fz.gewicht ? fz.gewicht / 1000 : null, parseTonnen]]) {
+        if (!t[tag]) continue; const w = parse(t[tag]); if (w == null) continue;
+        const status = !soll ? "unbekannt" : w < soll ? "passt nicht" : w < soll + (art === "Gewicht" ? 0.2 : 0.1) ? "knapp" : "passt";
+        limits.push({ art, wert: w, text: t[tag], status, name: t.name || t.ref || "", lat: p && p.lat, lon: p && p.lon });
+      }
+    }
+    const rank = { "passt nicht": 0, knapp: 1, unbekannt: 2, passt: 3 };
+    out.grenzen = limits.sort((a, b) => rank[a.status] - rank[b.status]).slice(0, 12);
+    out.ausweichstellen = els.filter(e => e.tags && e.tags.highway === "passing_place").length;
+    out.einspurig = els.filter(e => e.tags && e.tags.lanes === "1").length;
+    out.osmOk = true;
+  } catch (e) { out.osmOk = false; }
+  return out;
+}
+
+/* ================= Stufe 3 ================= */
+
+/* ---------- Länder und Mautstrecken entlang einer Route (openrouteservice + OpenStreetMap) ---------- */
+// openrouteservice liefert eigene Länder-Nummern; die Zuordnung zum Länderkürzel wird einmal über Nominatim ermittelt und gemerkt
+const CCMAP_FILE = path.join(DIR, "ors-laender.json");
+let CCMAP = readJsonFile(CCMAP_FILE, {});
+let lastNomi = 0;
+async function nominatimCC(lat, lon) {
+  const wait = lastNomi + 1100 - Date.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait)); lastNomi = Date.now();
+  const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=3&lat=${lat}&lon=${lon}&accept-language=de`, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(15000) });
+  const j = await r.json(), a = j.address || {}; return { cc: String(a.country_code || "").toLowerCase(), name: a.country || "" };
+}
+function segKm(line, a, b) { let m = 0; for (let i = a + 1; i <= b && i < line.length; i++) m += dist({ lat: line[i - 1][1], lon: line[i - 1][0] }, { lat: line[i][1], lon: line[i][0] }); return m / 1000; }
+async function routeCountries(ex, line) {
+  const out = [];
+  for (const [a, b, v] of (ex.countryinfo && ex.countryinfo.values) || []) {
+    let m = CCMAP[v];
+    if (!m) { const [lo, la] = line[Math.floor((a + b) / 2)]; try { m = await nominatimCC(la, lo); if (m.cc) { CCMAP[v] = m; writeJson(CCMAP_FILE, CCMAP); } } catch (e) { m = { cc: "", name: "unbekannt" }; } }
+    const km = segKm(line, a, b), last = out[out.length - 1];
+    if (last && last.cc === m.cc) { last.km += km; last.bis = b; } else out.push({ cc: m.cc, name: m.name, km, von: a, bis: b });
+  }
+  return out;
+}
+// Mautstrecken laut OpenStreetMap (toll=yes); was dort nicht eingetragen ist, kennt die App nicht → "unbekannt", nie "keine Maut"
+function routeTolls(ex, line, countries) {
+  const res = [];
+  for (const [a, b, v] of (ex.tollways && ex.tollways.values) || []) {
+    if (v !== 1) continue; const km = segKm(line, a, b), prev = res[res.length - 1];
+    if (prev && segKm(line, prev.bis, a) < 2) { prev.bis = b; prev.km += km; continue; }
+    res.push({ von: a, bis: b, km });
+  }
+  return res.filter(t => t.km >= 0.3).slice(0, 25).map(t => {
+    const c = countries.find(c => c.von <= t.von && t.von <= c.bis) || {};
+    return { cc: c.cc || "", km: Math.round(t.km * 10) / 10, lat: line[t.von][1], lon: line[t.von][0], lat2: line[t.bis][1], lon2: line[t.bis][0] };
+  });
+}
+async function orsDirections(pts, extras) {
+  const k = keys().ors; if (!k) return null;
+  const dr = dayRec(); if (dr.ors >= ST.cfg.orsLimit) throw httpErr(429, "Tageslimit für Fahrzeit-Abfragen erreicht.");
+  dr.ors++; save();
+  const r = await fetch("https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson", { method: "POST", signal: AbortSignal.timeout(45000),
+    headers: { Authorization: k, "Content-Type": "application/json", "User-Agent": UA }, body: JSON.stringify({ coordinates: pts, extra_info: extras, instructions: false }) });
+  if (!r.ok) { const t = (await r.text()).slice(0, 300); log("ors route", r.status, t); throw httpErr(502, /routable point/i.test(t) ? "Ein Punkt liegt zu weit von einer Straße entfernt." : "Die Route konnte nicht berechnet werden."); }
+  const g = await r.json(), f = (g.features || [])[0]; if (!f) throw httpErr(502, "Keine Route gefunden.");
+  return f;
+}
+// ganze Grobroute: mehrere Teilstrecken (bei Fähren unterbrochen), je Teilstrecke Länder und Mautstrecken
+async function korridor(b) {
+  if (!keys().ors) return { off: true };
+  const segs = (b.segs || []).slice(0, 12).map(s => (s.pts || []).slice(0, 40).map(x => [+x.lon, +x.lat]).filter(x => isFinite(x[0]) && isFinite(x[1]))).filter(s => s.length >= 2);
+  if (!segs.length) throw httpErr(400, "Für die Route fehlen Punkte mit Position.");
+  const out = [];
+  for (let i = 0; i < segs.length; i++) {
+    phase(b, `Teilstrecke ${i + 1} von ${segs.length} wird berechnet …`);
+    try {
+      const f = await orsDirections(segs[i], ["tollways", "countryinfo"]), line = f.geometry.coordinates, ex = f.properties.extras || {}, sum = f.properties.summary || {};
+      const laender = await routeCountries(ex, line);
+      out.push({ i, km: Math.round((sum.distance || 0) / 1000), min: Math.round((sum.duration || 0) / 60), laender: laender.map(l => ({ cc: l.cc, name: l.name, km: Math.round(l.km) })), maut: routeTolls(ex, line, laender) });
+    } catch (e) { out.push({ i, error: e.message }); }
+  }
+  return { segs: out, quelle: "openrouteservice + OpenStreetMap", abruf: ymd() };
+}
+
+/* ---------- Funktion 10: Länder-Infos (Maut, Vignette, Umweltzonen, Verkehrsregeln, Notruf) ---------- */
+const LAND_DIR = path.join(DIR, "laender");
+const LAND_TOOL = {
+  name: "ergebnis", description: "Meldet die fertige Länder-Info. Genau einmal am Ende aufrufen.", strict: true,
+  input_schema: { type: "object", additionalProperties: false,
+    required: ["maut_pflicht", "maut_art", "maut_kosten", "maut_frist", "maut_sonder", "kauf_name", "kauf_url", "uz_regel", "uz_registrierung", "uz_staedte", "verkehr", "tempo", "notruf", "pflicht"],
+    properties: {
+      maut_pflicht: VAL, maut_art: VAL, maut_kosten: VAL, maut_frist: VAL, maut_sonder: VAL,
+      kauf_name: { type: "string", description: "Name des offiziellen staatlichen Anbieters, leer wenn nicht sicher" },
+      kauf_url: { type: "string", description: "offizielle Kaufseite (kein Wiederverkäufer), leer wenn nicht sicher" },
+      uz_regel: VAL, uz_registrierung: VAL,
+      uz_staedte: { type: "array", items: { type: "object", additionalProperties: false, required: ["stadt", "regel", "erlaubt", "quelle"],
+        properties: { stadt: { type: "string" }, regel: { type: "string" }, erlaubt: { type: "string", enum: ["ja", "nein", "registrierung", "unbekannt"] }, quelle: { type: "string" } } } },
+      verkehr: VAL, tempo: VAL, notruf: VAL, pflicht: VAL,
+    } },
+};
+const landFile = cc => path.join(LAND_DIR, cc.replace(/[^a-z]/g, "") + ".json");
+function landAll() { try { return fs.readdirSync(LAND_DIR).filter(f => /^[a-z]{2}\.json$/.test(f)).map(f => readJsonFile(path.join(LAND_DIR, f), null)).filter(Boolean).map(({ roh, ...c }) => c); } catch (e) { return []; } }
+async function landCard(b, trip) {
+  const cc = String(b.cc || "").toLowerCase().slice(0, 2); if (!/^[a-z]{2}$/.test(cc)) throw httpErr(400, "Länderkürzel fehlt");
+  if (!kiReady()) throw httpErr(503, "Die KI ist am Heimserver nicht eingerichtet.");
+  const fz = fzGet(), name = str(b.name, 60) || cc.toUpperCase(), abruf = ymd();
+  const fzTxt = `Kastenwagen-Wohnmobil (Pkw-Klasse bis 3,5 t)${fz.gewicht ? `, zulässiges Gesamtgewicht ${fz.gewicht} kg` : ""}${fz.hoehe ? `, Höhe ${fz.hoehe} m` : ""}${fz.laenge ? `, Länge ${fz.laenge} m` : ""}, Kraftstoff ${fz.kraftstoff || "Diesel"}, Abgasnorm ${fz.abgasnorm || "unbekannt"}, zugelassen in ${fz.zulassung || "Österreich"}`;
+  phase(b, `KI recherchiert Maut, Umweltzonen und Verkehrsregeln für ${name} …`);
+  const res = await ki({ kind: "land", trip, model: MODEL_BIG, effort: "medium", finalTool: "ergebnis", maxTokens: 16000,
+    system: "Du recherchierst für Reisende mit einem Wohnmobil die aktuellen, offiziellen Regeln eines Landes.\n" + RULES.replace("Höchstens zwei Seiten pro Ort.", "Höchstens acht Seiten insgesamt.") + `
+- Bevorzuge offizielle Seiten (Ministerien, staatliche Mautgesellschaften, Stadtverwaltungen, offizielle Umweltzonen-Portale wie gov.uk/clean-air-zones, lowemissionzones.scot, umwelt-plakette/Umweltbundesamt, certificat-air.gouv.fr). Automobilclubs (ADAC, ÖAMTC, AA, RAC) sind zweite Wahl. Vergleichs-, Werbe- oder Parkplatzportale nur, wenn es wirklich nichts Offizielles gibt.
+- Schreib jede Angabe vollständig, aber knapp (höchstens etwa 400 Zeichen).
+- Notrufnummern stehen auf offiziellen Seiten (z. B. Regierung, EU-Seite zu 112) – diese Seite laden und als Quelle nennen.
+- kauf_url nur, wenn es eindeutig die offizielle staatliche Kaufseite ist (z. B. asfinag.at, evinjeta.dars.si, gov.uk). Nie Wiederverkäufer-Seiten, die gegen Aufpreis Vignetten verkaufen. Im Zweifel leer lassen.
+- maut_pflicht beginnt mit "Ja" oder "Nein" und sagt kurz wofür (Autobahn-Vignette, Streckenmaut, einzelne Brücken/Tunnel, Stadtmaut).
+- maut_sonder: einzelne Strecken, Brücken, Tunnel oder Städte mit eigener Maut, die eine Vignette NICHT abdeckt.
+- maut_frist: Zahlungsfristen (z. B. "bis Mitternacht des Folgetags online zahlen").
+- uz_regel: was für dieses Fahrzeug (Diesel, Abgasnorm) in Umweltzonen gilt. uz_staedte: die Städte mit Umweltzone/Clean Air Zone/LEZ (höchstens 20) mit erlaubt=ja/nein/registrierung/unbekannt für dieses Fahrzeug.
+- tempo: Höchstgeschwindigkeiten für dieses Fahrzeug innerorts / außerorts / Autobahn.`,
+    user: `Land: ${name} (${cc.toUpperCase()}). Heute ist ${abruf}.\nFahrzeug: ${fzTxt}.\nRecherchiere: Maut und Vignette (Pflicht, Art, Kosten für dieses Fahrzeug, Fristen, Sondermaut-Strecken, offizieller Kauf), Umweltzonen (Regel für dieses Fahrzeug, Registrierung/Plakette, Städte), Verkehrsregeln mit Besonderheiten (z. B. Linksverkehr), Tempolimits, Notrufnummern, Pflicht-Ausrüstung (z. B. Warnweste).`,
+    tools: webTools(8, 10).concat(LAND_TOOL) });
+  return landBuild(cc, name, abruf, fz, res.out, res.urls, res.usd);
+}
+function landBuild(cc, name, abruf, fz, o, urls, usd) {
+  const res = { urls: new Set(urls) }, chk = checker(res.urls, [], 800);
+  const card = { cc, name, abruf, at: Date.now(), geprueft: null, fz: { kraftstoff: fz.kraftstoff || null, abgasnorm: fz.abgasnorm || null, gewicht: fz.gewicht || null } };
+  for (const k of ["maut_pflicht", "maut_art", "maut_kosten", "maut_frist", "maut_sonder", "uz_regel", "uz_registrierung", "verkehr", "tempo", "notruf", "pflicht"]) card[k] = chk(o[k]);
+  const hosts = new Set([...res.urls].map(hostOf));
+  card.kauf = o.kauf_url && /^https:\/\//.test(o.kauf_url) && hosts.has(hostOf(o.kauf_url)) ? { name: str(o.kauf_name, 80) || hostOf(o.kauf_url), url: str(o.kauf_url, 300) } : null;
+  card.uz_staedte = (o.uz_staedte || []).slice(0, 20).map(s => { const q = chk({ wert: s.regel || s.stadt, quelle: s.quelle }); return q.quelle ? { stadt: str(s.stadt, 60), regel: str(s.regel, 400), erlaubt: s.erlaubt, quelle: q.quelle } : null; }).filter(Boolean);
+  card.usd = usd; card.roh = { o, urls: [...res.urls] }; // Rohantwort: Karte lässt sich später ohne neue KI-Kosten neu aufbauen
+  fs.mkdirSync(LAND_DIR, { recursive: true });
+  const old = readJsonFile(landFile(cc), null); if (old) { const ar = path.join(LAND_DIR, "alt"); fs.mkdirSync(ar, { recursive: true }); writeJson(path.join(ar, `${cc}-${old.abruf || "alt"}.json`), old); }
+  writeJson(landFile(cc), card);
+  const { roh, ...ohne } = card; return { card: ohne };
+}
+/* ---------- Funktion 9: Belege auslesen (Haiku, Fotos privat – nie mit Freunden geteilt) ---------- */
+const BELEG_DIR = path.join(DIR, "belege");
+const noCard = s => String(s || "").replace(/(?:\d[ -]?){12,19}/g, "[Nummer entfernt]"); // keine Karten- oder Kontonummern speichern
+async function belegLesen(b, trip) {
+  const ids = (b.fotos || []).slice(0, 5).filter(id => /^[a-z0-9]{8,40}$/.test(id));
+  if (!ids.length) throw httpErr(400, "Kein Belegfoto");
+  const dir = path.join(BELEG_DIR, trip), imgs = [];
+  for (const id of ids) { const f = path.join(dir, id + ".jpg"); if (!fs.existsSync(f)) throw httpErr(404, "Belegfoto noch nicht am Heimserver"); imgs.push(fs.readFileSync(f).toString("base64")); }
+  const rub = (b.rubriken || []).map(r => str(r, 40)).filter(Boolean).slice(0, 20); if (!rub.includes("Sonstiges")) rub.push("Sonstiges");
+  const content = [...imgs.map(data => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data } })), { type: "text", text:
+`${imgs.length > 1 ? `Das sind ${imgs.length} Fotos EINES langen Belegs, von oben nach unten. Sie überschneiden sich – Zeilen im Überschneidungsbereich nur einmal zählen. ` : ""}Lies aus dem Beleg: Gesamtbetrag (die Endsumme, die bezahlt wurde – nicht Zwischensummen, nicht MwSt.), Währung (ISO-Code, z. B. EUR, GBP), Datum (JJJJ-MM-TT), Händler/Geschäft (Name, ohne Adresse), und schlage eine Rubrik vor.
+Regeln: Nichts raten. Ist eine Angabe nicht sicher lesbar, lass sie leer ("") und schreib in "unsicher", was fehlt oder unklar ist. Schreib NIE Kartennummern, Kontonummern, Terminal- oder Autorisierungsnummern ab. "betrag" nur als Zahl mit Punkt (z. B. "23.40").`}];
+  const r = await ki({ kind: "beleg", trip, model: MODEL_SMALL, effort: "low", maxTokens: 1500, user: content,
+    system: "Du liest Kassenbelege genau ab. Antworte nur mit dem verlangten JSON.",
+    format: { type: "json_schema", schema: { type: "object", additionalProperties: false, required: ["lesbar", "betrag", "waehrung", "datum", "haendler", "rubrik", "unsicher"],
+      properties: { lesbar: { type: "boolean" }, betrag: { type: "string" }, waehrung: { type: "string" }, datum: { type: "string" }, haendler: { type: "string" }, rubrik: { type: "string", enum: rub }, unsicher: { type: "string" } } } } });
+  const o = r.out, betrag = /^\d+(\.\d{1,2})?$/.test(String(o.betrag || "").trim()) ? +o.betrag : null;
+  return { lesbar: !!o.lesbar, betrag, waehrung: /^[A-Z]{3}$/.test(o.waehrung || "") ? o.waehrung : "", datum: /^\d{4}-\d\d-\d\d$/.test(o.datum || "") ? o.datum : "", haendler: noCard(str(o.haendler, 80)), rubrik: rub.includes(o.rubrik) ? o.rubrik : "Sonstiges", unsicher: noCard(str(o.unsicher, 300)), usd: r.usd };
+}
+
+/* ---------- Funktion 11: Tagebuchtext-Entwurf (pro Schreiber, privat) ---------- */
+const ENTW_DIR = path.join(DIR, "entwurf");
+async function entwurf(b, trip) {
+  const d = /^\d{4}-\d\d-\d\d$/.test(b.d || "") ? b.d : null, au = String(b.au || "").replace(/[^a-z0-9]/gi, "").slice(0, 40);
+  if (!d || !au) throw httpErr(400, "Tag oder Schreiber fehlt");
+  const daten = b.daten || {}, bilder = (b.bilder || []).slice(0, 6).filter(x => /^data:image\/jpeg;base64,/.test(x));
+  const content = [...bilder.map(x => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: x.split(",")[1] } })), { type: "text", text:
+`Schreib einen Entwurf für den Tagebuchtext von ${str(b.an, 40) || "uns"} für ${d}, in der Wir-Form, im Stil eines persönlichen Reisetagebuchs.
+Ton: ${str(b.ton, 200) || "locker, warm, nicht kitschig, 120 bis 220 Wörter"}.
+${b.stil ? `Stilvorlage (so schreibt ${str(b.an, 40) || "die Person"} sonst – Ton und Satzbau übernehmen, Inhalt NICHT übernehmen):\n"""${str(b.stil, 1500)}"""` : ""}
+Strenge Regel: Nutze NUR die Angaben unten. Auch keine Absichten, Vorgeschichten, Bewertungen oder Reihenfolgen dazudichten (z. B. nicht „stand ganz oben auf unserer Liste“, nicht „zum Abschluss“, wenn die Uhrzeit nicht bekannt ist)${bilder.length ? " und was auf den Fotos eindeutig zu sehen ist" : ""}. Erfinde keine Erlebnisse, Personen, Gefühle, Gespräche, Essen oder Wetter, die nicht in den Angaben stehen. Fehlt etwas, lass es weg. Stichworte der Person haben Vorrang.
+In "fehlt" nennst du kurz, was du gerne wüsstest, um den Text lebendiger zu machen (z. B. "Wie war das Essen?"), ohne es zu erfinden.
+Angaben (JSON): ${JSON.stringify(daten).slice(0, 12000)}`}];
+  const r = await ki({ kind: "entwurf", trip, model: MODEL_BIG, effort: "low", maxTokens: 3000, user: content,
+    system: "Du hilfst beim Schreiben eines Reisetagebuchs auf Deutsch. Antworte nur mit dem verlangten JSON.",
+    format: { type: "json_schema", schema: { type: "object", additionalProperties: false, required: ["text", "fehlt"], properties: { text: { type: "string" }, fehlt: { type: "string" } } } } });
+  const out = { d, au, text: str(r.out.text, 6000), fehlt: str(r.out.fehlt, 500), at: Date.now(), mitFotos: bilder.length, usd: r.usd };
+  fs.mkdirSync(path.join(ENTW_DIR, trip), { recursive: true }); writeJson(path.join(ENTW_DIR, trip, `${au}_${d}.json`), out);
+  return out;
+}
+
+/* ---------- Funktion 5: Hinweise aus Bewertungen (zusammengefasst, nicht zitiert) ---------- */
+// Campercontact und park4night verbieten das Auslesen – gesperrt; Google-Bewertungen dürfen nicht gespeichert/verarbeitet werden – gesperrt
+const BEW_BLOCK = BLOCKED.concat(["campercontact.com", "park4night.com", "google.com", "maps.google.com", "google.co.uk", "google.de"]);
+const BEW_TOOL = { name: "ergebnis", description: "Meldet die zusammengefassten Hinweise. Genau einmal am Ende aufrufen.", strict: true,
+  input_schema: { type: "object", additionalProperties: false, required: ["kommentare_gesamt", "hinweise", "quellen"], properties: {
+    kommentare_gesamt: { type: "integer", description: "Zahl der gelesenen Kommentare, 0 wenn keine" },
+    hinweise: { type: "array", items: { type: "object", additionalProperties: false, required: ["thema", "anzahl", "zusammenfassung", "neueste", "quelle"], properties: {
+      thema: { type: "string", enum: ["zufahrt_eng", "steigung", "boden", "platzgroesse", "hoehe", "sonstiges"] }, anzahl: { type: "integer" }, zusammenfassung: { type: "string" }, neueste: { type: "string", description: "Datum des neuesten passenden Kommentars JJJJ-MM oder leer" }, quelle: { type: "string" } } } },
+    quellen: { type: "array", items: { type: "string" } } } } };
+async function bewertung(b, trip) {
+  const name = str(b.name, 120); if (!name) throw httpErr(400, "Platz fehlt");
+  const key = "bew_" + sha({ name, lat: (+b.lat).toFixed(3), lon: (+b.lon).toFixed(3) }), hit = cacheGet(key); if (hit) return { ...hit, cached: true };
+  phase(b, `KI liest Bewertungen zu ${name} …`);
+  const web = /^https?:\/\//.test(b.web || "") ? b.web : "";
+  const res = await ki({ kind: "bewertung", trip, model: MODEL_BIG, effort: "medium", finalTool: "ergebnis", maxTokens: 8000,
+    system: `Du fasst öffentlich lesbare Gäste-Kommentare zu einem Camping-/Stellplatz zusammen, für Reisende mit einem ${b.laenge ? b.laenge + " m langen" : ""} Kastenwagen.
+- Suche mit web_search nach Bewertungen/Erfahrungen (z. B. Seite des Platzes, pitchup, ukcampsite, ACSI, Foren). campercontact, park4night und Google sind gesperrt – nicht verwenden.
+- Zähle nur Kommentare, die du in dieser Recherche wirklich gelesen hast. Fasse zusammen, zitiere nicht wörtlich. Nichts erfinden, nichts aus dem Gedächtnis.
+- Themen: enge Zufahrt, Steigung, Boden (matschig, Kies, uneben), Platzgröße/Länge, Höhe (Bäume, Durchfahrten), Sonstiges Wichtiges für große Fahrzeuge.
+- "anzahl" = wie viele Kommentare das Thema nennen; "quelle" = URL der Seite. Findest du keine Kommentare: kommentare_gesamt 0, hinweise leer.
+- Höchstens 3 Seiten laden. Texte auf Deutsch.`,
+    user: `Platz: ${name}${b.ort ? ", " + str(b.ort, 80) : ""} (Position ${(+b.lat).toFixed(4)}, ${(+b.lon).toFixed(4)}). Heute: ${ymd()}.${web ? `\nWebseite des Platzes (darf mit web_fetch geladen werden): ${web}` : ""}`,
+    tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 3, blocked_domains: BEW_BLOCK }, { type: "web_fetch_20250910", name: "web_fetch", max_uses: 3, max_content_tokens: 8000, blocked_domains: BEW_BLOCK }, BEW_TOOL] });
+  const hosts = new Set([...res.urls].map(hostOf)), ok = u => /^https?:\/\//.test(u || "") && hosts.has(hostOf(u)) && !BEW_BLOCK.some(x => hostOf(u).endsWith(x));
+  const o = res.out, hinweise = (o.hinweise || []).filter(h => ok(h.quelle) && h.anzahl > 0).slice(0, 6).map(h => ({ thema: h.thema, anzahl: Math.round(h.anzahl), text: str(h.zusammenfassung, 300), neueste: /^\d{4}-\d\d/.test(h.neueste || "") ? h.neueste.slice(0, 7) : "", quelle: str(h.quelle, 400) }));
+  const out = { gesamt: hinweise.length ? Math.max(Math.round(+o.kommentare_gesamt || 0), ...hinweise.map(h => h.anzahl)) : Math.max(0, Math.round(+o.kommentare_gesamt || 0)), hinweise, quellen: (o.quellen || []).filter(ok).slice(0, 5), abruf: ymd() };
+  cachePut(key, out); return { ...out, usd: res.usd };
+}
+
+// generischer Auftrag (Job) mit Doppel-Schutz, wie bei den Vorschlägen
+function startJob(tid, jid, fn) {
+  let j = JOBS.get(jid);
+  if (j && (j.state === "running" || (j.state === "done" && Date.now() - j.at < 15 * 60e3))) { log("doppelte Anfrage abgefangen", jid); return j; }
+  j = { tid, state: "running", at: Date.now() }; JOBS.set(jid, j);
+  j.promise = (async () => {
+    try { j.resp = await fn(j); j.state = "done"; }
+    catch (e) { j.state = "error"; j.code = e.code || 500; j.error = e.code ? e.message : "Fehler am Heimserver: " + e.message; if (!e.code) log("Fehler", e.stack || e.message); }
+    j.at = Date.now();
+  })();
+  return j;
+}
+
+/* ---------------- HTTP ---------------- */
+// laufende und gerade fertige Suchen (im Speicher, 30 Minuten)
+const JOBS = new Map();
+setInterval(() => { for (const [k, j] of JOBS) if (j.state !== "running" && Date.now() - j.at > 30 * 60e3) JOBS.delete(k); }, 5 * 60e3);
+function status(tid) {
+  const k = keys(), d = dayRec();
+  return { ...kiStatus(), ors: !!k.ors, google: !!k.google, cfg: ST.cfg, heute: { n: d.n, usd: d.usd, g: d.g, ors: d.ors }, reise: tripRec(tid), est: { sights: estimate("sights"), spots: estimate("spots"), text: estimate("text"), land: estimate("land"), bewertung: estimate("bewertung"), beleg: estimate("beleg"), entwurf: estimate("entwurf") } };
+}
+async function handle(req, res, url, p, h) {
+  const q = url.searchParams, M = req.method;
+  const tid = q.get("t") || "";
+  if (!h.auth(tid, q.get("k"))) return h.json(res, 403, { error: "Reise unbekannt" });
+  try {
+    if (p[0] === "status" && M === "GET") return h.json(res, 200, status(tid));
+    if (p[0] === "cfg" && M === "POST") {
+      const b = await h.readJson(req) || {};
+      if (b.limit != null) ST.cfg.limit = Math.max(0, Math.min(100, Math.round(+b.limit) || 0));
+      if (b.test != null) ST.cfg.test = !!b.test;
+      save(); return h.json(res, 200, status(tid));
+    }
+    if (p[0] === "freistehen") {
+      if (M === "GET") return h.json(res, 200, freiGet());
+      if (M === "PUT") return h.json(res, 200, freiPut(await h.readJson(req)));
+    }
+    if (p[0] === "fahrzeug") {
+      if (M === "GET") return h.json(res, 200, fzGet());
+      if (M === "PUT") return h.json(res, 200, fzPut(await h.readJson(req)));
+    }
+    if (p[0] === "werkstatt" && M === "POST") return h.json(res, 200, await werkstatt(await h.readJson(req) || {}));
+    if (p[0] === "route" && M === "POST") return h.json(res, 200, await routeCheck(await h.readJson(req) || {}));
+    // Stufe 3: ganze Grobroute (Länder + Maut), als Auftrag, weil die Länder-Zuordnung beim ersten Mal etwas dauert
+    if (p[0] === "korridor" && M === "POST") {
+      const b = await h.readJson(req) || {};
+      const jid = tid + "_kor_" + sha(b.segs || []);
+      startJob(tid, jid, jj => { b._job = jj; return korridor(b); });
+      return h.json(res, 200, { job: jid });
+    }
+    // Stufe 3 Teil B
+    if (p[0] === "beleg") { // Belegfoto ablegen/holen (privat)
+      const id = q.get("id") || ""; if (!/^[a-z0-9]{8,40}$/.test(id)) return h.json(res, 400, { error: "Beleg-Kennung fehlt" });
+      const dir = path.join(BELEG_DIR, tid), f = path.join(dir, id + ".jpg");
+      if (M === "PUT") { const body = await h.readRaw(req, 15 * 1024 * 1024); if (body.length < 100 || body[0] !== 0xff || body[1] !== 0xd8) return h.json(res, 400, { error: "Nur JPG-Fotos" }); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(f, body); return h.json(res, 200, { ok: true }); }
+      if (M === "GET") { if (!fs.existsSync(f)) return h.json(res, 404, { error: "Belegfoto nicht am Heimserver" }); res.writeHead(200, { "Content-Type": "image/jpeg", "Access-Control-Allow-Origin": "*", "Cache-Control": "private, no-store", "Content-Length": fs.statSync(f).size }); return fs.createReadStream(f).pipe(res); }
+    }
+    if (p[0] === "beleglesen" && M === "POST") { const r = await belegLesen(await h.readJson(req) || {}, tid); return h.json(res, 200, { ...r, status: status(tid) }); }
+    if (p[0] === "entwurf") {
+      if (M === "POST") { const r = await entwurf(await h.readJson(req) || {}, tid); return h.json(res, 200, { ...r, status: status(tid) }); }
+      if (M === "GET") { const au = String(q.get("au") || "").replace(/[^a-z0-9]/gi, ""), d = q.get("d") || ""; return h.json(res, 200, /^\d{4}-\d\d-\d\d$/.test(d) && au ? readJsonFile(path.join(ENTW_DIR, tid, `${au}_${d}.json`), null) : null); }
+    }
+    if (p[0] === "bewertung" && M === "POST") {
+      const b = await h.readJson(req) || {};
+      const key = "bew_" + sha({ name: str(b.name, 120), lat: (+b.lat).toFixed(3), lon: (+b.lon).toFixed(3) });
+      if (!cacheGet(key) && ST.cfg.test && !b.ok && kiReady() && dayRec().n < ST.cfg.limit) return h.json(res, 200, { confirm: true, est: estimate("bewertung"), n: dayRec().n, limit: ST.cfg.limit });
+      const jid = tid + "_" + key; startJob(tid, jid, jj => { b._job = jj; return bewertung(b, tid); });
+      return h.json(res, 200, { job: jid });
+    }
+    if (p[0] === "laender") {
+      if (M === "GET") return h.json(res, 200, landAll());
+      if (M === "PUT") { // „geprüft“ setzen oder zurücknehmen
+        const b = await h.readJson(req) || {}, cc = String(b.cc || "").toLowerCase(), c = readJsonFile(landFile(cc), null);
+        if (!c) return h.json(res, 404, { error: "Länder-Info nicht gefunden" });
+        c.geprueft = b.geprueft ? ymd() : null; c.notiz = str(b.notiz, 1000); writeJson(landFile(cc), c); const { roh, ...ohne } = c; return h.json(res, 200, ohne);
+      }
+      if (M === "POST") {
+        const b = await h.readJson(req) || {}, cc = String(b.cc || "").toLowerCase();
+        if (ST.cfg.test && !b.ok && kiReady() && dayRec().n < ST.cfg.limit) return h.json(res, 200, { confirm: true, est: estimate("land"), n: dayRec().n, limit: ST.cfg.limit });
+        const jid = tid + "_land_" + cc;
+        startJob(tid, jid, jj => { b._job = jj; return landCard(b, tid); });
+        return h.json(res, 200, { job: jid });
+      }
+    }
+    if (p[0] === "ticket") {
+      const id = q.get("id") || ""; if (!/^[a-z0-9]{8,40}$/.test(id)) return h.json(res, 400, { error: "Ticket-Kennung fehlt" });
+      const dir = path.join(TK, tid), bin = path.join(dir, id + ".bin"), meta = path.join(dir, id + ".json");
+      if (M === "PUT") {
+        const mime = q.get("mime") || ""; if (!TK_MIME.has(mime)) return h.json(res, 400, { error: "Nur Fotos (JPG/PNG/WebP) oder PDF" });
+        const body = await h.readRaw(req, 20 * 1024 * 1024); if (!body.length) return h.json(res, 400, { error: "leer" });
+        fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(bin, body);
+        writeJson(meta, { id, name: str(q.get("name"), 120), mime, size: body.length, plan: str(q.get("plan"), 40), at: Date.now() });
+        return h.json(res, 200, { ok: true, size: body.length });
+      }
+      if (M === "GET") {
+        const m = readJsonFile(meta, null); if (!m || !fs.existsSync(bin)) return h.json(res, 404, { error: "Ticket nicht am Heimserver" });
+        res.writeHead(200, { "Content-Type": m.mime, "Access-Control-Allow-Origin": "*", "Cache-Control": "private, no-store", "Content-Length": fs.statSync(bin).size });
+        return fs.createReadStream(bin).pipe(res);
+      }
+      if (M === "DELETE") { // zur Sicherheit nicht endgültig löschen, sondern in "geloescht" verschieben
+        const tr = path.join(dir, "geloescht"); fs.mkdirSync(tr, { recursive: true });
+        for (const f of [bin, meta]) try { fs.renameSync(f, path.join(tr, path.basename(f))); } catch (e) {}
+        return h.json(res, 200, { ok: true });
+      }
+    }
+    if (p[0] === "verlauf" && M === "GET") return h.json(res, 200, histGet(tid));
+    if (p[0] === "verlauf" && M === "DELETE" && q.get("id")) { writeJson(histFile(tid), histGet(tid).filter(s => s.id !== q.get("id"))); return h.json(res, 200, { ok: true }); }
+    if (p[0] === "job" && M === "GET") {
+      const j = JOBS.get(q.get("id") || "");
+      if (!j || j.tid !== tid) return h.json(res, 200, { error: "Suche nicht mehr bekannt – bitte nochmal starten (es entstehen keine doppelten Kosten).", code: 410 });
+      if (j.state === "running") return h.json(res, 200, { state: "running", sek: Math.round((Date.now() - j.at) / 1000), schritt: j.phase || "" });
+      if (j.state === "error") return h.json(res, 200, { error: j.error, code: j.code });
+      return h.json(res, 200, { ...j.resp, status: status(tid) });
+    }
+    if ((p[0] === "sights" || p[0] === "spots") && M === "POST") {
+      const b = await h.readJson(req) || {}; if (!b.center) return h.json(res, 400, { error: "Ort fehlt" });
+      const kind = p[0];
+      const ckey = kind + "_" + sha({ lat: (+b.center.lat).toFixed(3), lon: (+b.center.lon).toFixed(3), r: b.radius, ex: [...(b.exclude || [])].sort(), day: kind === "spots" ? b.day : 0, cc: b.center.cc, it: (b.items || []).map(x => x.id), opt: kind === "spots" ? [!!b.keinFrei, !!b.brauchtDusche, !!b.einkauf] : 0 });
+      // Doppelte Anfragen (Doppeltipp oder automatische Wiederholung bei langer Wartezeit) hängen sich an den laufenden/fertigen Auftrag – keine zweiten Kosten
+      const jid = tid + "_" + ckey + "_" + (b.setId || "");
+      let j = JOBS.get(jid);
+      if (j && (j.state === "running" || (j.state === "done" && Date.now() - j.at < 15 * 60e3))) {
+        log("doppelte Anfrage abgefangen", kind, tid);
+        if (b.async) return h.json(res, 200, { job: jid });
+        await j.promise; return j.state === "done" ? h.json(res, 200, { ...j.resp, status: status(tid) }) : h.json(res, j.code || 500, { error: j.error });
+      }
+      if (!cacheGet(ckey)) {
+        const d = dayRec();
+        if (ST.cfg.test && !b.ok && kiReady() && d.n < ST.cfg.limit) return h.json(res, 200, { confirm: true, est: estimate(kind), n: d.n, limit: ST.cfg.limit });
+      }
+      j = { tid, state: "running", at: Date.now() };
+      JOBS.set(jid, j);
+      j.promise = (async () => {
+        try {
+          let r = cacheGet(ckey); const cached = !!r;
+          if (!r) { b._job = j; r = kind === "sights" ? await sights(b, tid) : await spots(b, tid); if (r.ki) cachePut(ckey, r); }
+          // als Vorschlags-Satz im Verlauf der Reise ablegen (bei "Weitere laden" an den Satz anhängen)
+          const list = histGet(tid); let set = b.setId && list.find(s => s.id === b.setId);
+          if (set) { const have = new Set(set.items.map(i => i.id)); set.items.push(...r.items.filter(i => !have.has(i.id))); set.ende = r.ende; set.hinweis = r.hinweis || set.hinweis; set.upd = Date.now(); }
+          else set = { id: crypto.randomBytes(6).toString("hex"), kind, at: Date.now(), upd: Date.now(), day: str(b.day, 10) || null, center: { lat: +b.center.lat, lon: +b.center.lon, name: str(b.center.name, 120), cc: str(b.center.cc, 10) }, radius: b.radius || null, items: r.items, ende: r.ende, hinweis: r.hinweis, markt: r.markt || null, opt: { keinFrei: !!b.keinFrei, brauchtDusche: !!b.brauchtDusche, einkauf: !!b.einkauf } };
+          histPut(tid, set);
+          j.resp = { set, neu: r.items.map(i => i.id), cached }; j.state = "done"; j.at = Date.now();
+        } catch (e) { j.state = "error"; j.code = e.code || 500; j.error = e.code ? e.message : "Fehler am Heimserver: " + e.message; j.at = Date.now(); if (!e.code) log("Fehler", e.stack || e.message); }
+      })();
+      if (b.async) return h.json(res, 200, { job: jid }); // neue App: fragt mit /job nach
+      await j.promise; // alte App: wartet wie bisher
+      return j.state === "done" ? h.json(res, 200, { ...j.resp, status: status(tid) }) : h.json(res, j.code, { error: j.error });
+    }
+    if (p[0] === "text" && M === "POST") { const r = await bookingText(await h.readJson(req) || {}, tid); return h.json(res, 200, { ...r, status: status(tid) }); }
+    if (p[0] === "stars" && M === "POST") { const b = await h.readJson(req) || {}; return h.json(res, 200, await stars(b.items)); }
+    if (p[0] === "times" && M === "POST") {
+      const b = await h.readJson(req) || {}, pts = (b.pts || []).slice(0, 12).map(x => ({ lat: +x.lat, lon: +x.lon })).filter(x => isFinite(x.lat) && isFinite(x.lon));
+      if (pts.length < 2) return h.json(res, 400, { error: "Punkte fehlen" });
+      if (!keys().ors) return h.json(res, 200, { off: true });
+      const legs = [];
+      for (let i = 0; i < pts.length - 1; i++) { const m = await orsMatrix(pts[i], [pts[i + 1]]); legs.push(m && m[0] && m[0].min != null ? m[0] : null); }
+      return h.json(res, 200, { legs, quelle: "openrouteservice", abruf: ymd() });
+    }
+    return h.json(res, 404, { error: "Nicht gefunden" });
+  } catch (e) {
+    if (e.code) return h.json(res, e.code, { error: e.message, ...(e.extra || {}) });
+    log("Fehler", e.stack || e.message); return h.json(res, 500, { error: "Fehler am Heimserver: " + e.message });
+  }
+}
+
+module.exports = { handle, flush, _test: { korridor, routeCheck, landBuild, fzGet, belegLesen, entwurf, BELEG_DIR } };

@@ -225,6 +225,7 @@ code.path{display:block;background:#fff;border:1px solid var(--line);border-radi
 <input type="file" id="gpxPick" accept=".gpx,application/gpx+xml,text/xml" hidden>
 <input type="file" id="musicPick" accept="audio/*" hidden>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="assist.js"></script>
 <script>
 "use strict";
 /* ================= Grundlagen ================= */
@@ -235,6 +236,7 @@ const HS_URL = "https://heimserver.tail3903ae.ts.net/reise/";
 const ON_HS = /heimserver|^192\.168\.133\.167$/.test(location.hostname);
 const SRV = (ON_HS ? location.origin : (localStorage.rt_srv || "")).replace(/\/+$/,"");
 const TILE = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const AS = typeof ASSIST!=="undefined" ? ASSIST : null; // Reiseassistent (assist.js) – fehlt er, läuft alles wie bisher
 const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 const GEO_URL = "https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@v5.1.2/geojson/ne_110m_admin_0_countries.geojson";
 const COLORS = ["#0e7c7b","#e0603a","#6b5bd2","#c48a12"];
@@ -258,7 +260,7 @@ const debounce = (fn,ms) => { let h; return (...a) => { clearTimeout(h); h=setTi
 const LS = { get:(k,d)=>{ try{ const v=localStorage.getItem(k); return v==null?d:JSON.parse(v); }catch(e){ return d; } }, set:(k,v)=>localStorage.setItem(k,JSON.stringify(v)) };
 const MOODS = ["😄","🙂","😌","😐","😴","🥵","🥶","😢","🤩","❤️"];
 const WMO = c => c==null ? "" : c===0?"☀️":c<=2?"🌤️":c===3?"☁️":c<=48?"🌫️":c<=57?"🌦️":c<=67?"🌧️":c<=77?"🌨️":c<=82?"🌧️":c<=86?"🌨️":"⛈️";
-const CATS = ["🍝 Essen","🛏️ Unterkunft","🚗 Transport","🎟️ Eintritt","🛍️ Einkauf","☕ Sonstiges"];
+const CATS = (()=>{ const c=LS.get("rt_cats",null); return Array.isArray(c)&&c.length ? c : ["⛺ Campingplatz","🛒 Lebensmittel","🍝 Essen","⛽ Sprit","🅿️ Parken","🎟️ Eintritt","⛴️ Fähre","🛣️ Maut","🛍️ Einkauf","☕ Sonstiges"]; })();
 const PACK = {"Dokumente":["Reisepass / Ausweis","Führerschein","E-Card / Versicherungskarte","Tickets & Buchungen","Bankomatkarte & Bargeld"],"Technik":["Handy-Ladekabel","Powerbank","Kopfhörer","Reiseadapter"],"Kleidung":["Unterwäsche","Socken","T-Shirts","Hosen","Pullover / Jacke","Regenjacke","Schlafgewand","Badesachen","Schuhe"],"Hygiene":["Zahnbürste & Zahnpasta","Duschgel / Shampoo","Deo","Sonnencreme","Medikamente","Erste-Hilfe-Set"],"Sonstiges":["Sonnenbrille","Trinkflasche","Proviant für die Fahrt","Buch / Spiele"]};
 let me = LS.get("rt_me", null);
 function setMe(name){ me = { id: (me&&me.id) || uid(8), name: name.trim().slice(0,40) }; LS.set("rt_me", me); }
@@ -636,11 +638,13 @@ function rTage(v){
     <div class="row" style="margin-top:12px"><span class="dot ${tracking()?"live":bgGps()?"bg":""}"></span><div class="grow small" id="trkInfo"></div></div>
     <div class="row" style="margin-top:10px">${bgGps()?"":`<button class="btn ${tracking()?"warn":"sec"}" data-act="${tracking()?"trkStop":"trkStart"}">${tracking()?"⏹ Route stoppen":"▶️ Route aufzeichnen"}</button>`}<button class="btn sec" data-act="checkIn">📍 Ort merken</button><button class="btn sec" data-act="addPhotosToday">📷 Fotos</button></div></div>`; }
   if (ph==="nach") top+=`<div class="card hero"><h3 style="margin:0">Willkommen zurück! 🏡</h3><div class="mut">Zeit für Erinnerungen.</div><div class="row" style="margin-top:10px"><button class="btn" data-act="book">📕 Fotobuch</button><button class="btn" data-act="show">▶ Diashow</button><button class="btn" data-act="printDiary">🖨 Drucken</button></div></div>`;
+  if (AS&&SRV) top+=AS.tageHTML();
   const nc=newComments();
   if (nc) top+=`<div class="card" data-act="allComments" style="cursor:pointer">💬 <b>${nc} neue${nc===1?"r Kommentar":" Kommentare"}</b> von Freunden – antippen zum Lesen</div>`;
   const list=[...days].reverse().filter(d=>d<=d0 || hasDay(d)).map(dayCard).join("");
   v.innerHTML = top + (list || `<div class="card mut">Sobald die Reise beginnt, erscheinen hier eure Tage. Planen könnt ihr jetzt schon.</div>`);
   updTrackInfo();
+  if (AS&&SRV) AS.mountTage();
 }
 function dayCard(d){
   const e=entryOf(d), ph=photosOf(d), n=diffDays(S.trip.start,d)+1, txt=dayText(d,false), ts=textsOf(d).filter(x=>(x.x||"").trim());
@@ -670,6 +674,7 @@ async function openDay(d){
     <div class="who"><span class="av" style="background:${colorOf(me.id)}">${esc(initials(me.name))}</span><span class="grow">${esc(me.name)} – was war heute?</span><button class="btn sm sec mic" data-act="dictate">🎤 Diktieren</button></div>
     <textarea id="eX" data-tid="${mine.id}" placeholder="Erzähl deinem Tagebuch vom Tag …">${esc(mine.x)}</textarea>
     <div class="chips" id="moods" style="margin-top:6px">${MOODS.map(m=>`<button class="chip ${mine.mood===m?"on":""}" data-act="mood" data-a="${m}">${m}</button>`).join("")}</div>
+    ${AS&&SRV?AS.entwurfHTML(d):""}
     ${others.map(x=>`<div class="who"><span class="av" style="background:${colorOf(x.au)}">${esc(initials(x.an))}</span>${esc(x.an||"?")} schreibt ${x.mood||""}</div><textarea data-tid="${x.id}" style="min-height:120px">${esc(x.x)}</textarea>`).join("")}
     <div class="chips" style="margin-top:12px"><button class="chip ${e.hl?"on":""}" data-act="hl">⭐ Highlight-Tag</button></div>
     <label>Ort &amp; Wetter</label>
@@ -685,6 +690,7 @@ async function openDay(d){
       $("#eTi").oninput=ev=>{ cur.ti=ev.target.value; saveE(); };
       document.querySelectorAll("#sheet textarea[data-tid]").forEach(ta=>{ ta.oninput=()=>{ const id=ta.dataset.tid, x=tmap[id]; x.x=ta.value; (saveT[id]=saveT[id]||debounce(()=>saveText(x),600))(); }; });
       const sh=$("#eSh"); if (sh) sh.onchange=()=>{ cur.sh=sh.checked; saveEntry(cur); openDay(d); };
+      if (AS&&SRV) AS.mountEntwurf(d);
     });
   if (sharing && S.comments[e.id]) markSeen();
   if (!e.pl && d===today() && navigator.permissions){ try{ const st=await navigator.permissions.query({name:"geolocation"}); if (st.state==="granted") fetchMeta(true); }catch(x){} }
@@ -773,13 +779,14 @@ function rFotos(v){
 /* ---- Tab: Planen ---- */
 function rPlan(v){
   const seg=S.planSeg, items=S.plan.filter(p=>p.k===seg);
-  const segs=[["ort","<i>📍</i>Orte"],["tag","<i>🗓️</i>Tage"],["pack","<i>🧳</i>Packen"],["todo","<i>✅</i>To-dos"],["buch","<i>🎫</i>Buchung"]];
+  const segs=[["ort","<i>📍</i>Orte"],["tag","<i>🗓️</i>Tage"],["pack","<i>🧳</i>Packen"],["todo","<i>✅</i>To-dos"],["buch","<i>🎫</i>Buchung"]].concat(AS&&SRV?[["vor","<i>✨</i>Vorschläge"]]:[]);
   let body="";
-  if (seg==="ort"){
-    body=`<div class="card"><div class="row"><input class="grow" id="pq" placeholder="Ort, Sehenswürdigkeit, Restaurant suchen …"><button class="btn" data-act="pSearch">Suchen</button></div><div id="pRes" class="list"></div></div>
+  if (seg==="vor"&&AS){ body=AS.planHTML(); }
+  else if (seg==="ort"){
+    body=`<div class="card"><div class="row"><input class="grow" id="pq" placeholder="Ort, Sehenswürdigkeit, Restaurant suchen …"><button class="btn" data-act="pSearch">Suchen</button></div><div id="pRes" class="list"></div>${AS?`<button class="btn sec" style="margin-top:8px" data-act="asMerkHier">📌 Hier merken (Standort)</button>`:""}</div>
     <div class="card"><h3>Ideen &amp; Ziele (${items.length})</h3><div class="list">${items.map(planRow).join("")||'<div class="mut">Noch nichts gemerkt. Such oben nach Orten, die ihr sehen wollt.</div>'}</div>${items.some(p=>p.lat!=null)?'<div id="pmap" class="minimap"></div>':""}</div>`;
   } else if (seg==="tag"){
-    body=daysBetween(S.trip.start,S.trip.end).map(d=>{ const its=S.plan.filter(p=>p.d===d); return `<div class="card"><h3>${fmtDay(d)}</h3><div class="list">${its.map(planRow).join("")||'<div class="mut small">Noch nichts geplant.</div>'}</div><div class="row" style="margin-top:6px"><input class="grow" placeholder="Programmpunkt hinzufügen …" data-add-day="${d}"><button class="btn sm" data-act="addDayItem" data-a="${d}">＋</button></div></div>`; }).join("")
+    body=(AS&&SRV?AS.routeHTML():"")+daysBetween(S.trip.start,S.trip.end).map(d=>{ const its=S.plan.filter(p=>p.d===d); return `<div class="card"><h3>${fmtDay(d)}</h3><div class="list">${its.map(planRow).join("")||'<div class="mut small">Noch nichts geplant.</div>'}</div><div class="row" style="margin-top:6px"><input class="grow" placeholder="Programmpunkt hinzufügen …" data-add-day="${d}"><button class="btn sm" data-act="addDayItem" data-a="${d}">＋</button></div>${AS&&SRV?AS.dayHTML(d):""}</div>`; }).join("")
       + `<div class="mut small">Tipp: Bei „Orte“ kannst du jedem Ziel einen Tag zuweisen.</div>`;
   } else {
     const ph={pack:"Was muss mit? z. B. Taucherbrille",todo:"z. B. Katze zur Nachbarin bringen",buch:"z. B. Hotel Bella Vista, Check-in 15 Uhr"}[seg];
@@ -789,18 +796,19 @@ function rPlan(v){
       ${items.length?`<div class="bar2" style="margin-top:12px"><i style="width:${Math.round(done/items.length*100)}%"></i></div><div class="mut small">${done} von ${items.length} erledigt</div>`:""}</div>`;
     const groups={}; for (const p of items) (groups[p.cat||""]=groups[p.cat||""]||[]).push(p);
     body+=Object.keys(groups).sort().map(g=>`<div class="card">${g?`<h3>${esc(g)}</h3>`:""}<div class="list">${groups[g].sort((a,b)=>(a.done-b.done)||(a.d||"").localeCompare(b.d||"")).map(planRow).join("")}</div></div>`).join("");
-    if (seg==="buch") body+=`<div class="mut small">🔒 Buchungen werden nie mit Freunden geteilt.</div>`;
+    if (seg==="buch") body=(AS&&SRV?AS.buchHTML():"")+body+`<div class="mut small">🔒 Buchungen werden nie mit Freunden geteilt.</div>`;
   }
   v.innerHTML=`<div class="seg">${segs.map(([k,l])=>`<button class="${seg===k?"on":""}" data-act="planSeg" data-a="${k}">${l}</button>`).join("")}</div>${body}`;
   const q=$("#pq"); if (q) q.onkeydown=e=>{ if (e.key==="Enter") ACT.pSearch(); };
   const a=$("#pAdd"); if (a) a.onkeydown=e=>{ if (e.key==="Enter") ACT.pAdd(); };
   document.querySelectorAll("[data-add-day]").forEach(i=>i.onkeydown=e=>{ if (e.key==="Enter") ACT.addDayItem(i.dataset.addDay); });
+  if (AS&&SRV){ if (seg==="vor") AS.mountPlan(); if (seg==="tag") AS.fillArrivals(daysBetween(S.trip.start,S.trip.end)); if (seg==="buch") AS.mountBuch(); }
   if ($("#pmap")){ const m=L.map("pmap"); L.tileLayer(TILE,{maxZoom:19,attribution:OSM_ATTR}).addTo(m); const b=[]; for (const p of items.filter(p=>p.lat!=null)){ b.push([p.lat,p.lon]); L.marker([p.lat,p.lon]).addTo(m).bindPopup(esc(p.ti)); } m.fitBounds(b,{padding:[20,20],maxZoom:13}); }
 }
 function planRow(p){
   const dayOpts=`<option value="">kein Tag</option>`+daysBetween(S.trip.start,S.trip.end).map(d=>`<option value="${d}" ${p.d===d?"selected":""}>${fmtShort(d)}</option>`).join("");
-  return `<div class="it ${p.done?"done":""}"><input type="checkbox" class="check" data-act="pDone" data-a="${p.id}" ${p.done?"checked":""}><div class="grow"><div>${p.k==="ort"?"📍 ":""}${esc(p.ti)}</div>${p.note?`<div class="mut small">${esc(p.note)}</div>`:""}</div>
-  ${p.k==="ort"||p.k==="buch"?`<select style="width:auto;padding:4px 6px;font-size:13px" data-pday="${p.id}">${dayOpts}</select>`:""}<button class="x" data-act="pDel2" data-a="${p.id}">✕</button></div>`;
+  return `<div class="it ${p.done?"done":""}"><input type="checkbox" class="check" data-act="pDone" data-a="${p.id}" ${p.done?"checked":""}><div class="grow"><div>${p.k==="ort"?(p.src==="unterwegs"?"📌 ":"📍 "):""}${esc(p.ti)}${p.src==="unterwegs"?` <span class="mut small">· unterwegs entdeckt${p.am?" am "+fmtShort(p.am):""}</span>`:""}</div>${p.note?`<div class="mut small">${esc(p.note)}</div>`:""}${p.ph?`<img src="${p.ph}" alt="" style="max-width:120px;border-radius:6px;margin-top:4px">`:""}</div>
+  ${p.k==="ort"||p.k==="buch"?`<select style="width:auto;padding:4px 6px;font-size:13px" data-pday="${p.id}">${dayOpts}</select>`:""}${AS&&p.spot?`<button class="btn sm sec" data-act="asText" data-a="${p.id}" title="Buchungstext">✉️</button>`:""}${AS&&SRV&&p.k==="buch"?`<button class="btn sm sec" data-act="${p.typ==="faehre"?"asFerry":"asTk"}" data-a="${p.id}" title="Tickets">📎${(p.tk||[]).length?p.tk.length:""}</button>`:""}<button class="x" data-act="pDel2" data-a="${p.id}">✕</button></div>`;
 }
 async function addPlan(o){ const p={id:uid(),trip:S.trip.id,done:false,...o}; S.plan.push(p); await put("plan",p); return p; }
 
@@ -840,6 +848,7 @@ function rMehr(v){
    :`<div class="mut">Ihr bestimmt pro Tag, was Freunde sehen. Sie bekommen einen geheimen Link, brauchen keine App und können Kommentare und ❤️ dalassen.</div><button class="btn" style="margin-top:10px" data-act="shareOn">Teilen einschalten</button>`}</div>
   <div class="card"><h3>🌍 Unsere Länder</h3><div class="mut small">Alle bereisten Länder auf einer Weltkarte – aus allen Reisen, ältere könnt ihr dazutippen.</div><button class="btn sec" style="margin-top:8px" data-act="countries">Weltkarte öffnen</button></div>
   <div class="card"><h3>💶 Ausgaben</h3><div class="row"><div class="grow"><b style="font:600 22px Georgia,serif">${num(spent,2)} €</b>${t.budget?` <span class="mut">von ${num(t.budget)} € Budget</span>`:""}</div><button class="btn" data-act="money">Öffnen</button></div>${t.budget?`<div class="bar2" style="margin-top:8px"><i style="width:${Math.min(100,spent/t.budget*100)}%;${spent>t.budget?"background:var(--acc2)":""}"></i></div>`:""}</div>
+  ${AS?AS.mehrHTML():""}
   <div class="card"><h3>📊 Statistik</h3>${statsHTML()}</div>
   <div class="card"><h3>🧳 Reisen</h3><div class="list">${S.trips.map(x=>`<div class="it"><div class="grow" data-act="openTrip" data-a="${x.id}" style="cursor:pointer"><b>${x.id===t.id?"▸ ":""}${esc(x.title)}</b><div class="mut small">${fmtShort(x.start)} – ${fmtShort(x.end)}</div></div>${x.id===t.id?`<button class="btn sm sec" data-act="tripForm" data-a="${x.id}">Bearbeiten</button>`:""}</div>`).join("")}</div><button class="btn sec" style="margin-top:8px" data-act="tripForm">＋ Neue Reise</button></div>
   <div class="card"><h3>💾 Sicherung</h3><div class="mut small">${SRV?"Alles wird automatisch am Heimserver gesichert (Texte, Route, Fotos in voller Größe) und von dort täglich auf den PC kopiert.":"Alles liegt nur auf diesem Handy – mach ab und zu eine Sicherung."} Zusätzlich kannst du eine Sicherungsdatei speichern:</div>
@@ -852,6 +861,7 @@ function rMehr(v){
   on("setWake",e=>{ localStorage.rt_wake=e.target.checked?"1":"0"; });
   on("setAuto",e=>{ localStorage.rt_auto=e.target.checked?"1":"0"; if (e.target.checked) { localStorage.removeItem("rt_trkoff_"+today()); autoTrack(); } });
   on("setOrigM",e=>{ localStorage.rt_origMobile=e.target.checked?"1":"0"; });
+  if (AS) AS.mountMehr();
   if (navigator.storage&&navigator.storage.estimate) navigator.storage.estimate().then(e=>{ const el=$("#storeInfo"); if (el) el.textContent=`Am Handy belegt: ${num(e.usage/1048576)} MB`; });
 }
 function statsHTML(){
@@ -895,10 +905,12 @@ function moneySheet(){
    <div class="card"><div class="row"><input id="mAmt" type="number" inputmode="decimal" step="0.01" placeholder="Betrag €" style="flex:1"><input id="mNote" placeholder="wofür?" style="flex:2"></div>
    <div class="chips" style="margin-top:8px" id="mCats">${CATS.map((c,i)=>`<button class="chip ${i===0?"on":""}" data-act="mCat" data-a="${c}">${c}</button>`).join("")}</div>
    <button class="btn big" style="margin-top:10px" data-act="mAdd">＋ Ausgabe speichern</button></div>
+   ${AS&&SRV?AS.kasseHTML():""}
    <div class="card"><div class="kpis"><div class="kpi"><b>${num(tot,2)} €</b><span>gesamt</span></div><div class="kpi"><b>${num(tot/nDays,2)} €</b><span>pro Tag</span></div>${t.budget?`<div class="kpi"><b>${num(t.budget-tot,2)} €</b><span>vom Budget übrig</span></div>`:""}</div>
    ${Object.entries(byCat).sort((a,b)=>b[1]-a[1]).map(([c,v])=>`<div style="margin-top:8px"><div class="row small"><span class="grow">${esc(c)}</span><b>${num(v,2)} €</b></div><div class="bar2"><i style="width:${v/tot*100}%"></i></div></div>`).join("")}</div>
-   <div class="card list">${list.map(m=>`<div class="it"><div class="grow">${esc(m.cat.split(" ")[0])} ${esc(m.note||m.cat.split(" ").slice(1).join(" "))}<div class="mut small">${fmtDT(m.t)}${m.an?" · "+esc(m.an):""}</div></div><b>${num(m.eur,2)} €</b><button class="x" data-act="mDel" data-a="${m.id}">✕</button></div>`).join("")||'<div class="mut">Noch keine Ausgaben.</div>'}</div>`);
+   <div class="card list">${list.map(m=>`<div class="it"><div class="grow">${esc(m.cat.split(" ")[0])} ${esc(m.note||m.cat.split(" ").slice(1).join(" "))}<div class="mut small">${m.d&&m.src?fmtShort(m.d):fmtDT(m.t)}${m.an?" · "+esc(m.an):""}${m.cur&&m.cur!=="EUR"?` · ${num(m.betrag,2)} ${esc(m.cur)}`:""}</div></div><b>${num(m.eur,2)} €</b>${AS&&m.bfotos?`<button class="btn sm sec" data-act="asBelegShow" data-a="${m.id}">🧾</button>`:""}<button class="x" data-act="mDel" data-a="${m.id}">✕</button></div>`).join("")||'<div class="mut">Noch keine Ausgaben.</div>'}</div>`);
   S._cat=CATS[0];
+  if (AS&&SRV) AS.mountKasse();
 }
 function allComments(){
   const ents=S.entries.filter(e=>S.comments[e.id]).sort((a,b)=>b.d.localeCompare(a.d));
@@ -1216,7 +1228,7 @@ const ACT={
   mapDay:a=>{ S.mapDay=a||null; render(); },
   planSeg:a=>{ S.planSeg=a; render(); },
   async pSearch(){ const q=$("#pq").value.trim(); if (!q) return; const box=$("#pRes"); box.innerHTML='<div class="mut">Suche …</div>';
-    try{ const r=await placeSearch(q); S._res=r; box.innerHTML=r.map((x,i)=>`<div class="it"><div class="grow"><b>${esc(x.name||x.display_name.split(",")[0])}</b><div class="mut small">${esc(x.display_name)}</div></div><button class="btn sm" data-act="pPick" data-a="${i}">＋</button></div>`).join("")||'<div class="mut">Nichts gefunden.</div>'; }catch(e){ box.innerHTML='<div class="mut">Keine Verbindung.</div>'; } },
+    try{ const r=await (AS?AS.withProg("🔎 Ortssuche","Orte werden gesucht (OpenStreetMap) …",()=>placeSearch(q)):placeSearch(q)); S._res=r; box.innerHTML=r.map((x,i)=>`<div class="it"><div class="grow"><b>${esc(x.name||x.display_name.split(",")[0])}</b><div class="mut small">${esc(x.display_name)}</div></div><button class="btn sm" data-act="pPick" data-a="${i}">＋</button></div>`).join("")||'<div class="mut">Nichts gefunden.</div>'; }catch(e){ box.innerHTML='<div class="mut">Keine Verbindung.</div>'; } },
   async pPick(a){ const x=S._res[+a]; await addPlan({k:"ort",ti:x.name||x.display_name.split(",")[0],note:x.display_name.split(",").slice(1,3).join(",").trim(),lat:+x.lat,lon:+x.lon}); toast("📍 Gemerkt"); render(); },
   async pAdd(){ const v=$("#pAdd").value.trim(); if (!v) return; await addPlan({k:S.planSeg,ti:v}); render(); $("#pAdd").focus(); },
   async addDayItem(d){ const i=document.querySelector(`[data-add-day="${d}"]`), v=i.value.trim(); if (!v) return; await addPlan({k:"tag",ti:v,d}); render(); },
@@ -1278,6 +1290,7 @@ const ACT={
   // Freunde-Ansicht
   vLike:a=>vLike(a), vSend:a=>vSend(a), vPhoto:(a,b)=>vPhoto(b), vName:()=>vAskName(true), vReload:()=>viewerLoad(),
 };
+if (AS) for (const [k,f] of Object.entries(AS.ACT)) if (!ACT[k]) ACT[k]=f;
 document.addEventListener("click",ev=>{
   const tb=ev.target.closest("#tabs button"); if (tb){ ACT.tab(tb.dataset.tab); return; }
   const el=ev.target.closest("[data-act]");

@@ -324,6 +324,12 @@ async function handle(req, res, url) {
     return json(res, 404, { error: "?" });
   }
 
+  // Reiseassistent: /reise-api/assist/...?t=<id>&k=<schlüssel>
+  if (p[0] === "assist") {
+    if (!assist) return json(res, 503, { error: "Reiseassistent am Heimserver nicht geladen" });
+    return assist.handle(req, res, url, p.slice(1), { json, send, readJson, readRaw, auth: (id, k) => { const t = ID.test(id || "") && loadTrip(id); return keyOk(t, k) ? t : null; } });
+  }
+
   // Reise-spezifisch: /reise-api/t/<id>/...
   if (p[0] !== "t" || !ID.test(p[1] || "")) return json(res, 404, { error: "Nicht gefunden" });
   const tid = p[1], k = q.get("k");
@@ -407,4 +413,8 @@ async function handle(req, res, url) {
   return json(res, 404, { error: "Nicht gefunden" });
 }
 
-module.exports = { handle, flush };
+// Reiseassistent (eigene Datei; ein Fehler dort darf das Tagebuch nicht stören)
+let assist = null;
+try { assist = require("./assist"); } catch (e) { log("Reiseassistent nicht geladen:", e.message); }
+
+module.exports = { handle, flush: () => { flush(); if (assist) try { assist.flush(); } catch (e) {} } };

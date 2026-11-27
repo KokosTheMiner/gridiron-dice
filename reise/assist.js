@@ -1,0 +1,1541 @@
+// Reiseassistent – App-Teil (Stufe 1)
+// Wird VOR dem Hauptskript geladen und benutzt dessen Funktionen (S, $, esc, addPlan, openSheet, …) erst beim Aufruf.
+// Eigene Datenbank "reiseassistent" im Handy: die Tagebuch-Datenbank bleibt unverändert, ein Rückfall auf die alte App ist jederzeit möglich.
+// Es gibt hier keinen API-Schlüssel: alles läuft über den Heimserver.
+"use strict";
+const ASSIST = (() => {
+  const KAT = { burg: ["🏰", "Burg oder Schloss"], ort: ["🏘️", "Stadt oder Ort"], park: ["🌳", "Park oder Garten"], natur: ["⛰️", "Natur und Aussicht"], museum: ["🏛️", "Museum"], kirche: ["⛪", "Kirche, Kloster, Ruine"], sonst: ["📍", "Sonstiges"] };
+  const ART = { camping: ["⛺", "Campingplatz"], stellplatz: ["🚐", "Stellplatz"], frei: ["🌄", "Freisteh-Platz"] };
+  const STATUS = { moeglich: "möglich", eingeschraenkt: "eingeschränkt", nicht: "nicht erlaubt", ungeprueft: "ungeprüft" };
+  const A = { center: null, day: null, radius: 25000, filt: "", sort: "dist", stars: {}, status: null, err: null, busy: false, sheetSet: null };
+  let SETS = [];
+
+  /* ---------- eigene Datenbank ---------- */
+  const ADB = {
+    db: null,
+    async open() {
+      if (this.db) return;
+      this.db = await new Promise((res, rej) => {
+        const r = indexedDB.open("reiseassistent", 3); // nur hinzufügen, nie löschen
+        r.onupgradeneeded = () => { const d = r.result;
+          if (!d.objectStoreNames.contains("sets")) d.createObjectStore("sets", { keyPath: "id" }).createIndex("trip", "trip");
+          if (!d.objectStoreNames.contains("kv")) d.createObjectStore("kv", { keyPath: "id" });
+          if (!d.objectStoreNames.contains("tickets")) d.createObjectStore("tickets", { keyPath: "id" }).createIndex("trip", "trip");
+          if (!d.objectStoreNames.contains("belege")) d.createObjectStore("belege", { keyPath: "id" }).createIndex("trip", "trip"); };
+        r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+      });
+    },
+    async tx(s, m, fn) { await this.open(); return new Promise((res, rej) => { const t = this.db.transaction(s, m); const q = fn(t.objectStore(s)); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }); },
+    sets(trip) { return this.tx("sets", "readonly", o => o.index("trip").getAll(trip)); },
+    byTrip(s, trip) { return this.tx(s, "readonly", o => o.index("trip").getAll(trip)); },
+    put(s, v) { return this.tx(s, "readwrite", o => o.put(v)); },
+    get(s, id) { return this.tx(s, "readonly", o => o.get(id)); },
+    del(s, id) { return this.tx(s, "readwrite", o => o.delete(id)); },
+  };
+  async function loadSets() { if (!S.trip) return; try { SETS = (await ADB.sets(S.trip.id)).sort((a, b) => b.at - a.at); } catch (e) { SETS = []; } }
+
+  /* ---------- Heimserver ---------- */
+  const aurl = p => `${SRV}/reise-api/assist/${p}${p.includes("?") ? "&" : "?"}t=${S.trip.id}&k=${encodeURIComponent(S.trip.key)}`;
+  async function call(p, body, method) {
+    if (!SRV || !S.trip || !S.trip.key) throw new Error("Heimserver nicht erreichbar – der Assistent braucht die App über den Heimserver.");
+    if (!navigator.onLine) throw new Error("Heimserver nicht erreichbar – kein Netz.");
+    let r;
+    try { r = await fetch(aurl(p), body !== undefined ? { method: method || "POST", body: JSON.stringify(body) } : { method: method || "GET" }); }
+    catch (e) { throw new Error("Heimserver nicht erreichbar – ist Tailscale verbunden?"); }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || ("Fehler " + r.status));
+    if (j.status) setStatus(j.status);
+    return j;
+  }
+  function setStatus(s) { A.status = s; A.err = null; LS.set("rt_as_status", s); }
+  async function refreshStatus() { try { setStatus(await call("status")); } catch (e) { A.status = LS.get("rt_as_status", null); A.err = e.message; } }
+  async function pullHist() {
+    try {
+      const list = await call("verlauf");
+      for (const s of list) { const loc = SETS.find(x => x.id === s.id); if (!loc || (loc.upd || 0) < (s.upd || 0)) await ADB.put("sets", { ...s, trip: S.trip.id }); }
+      await loadSets();
+    } catch (e) {}
+  }
+
+  /* ---------- kleine Helfer ---------- */
+  const usd = x => (x < 0.01 && x > 0 ? "unter 1 Cent" : (x || 0).toLocaleString("de-AT", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const fmtMin = m => m == null ? "?" : m < 60 ? `${m} Min` : `${Math.floor(m / 60)} Std ${String(m % 60).padStart(2, "0")} Min`;
+  const fmtDate = s => s ? dayDate(s).toLocaleDateString("de-AT", { day: "numeric", month: "numeric", year: "numeric" }) : "";
+  const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return ""; } };
+  const tr = u => `https://translate.google.com/translate?sl=auto&tl=de&u=${encodeURIComponent(u)}`;
+  const gmaps = (lat, lon) => `https://www.google.com/maps/dir/?api=1&destination=${(+lat).toFixed(6)},${(+lon).toFixed(6)}`;
+  // Campercontact wird nicht ausgelesen: der Knopf startet nur eine normale Websuche auf campercontact.com (ein direkter Sprung bräuchte deren interne Platznummer)
+  const ccLink = it => `https://duckduckgo.com/?q=${encodeURIComponent("site:campercontact.com " + it.name + " " + ((it.osm && (it.osm["addr:city"] || it.osm["addr:place"])) || ""))}`;
+  const hm = m => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(Math.round(m) % 60).padStart(2, "0")}`;
+  const toMin = s => { const m = /^(\d{1,2}):(\d\d)/.exec(s || ""); return m ? +m[1] * 60 + +m[2] : null; };
+  // Fahrzeugprofil (Funktion 5): liegt am Heimserver, gilt für alle Reisen; im Handy zwischengespeichert
+  const FZ_DEF = { art: "Kastenwagen (Campervan)", personen: 2, besuch: 90, kraftstoff: "Diesel", frischwasser: 22, grauwasser: 15, wasserTage: 3, einkaufTage: 2, duscheTage: 1 };
+  const fz = () => Object.assign({}, FZ_DEF, LS.get("rt_as_fz", {}), LS.get("rt_as_fz2", {}));
+  async function loadFz() {
+    try {
+      const s = await call("fahrzeug");
+      if (s.upd) LS.set("rt_as_fz2", s);
+      else { const old = LS.get("rt_as_fz", null); if (old && Object.keys(old).length) LS.set("rt_as_fz2", await call("fahrzeug", { ...FZ_DEF, ...old }, "PUT")); }
+    } catch (e) {}
+  }
+  const m2 = x => x == null || x === "" ? "?" : num(+x, 2).replace(/,?0+$/, "").replace(/,$/, "");
+  const days = () => S.trip ? daysBetween(S.trip.start, S.trip.end) : [];
+  function defaultDay() { const d0 = today(), ds = days(); if (!ds.length) return d0; if (d0 < ds[0]) return ds[0]; const t = ymd(new Date(Date.now() + 864e5)); return ds.includes(t) ? t : ds.includes(d0) ? d0 : ds[ds.length - 1]; }
+  const prevDay = d => ymd(new Date(dayDate(d).getTime() - 864e5));
+  const inPlan = id => S.plan.filter(p => p.aid === id && !p.del);
+  function val(v, it, label) {
+    if (v && v.wert) {
+      const src = v.quelle === "osm" ? "OpenStreetMap" : `<a href="${esc(v.quelle)}" target="_blank" rel="noopener">${esc(hostOf(v.quelle))}</a>`;
+      return `${esc(v.wert)} <span class="asrc">(Quelle: ${src}, ${fmtDate(it.abruf)})</span>`;
+    }
+    return `<span class="mut">${label || (it.ki ? "nicht gefunden" : "nicht geprüft")}</span>`;
+  }
+  function distHTML(it, von) {
+    if (it.fahrt) return `${num(it.fahrt.km, 1)} km · 🚗 ${fmtMin(it.fahrt.min)} ${von} <span class="asrc">(openrouteservice, Pkw-Rechnung, ${fmtDate(it.fahrt.abruf)})</span>`;
+    return `Luftlinie ${num(it.luft, 1)} km ${von} · <span class="mut">Fahrzeit unbekannt</span>`;
+  }
+  function starHTML(it) {
+    const s = A.stars[it.id];
+    if (!s) return navigator.onLine && A.status && A.status.google ? `<span class="mut small">★ …</span>` : `<span class="mut small">${A.status && !A.status.google ? "keine Bewertung" : "Sterne nur mit Netz"}</span>`;
+    if (s.r == null) return `<span class="mut small">keine Bewertung</span>`;
+    return `<a class="astar" href="${esc(s.url || gmaps(it.lat, it.lon))}" target="_blank" rel="noopener">★ ${num(s.r, 1)} <span class="small">(${num(s.n)}${s.n < 20 ? ", wenige Bewertungen" : ""}) · Google Maps</span></a>`;
+  }
+
+  /* ---------- Plan → Vorschläge ---------- */
+  function lastSight(d) { const l = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del).sort((a, b) => (a.t || a.upd || 0) - (b.t || b.upd || 0)); return l[l.length - 1] || null; }
+  function costLine() {
+    const s = A.status;
+    if (!s) return `<div class="note card small" style="margin:10px 0 0">⚠️ ${esc(A.err || "Heimserver nicht erreichbar")} – gespeicherte Vorschläge sind unten weiter lesbar.</div>`;
+    const miss = [!s.anthropic && "KI-Schlüssel fehlt", s.anthropic && !s.sdk && "Anthropic-Paket fehlt"].filter(Boolean);
+    return `<div class="mut small" style="margin-top:8px">🤖 Heute ${s.heute.n} von ${s.cfg.limit} KI-Anfragen · ${usd(s.heute.usd)} · diese Reise ${usd(s.reise.usd)}${s.cfg.test ? " · Testphase: Bestätigung vor teuren Anfragen" : ""}</div>`
+      + (miss.length ? `<div class="note card small" style="margin:8px 0 0">⚠️ ${miss.join(", ")} am Heimserver – die Suche liefert nur Grunddaten aus OpenStreetMap.</div>` : "");
+  }
+  function planHTML() {
+    if (!A.day) A.day = defaultDay();
+    if (!A.center || A.center.trip !== S.trip.id) A.center = LS.get("rt_as_center_" + S.trip.id, null);
+    const ls = lastSight(A.day), c = A.center;
+    const dayOpts = days().map(d => `<option value="${d}" ${d === A.day ? "selected" : ""}>${fmtDay(d, { weekday: "short", day: "numeric", month: "short" })}</option>`).join("");
+    const setRow = s => { const [ic] = s.kind === "sights" ? ["🏰"] : ["🏕️"]; return `<div class="it"><div class="grow" data-act="asOpen" data-a="${s.id}" style="cursor:pointer"><b>${ic} ${esc(s.center.name || "Ort")}</b><div class="mut small">${s.kind === "sights" ? "Sehenswürdigkeiten" : "Übernachtung"}${s.day ? " für " + fmtShort(s.day) : ""} · ${s.items.length} Vorschläge · ${fmtDT(s.at)}</div></div><span class="aschev" data-act="asOpen" data-a="${s.id}">›</span><button class="x" data-act="asDelSet" data-a="${s.id}">✕</button></div>`; };
+    return `<div class="card"><h3>✨ Reiseassistent</h3>
+      <div class="mut small">Wofür sollen Vorschläge kommen? Tagesziel, Region oder dein Standort.</div>
+      <div class="row" style="margin-top:8px"><input class="grow" id="asQ" placeholder="z. B. Fort William, Isle of Skye …"><button class="btn" data-act="asFind">Suchen</button></div>
+      <div id="asRes" class="list"></div>
+      <div class="chips" style="margin-top:8px"><button class="chip" data-act="asHere">📍 Mein Standort</button>${ls ? `<button class="chip" data-act="asLast">🏁 Letztes Ziel: ${esc(ls.ti)}</button>` : ""}</div>
+      ${c ? `<div class="it aspick"><div class="grow"><b>📌 ${esc(c.name)}</b><div class="mut small">${c.cc ? flag(c.cc.slice(0, 2)) + " " : ""}${esc(c.full || "")}</div></div></div>` : `<div class="mut small" style="margin-top:8px">Noch kein Ort gewählt.</div>`}
+      <div class="row" style="margin-top:10px"><div class="grow"><label style="margin:0 0 4px">Für den Tag</label><select id="asDay">${dayOpts}</select></div><div><label style="margin:0 0 4px">Umkreis</label><select id="asRad">${[10, 25, 50].map(k => `<option value="${k * 1000}" ${A.radius === k * 1000 ? "selected" : ""}>${k} km</option>`).join("")}</select></div></div>
+      <div class="row" style="margin-top:12px"><button class="btn grow" data-act="asRun" data-a="sights" ${c && !A.busy ? "" : "disabled"}>🏰 Sehenswürdigkeiten</button><button class="btn grow" data-act="asRun" data-a="spots" ${c && !A.busy ? "" : "disabled"}>🏕️ Übernachtung</button></div>
+      ${dayInfoHTML(A.day)}<div id="asWxV" class="small"></div>
+      <div id="asBusy">${A.busy ? `<div class="mut small" style="margin-top:8px">⏳ Suche läuft – das kann 1 bis 2 Minuten dauern …</div>` : ""}</div>
+      <div id="asCost">${costLine()}</div></div>
+      ${merkNearHTML()}
+      <div class="card"><h3>Gespeicherte Vorschläge</h3><div class="list" id="asSets">${SETS.map(setRow).join("") || '<div class="mut small">Noch keine. Sie bleiben hier auch ohne Netz lesbar.</div>'}</div></div>
+      <div class="mut small">Navigation: Google Maps (per Link). Kartendaten © OpenStreetMap-Mitwirkende.</div>`;
+  }
+  // Hinweise zum gewählten Tag: Gebiet (Funktion 14), Fähre am Tag danach, Rhythmus und Einkauf (Funktion 6)
+  function dayInfoHTML(d) {
+    if (!d) return "";
+    const sec = sectionOn(d), fNext = ferryOn(ymd(new Date(dayDate(d).getTime() + 864e5))).concat(ferryOn(d)).find(f => f.hafen && f.hafen.lat != null), rh = rhythm(d), out = [];
+    if (fNext) out.push(`<div class="aline">⛴️ Fähre ${fNext.d === d ? "heute" : "am nächsten Tag"}: ${esc(fNext.strecke || fNext.ti)} ${esc(fNext.zeit || "")} ab ${esc(fNext.hafen.name)} – Vorschläge besser nahe am Hafen. <button class="chip" data-act="asCenterHafen" data-a="${fNext.id}">⛴️ Hafen ${esc(fNext.hafen.name)}</button></div>`);
+    if (sec && sec.lat != null) out.push(`<div class="aline">📍 Gebiet an diesem Tag: <button class="chip" data-act="asCenterSec" data-a="${sec.id}">📍 ${esc(sec.ti)}</button></div>`);
+    if (rh.keinFrei) out.push(`<div class="aline">🌄 Die Nacht davor war frei gestanden (${esc(rh.prev.spot.name)}) – Übernachtung: nur Camping/Stellplätze mit Dusche.</div>`);
+    if (rh.einkauf) out.push(`<div class="aline">🛒 Einkauf fällig (${rh.lastEinkauf ? "zuletzt " + fmtShort(rh.lastEinkauf) : "noch keiner bestätigt"}) – bei „Übernachtung“ werden Supermärkte mitgesucht.</div>`);
+    return out.length ? `<div class="small" style="margin-top:8px">${out.join("")}</div>` : "";
+  }
+  // beim Wechsel des Tages: Ort automatisch auf Hafen (Tag vor einer Fähre) bzw. Gebiet des Tages setzen
+  function autoCenter(d) {
+    const fNext = ferryOn(ymd(new Date(dayDate(d).getTime() + 864e5))).concat(ferryOn(d)).find(f => f.hafen && f.hafen.lat != null);
+    if (fNext) { setCenter({ lat: fNext.hafen.lat, lon: fNext.hafen.lon, name: fNext.hafen.name, cc: fNext.hafen.cc || "", full: "Fährhafen" }); toast(`⛴️ Fähre ${fNext.d === d ? "an diesem Tag" : "am nächsten Tag"} – Vorschläge nahe am Hafen ${fNext.hafen.name}`, 4000); return; }
+    const sec = sectionOn(d); if (sec && sec.lat != null) setCenter({ lat: sec.lat, lon: sec.lon, name: sec.ti, cc: sec.cc || "", full: "Gebiet laut Grobroute" });
+  }
+  function setCenter(c) { A.center = { ...c, trip: S.trip.id }; LS.set("rt_as_center_" + S.trip.id, A.center); }
+  async function mountPlan() {
+    const q = $("#asQ"); if (q) q.onkeydown = e => { if (e.key === "Enter") ACTS.asFind(); };
+    const sig = () => SETS.map(s => s.id + ":" + (s.upd || 0) + ":" + s.items.length).join(",");
+    const wxEl = async () => { const c = A.center, d = A.day; if (!c || !d) return; const w = await wxGet(c.lat, c.lon, d); const el = $("#asWxV"); if (el && A.center === c && A.day === d) el.innerHTML = wxHTML(w, `in ${c.name} am ${fmtShort(d)}`) + uzHTML(uzCheck(c.name, c.cc), c.name); };
+    wxEl();
+    const before = sig(); await loadSets(); await Promise.all([refreshStatus(), pullHist(), loadFz(), loadLaender()]);
+    wxEl();
+    if (S.tab === "plan" && S.planSeg === "vor" && !busy()) {
+      const c = $("#asCost"); if (c) c.innerHTML = costLine();
+      if (sig() !== before) render(); // nur neu zeichnen, wenn sich die gespeicherten Vorschläge geändert haben (kein Endlos-Kreislauf)
+    }
+  }
+
+  /* ---------- Vorschlags-Satz anzeigen ---------- */
+  function setHTML(set) {
+    const sights = set.kind === "sights";
+    let items = set.items.slice();
+    const kats = sights ? [...new Set(items.map(i => i.kat))] : [...new Set(items.map(i => i.art))];
+    if (A.filt) items = items.filter(i => (sights ? i.kat : i.art) === A.filt);
+    if (A.sort === "stars") items.sort((a, b) => ((A.stars[b.id] || {}).r || 0) - ((A.stars[a.id] || {}).r || 0));
+    else items.sort((a, b) => (sights ? 0 : a.spaet - b.spaet) || ((a.fahrt ? a.fahrt.min : a.luft * 1.5) - (b.fahrt ? b.fahrt.min : b.luft * 1.5)));
+    // Funktion 7: bei viel Regen am Tag kommen Ziele drinnen/geschützt zuerst
+    const w = set.day ? wxCached(set.center.lat, set.center.lon, set.day) : null, nass = sights && wxRain(w);
+    if (nass && A.sort !== "stars") items.sort((a, b) => (b.drinnen === true) - (a.drinnen === true));
+    const names = sights ? KAT : ART;
+    const chips = `<div class="chips" style="margin-bottom:8px"><button class="chip ${A.filt ? "" : "on"}" data-act="asFilt" data-a="">Alle (${set.items.length})</button>${kats.map(k => `<button class="chip ${A.filt === k ? "on" : ""}" data-act="asFilt" data-a="${k}">${names[k][0]} ${names[k][1]}</button>`).join("")}</div>
+      <div class="chips" style="margin-bottom:12px"><span class="mut small" style="align-self:center">Sortieren:</span><button class="chip ${A.sort === "dist" ? "on" : ""}" data-act="asSort" data-a="dist">nach Entfernung</button><button class="chip ${A.sort === "stars" ? "on" : ""}" data-act="asSort" data-a="stars">nach Bewertung</button></div>`;
+    return `<div class="mut small" style="margin-bottom:8px">📌 ${esc(set.center.name)}${set.day ? " · für " + fmtDay(set.day) : ""} · gesucht am ${fmtDT(set.at)}</div>
+      ${set.hinweis ? `<div class="card note small">ℹ️ ${esc(set.hinweis)}</div>` : ""}
+      ${nass ? `<div class="card note small">🌧️ Für ${fmtShort(set.day)} sind ${num(w.regen, 1)} mm Regen angesagt – Ziele drinnen oder geschützt stehen oben.</div>` : ""}
+      ${uzHTML(uzCheck(set.center.name, set.center.cc), set.center.name)}
+      ${sights ? "" : marktHTML(set)}${chips}${items.map(it => sights ? sightCard(it, set) : spotCard(it, set)).join("") || '<div class="card mut">Keine Vorschläge in dieser Rubrik.</div>'}
+      ${set.ende ? `<div class="mut small" style="text-align:center;margin:8px 0">Keine weiteren passenden Vorschläge gefunden.</div>` : `<button class="btn big sec" data-act="asMore" data-a="${set.id}" ${A.busy ? "disabled" : ""}>${A.busy ? "⏳ lädt …" : "＋ Weitere laden"}</button>`}
+      <div class="mut small" style="margin-top:12px">Daten: © OpenStreetMap-Mitwirkende (ODbL), ersatzweise Wikipedia/Wikidata · Fahrzeiten: openrouteservice (wie für einen Pkw) · Sterne: Google Maps, nur mit Netz (dürfen nicht gespeichert werden) · Recherche: KI mit Websuche – jede Angabe mit Quelle und Abrufdatum.</div>`;
+  }
+  function dayOptions(sel) { return days().map(d => `<option value="${d}" ${d === sel ? "selected" : ""}>${fmtDay(d, { weekday: "short", day: "numeric", month: "short" })}</option>`).join(""); }
+  function linksHTML(it, extra = "") {
+    const off = it.offiziell ? `<a href="${esc(it.offiziell)}" target="_blank" rel="noopener">🔗 Offizielle Seite</a> · <a href="${esc(tr(it.offiziell))}" target="_blank" rel="noopener">🇩🇪 Auf Deutsch öffnen</a>` : `<span class="mut">Offizielle Seite: nicht gefunden</span>`;
+    const wp = it.osm && it.osm.wikipedia && /^[a-z-]{2,10}:/.test(it.osm.wikipedia) ? (() => { const [l, ...t] = it.osm.wikipedia.split(":"); const u = `https://${l}.wikipedia.org/wiki/${encodeURIComponent(t.join(":").replace(/ /g, "_"))}`; return ` · <a href="${esc(l === "de" ? u : tr(u))}" target="_blank" rel="noopener">📖 Wikipedia${l === "de" ? "" : " (übersetzt)"}</a>`; })() : "";
+    return `<div class="alinks">${off} · <a href="${gmaps(it.lat, it.lon)}" target="_blank" rel="noopener">🗺️ Google Maps</a>${wp}${extra}</div>`;
+  }
+  function sightCard(it, set) {
+    const [ic, lab] = KAT[it.kat] || KAT.sonst, have = inPlan(it.id), pk = it.park || {};
+    const done = have.length ? `<span class="mut small">✓ ${have.map(p => p.d ? "am " + fmtShort(p.d) : "gemerkt").join(", ")}</span>` : "";
+    return `<div class="card ascard"><div class="row"><span class="akat">${ic} ${lab}</span><span class="grow"></span><span data-sk="${esc(it.id)}">${starHTML(it)}</span></div>
+      <h3 style="margin:8px 0 4px">${esc(it.name)}</h3>
+      <div class="small">${it.kurz ? esc(it.kurz) : `<span class="mut">Kurzinfo: ${it.ki ? "nicht gefunden" : "nicht geprüft"}</span>`}</div>
+      <div class="aline">📏 ${distHTML(it, "vom Suchort")}</div>
+      <div class="aline">🎟️ Eintritt: ${it.kat === "ort" && !(it.eintritt && it.eintritt.wert) ? '<span class="mut">–</span>' : val(it.eintritt, it)}</div>
+      <div class="aline">🅿️ Parken – Gebühr: ${val(pk.gebuehr, it)} · Höhe: ${val(pk.hoehe, it)}${pk.hoehe && pk.hoehe.wert ? passtHTML(meterAus(pk.hoehe.wert), +fz().hoehe, "Höhe") : ""} · Zeiten: ${val(pk.zeiten, it)}</div>
+      ${linksHTML(it)}
+      <div class="row" style="margin-top:10px"><button class="btn sm sec" data-act="asMerk" data-a="${set.id}" data-b="${esc(it.id)}">⭐ Merken</button><select class="asel" data-asday="${set.id}|${esc(it.id)}"><option value="">📅 Einem Tag zuweisen …</option>${dayOptions("")}</select>${done}</div></div>`;
+  }
+  function spotCard(it, set) {
+    const [ic, lab] = ART[it.art] || ART.camping, have = inPlan(it.id);
+    const vor = it.vorlauf && it.vorlauf.wert ? val(it.vorlauf, it) : it.art === "frei" ? '<span class="mut">–</span>' : `<span class="mut">Vorlaufzeit unbekannt, bitte anfragen</span>`;
+    const contact = [it.telefon && it.telefon.wert && `☎️ ${val(it.telefon, it)}`, it.email && it.email.wert && `✉️ ${val(it.email, it)}`].filter(Boolean).join(" · ");
+    const rule = it.art === "frei" ? `<div class="card note small" style="margin:8px 0 0">🌄 Regel aus deiner Freisteh-Tabelle (${esc(it.regel ? it.regel.land : "?")}, ${esc(it.regel ? STATUS[it.regel.status] || it.regel.status : "?")}${it.regel && it.regel.geprueft ? ", geprüft am " + fmtDate(it.regel.geprueft) : ", noch nicht geprüft"}): ${esc(it.regel ? it.regel.text : "keine Regel")}${it.regel && it.regel.quelle ? ` <a href="${esc(it.regel.quelle)}" target="_blank" rel="noopener">Quelle</a>` : ""}<br>Grundlage: Parkplatz mit „Übernachten erlaubt“ laut OpenStreetMap – vor Ort Schilder beachten.</div>` : "";
+    return `<div class="card ascard ${it.spaet ? "aslate" : ""}"><div class="row"><span class="akat">${ic} ${lab}</span><span class="grow"></span><span data-sk="${esc(it.id)}">${starHTML(it)}</span></div>
+      <h3 style="margin:8px 0 4px">${esc(it.name)}</h3>
+      <div class="aline">📏 ${distHTML(it, "vom Tagesziel")}</div>
+      ${it.art === "frei" ? "" : `<div class="aline">💶 Preis pro Nacht: ${val(it.preis, it)}</div>
+      <div class="aline">🕐 Geöffnet: ${val(it.geoeffnet, it)}</div>
+      <div class="aline">🛎️ Rezeption: ${val(it.rezeption, it)}</div>`}
+      <div class="aline">⏳ Vorlaufzeit: ${vor}</div>
+      ${it.art === "frei" ? "" : `<div class="aline">🚿 Dusche: ${val(it.dusche, it)} · 💧 Frischwasser: ${val(it.frischwasser, it)} · 🚽 Abwasser: ${val(it.grauwasser, it)}</div>`}
+      ${it.einschraenkung && it.einschraenkung.wert ? `<div class="aline aswarn">📏 Einschränkung: ${val(it.einschraenkung, it)}${it.max_laenge_m ? passtHTML(it.max_laenge_m, +fz().laenge, "Länge") : ""}</div>` : ""}
+      ${it.spaet ? `<div class="aline aswarn">⚠️ Für ${set.day ? fmtShort(set.day) : "morgen"} wahrscheinlich nicht mehr buchbar (Vorlaufzeit) – der Buchungstext fragt dann nach einer Ausnahme.</div>` : ""}
+      ${contact ? `<div class="aline">${contact}</div>` : ""}
+      ${bewHTML(it)}
+      ${it.osm && (it.osm["addr:city"] || it.osm["addr:place"]) ? uzHTML(uzCheck(it.osm["addr:city"] || it.osm["addr:place"], set.center.cc), it.osm["addr:city"] || it.osm["addr:place"]) : ""}
+      ${rule}
+      ${linksHTML(it, ` · <a href="${esc(ccLink(it))}" target="_blank" rel="noopener">🚐 Bei Campercontact suchen</a>`)}
+      <div class="row" style="margin-top:10px">${have.length ? `<span class="mut small">✓ ausgewählt für ${have.map(p => fmtShort(p.d)).join(", ")}</span><button class="btn sm sec" data-act="asText" data-a="${have[0].id}">✉️ Buchungstext</button>` : `<button class="btn sm" data-act="asPick" data-a="${set.id}" data-b="${esc(it.id)}">✅ Auswählen</button>`}</div></div>`;
+  }
+  async function openSet(id) {
+    const set = SETS.find(s => s.id === id); if (!set) return;
+    A.sheetSet = id; A.filt = ""; A.sort = "dist";
+    openSheet(set.kind === "sights" ? "🏰 Sehenswürdigkeiten" : "🏕️ Übernachtung", `<div id="asSet">${setHTML(set)}</div>`);
+    loadStars(set);
+  }
+  function redrawSet() { const set = SETS.find(s => s.id === A.sheetSet), el = $("#asSet"); if (set && el) { const y = $("#sheet").scrollTop; el.innerHTML = setHTML(set); $("#sheet").scrollTop = y; } }
+  async function loadStars(set) {
+    if (!navigator.onLine || !SRV) return;
+    if (!A.status) await refreshStatus();
+    if (!A.status || !A.status.google) { redrawStarsOnly(set); return; }
+    const need = set.items.filter(i => !A.stars[i.id]).map(i => ({ key: i.id, name: i.name_orig || i.name, lat: i.lat, lon: i.lon, gid: i.gid || null }));
+    for (let i = 0; i < need.length; i += 12) {
+      try {
+        const r = await call("stars", { items: need.slice(i, i + 12) });
+        if (r.off) break;
+        let changed = false;
+        for (const [k, v] of Object.entries(r)) { if (k.startsWith("_")) continue; A.stars[k] = v; const it = set.items.find(x => x.id === k); if (it && v.gid && it.gid !== v.gid) { it.gid = v.gid; changed = true; } } // nur die Google-Kennung (place_id) darf gespeichert werden
+        if (changed) await ADB.put("sets", set);
+        if (r._limit) { toast("Tageslimit für Google-Sterne erreicht"); break; }
+      } catch (e) { break; }
+    }
+    redrawStarsOnly(set);
+  }
+  function redrawStarsOnly(set) { document.querySelectorAll("[data-sk]").forEach(el => { const it = set.items.find(x => x.id === el.dataset.sk); if (it) el.innerHTML = starHTML(it); }); if (A.sort === "stars") redrawSet(); }
+
+  /* ---------- Suche starten ---------- */
+  async function run(kind, setId, items) {
+    if (A.busy) return;
+    const set = setId && SETS.find(s => s.id === setId);
+    const center = set ? set.center : A.center; if (!center) return toast("Zuerst einen Ort wählen");
+    const body = { center, day: set ? set.day : A.day, radius: set ? set.radius : (kind === "spots" ? Math.min(A.radius, 25000) : A.radius), exclude: set ? set.items.map(i => i.id) : [], setId: set ? set.id : null, async: 1 };
+    if (items) { body.items = items; body.center = { ...center, name: "Gemerkte Orte bei " + center.name }; }
+    if (kind === "spots") { // Funktion 5 + 6: Fahrzeugmaße, Rhythmus (nach Freistehen → Campingplatz mit Dusche), Einkauf alle 2 Tage
+      const f = fz(), rh = set && set.opt ? set.opt : rhythm(body.day || today());
+      Object.assign(body, { fz: { laenge: +f.laenge || null, hoehe: +f.hoehe || null }, keinFrei: !!rh.keinFrei, brauchtDusche: !!rh.brauchtDusche, einkauf: !!rh.einkauf });
+    }
+    A.busy = true; setBusy();
+    try {
+      let j = await call(kind, body);
+      if (j.confirm) {
+        A.busy = false; setBusy();
+        if (!confirm(`Diese Suche nutzt die KI mit Websuche.\n\nGeschätzte Kosten: ca. ${usd(j.est)}\nHeute schon ${j.n} von ${j.limit} KI-Anfragen.\n\nFortfahren?`)) return;
+        A.busy = true; setBusy();
+        j = await call(kind, { ...body, ok: 1 });
+      }
+      // Die Suche läuft am Heimserver als Auftrag; die App fragt nach, bis sie fertig ist (keine Zeitüberschreitung, keine doppelte Suche)
+      if (j.job) {
+        const id = j.job, t0 = Date.now(); let fails = 0;
+        prog(kind, 0, "Suche wird gestartet …");
+        for (;;) {
+          await new Promise(r => setTimeout(r, 3000));
+          if (Date.now() - t0 > 8 * 60e3) throw new Error("Die Suche dauert ungewöhnlich lange – schau später bei „Gespeicherte Vorschläge“ nach.");
+          let s; try { s = await call("job?id=" + encodeURIComponent(id)); fails = 0; } catch (e) { if (++fails > 10) throw e; continue; }
+          if (s.state === "running") { prog(kind, s.sek, s.schritt); continue; }
+          if (s.error) throw new Error(s.error);
+          j = s; break;
+        }
+      }
+      await ADB.put("sets", { ...j.set, trip: S.trip.id }); await loadSets();
+      progDone();
+      if (j.cached) toast("Aus dem Zwischenspeicher – keine neuen Kosten");
+      else if (set && !j.neu.length) toast("Keine weiteren Vorschläge gefunden");
+      else toast(`✅ ${j.neu.length} ${kind === "sights" ? "Sehenswürdigkeiten" : "Plätze"} gefunden`, 4000);
+      A.busy = false;
+      if (set && A.sheetSet === set.id && $("#asSet")) { redrawSet(); loadStars(SETS.find(s => s.id === set.id)); }
+      else openSet(j.set.id);
+    } catch (e) { progDone(); toast(e.message, 6000); }
+    progDone(); A.busy = false; setBusy();
+  }
+  // Gut sichtbare Fortschrittsanzeige: bleibt unten über der Menüleiste stehen, egal in welchem Reiter man ist
+  // Einheitliche Fortschrittsanzeige für jede Suche: Kreis, Titel, Schritt, Balken, Sekunden (unten über der Menüleiste)
+  function progShow(titel, schritt, sek, erwartet, dauerText) {
+    let el = document.getElementById("asProg");
+    if (!el) { el = document.createElement("div"); el.id = "asProg"; document.body.appendChild(el); }
+    const s = sek || 0;
+    el.innerHTML = `<span class="aspin"></span><div class="grow"><b>${esc(titel)}</b><div class="small">${esc(schritt || "wird gestartet …")}</div><div class="asbar"><i style="width:${Math.min(95, Math.round(s / (erwartet || 10) * 100))}%"></i></div><div class="small" style="opacity:.75">${s} Sekunden${dauerText ? " · " + esc(dauerText) : ""}</div></div>`;
+    el.style.display = "flex";
+  }
+  function prog(kind, sek, schritt) {
+    const werk = kind === "werk";
+    progShow(`${werk ? "🔧 Werkstatt" : kind === "sights" ? "🏰 Sehenswürdigkeiten" : "🏕️ Übernachtung"} – Suche läuft`, schritt || "Suche wird gestartet …", sek, werk ? 60 : 120, werk ? "dauert meist unter einer Minute" : "dauert meist 1 bis 2 Minuten");
+  }
+  function progDone() { const el = document.getElementById("asProg"); if (el) el.style.display = "none"; }
+  // für kurze Suchen: zeigt die Anzeige, solange fn läuft (Sekunden zählen mit); setStep ändert den Schritt
+  async function withProg(titel, schritt, fn, erwartet = 10, dauerText = "dauert meist nur ein paar Sekunden") {
+    const t0 = Date.now(); let st = schritt;
+    const tick = () => progShow(titel, st, Math.round((Date.now() - t0) / 1000), erwartet, dauerText); tick();
+    const timer = setInterval(tick, 1000);
+    try { return await fn(s => { st = s; tick(); }); } finally { clearInterval(timer); progDone(); }
+  }
+  function setBusy() {
+    const b = $("#asBusy"); if (b) b.innerHTML = A.busy ? `<div class="mut small" style="margin-top:8px">⏳ Suche läuft – das kann 1 bis 2 Minuten dauern …</div>` : "";
+    document.querySelectorAll('[data-act="asRun"],[data-act="asMore"]').forEach(x => { x.disabled = A.busy || (x.dataset.act === "asRun" && !A.center); if (x.dataset.act === "asMore") x.textContent = A.busy ? "⏳ lädt …" : "＋ Weitere laden"; });
+  }
+  async function centerFrom(lat, lon, name, fallbackCc, noSave) {
+    let cc = fallbackCc || "", full = "";
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=10&accept-language=de`); const j = await r.json(), a = j.address || {};
+      cc = (a.country_code || cc || "").toLowerCase();
+      if (cc === "gb") { const st = (a.state || "").toLowerCase(); cc = /scotland|schottland/.test(st) ? "gb-sct" : /wales/.test(st) ? "gb-wls" : /england/.test(st) ? "gb-eng" : /northern ireland|nordirland/.test(st) ? "gb-nir" : "gb"; }
+      full = [a.county || a.state_district, a.state, a.country].filter(Boolean).join(", ");
+      if (!name) name = a.city || a.town || a.village || a.hamlet || a.municipality || a.county || "Standort";
+    } catch (e) {}
+    const c = { lat: +lat, lon: +lon, name: name || "Ort", cc, full, trip: S.trip.id };
+    if (!noSave) LS.set("rt_as_center_" + S.trip.id, c);
+    if (cc) { const k = "rt_as_ccs_" + S.trip.id, l = LS.get(k, []), c2 = cc.slice(0, 2).toUpperCase(); if (!l.includes(c2)) { l.push(c2); LS.set(k, l.slice(-8)); } }
+    return c;
+  }
+  // Länder dieser Reise: schon gewählte Orte, Vorschläge, Abschnitte, Fährhäfen, Tagebuch-Einträge (+ aktueller Ort)
+  function tripCountries() {
+    const s = new Set(LS.get("rt_as_ccs_" + S.trip.id, [])), add = cc => { if (cc) s.add(String(cc).slice(0, 2).toUpperCase()); };
+    for (const e of S.entries) if (e.pl) add(e.pl.cc);
+    add(A.center && A.center.cc); add((LS.get("rt_as_center_" + S.trip.id, null) || {}).cc);
+    for (const st of SETS) add(st.center && st.center.cc);
+    for (const p of S.plan) { if (p.del) continue; if (p.k === "abschn") add(p.cc); if (p.hafen) add(p.hafen.cc); if (p.spot) add(p.spot.cc); }
+    return [...s].filter(c => /^[A-Z]{2}$/.test(c));
+  }
+  // gemeinsame Trefferliste für alle Ortssuchen: Flagge je Treffer, Hinweis auf Reiseländer, Knopf für die weltweite Suche
+  function placeListHTML(r, pickAct, allAct) {
+    const rows = r.list.map((x, i) => { const cc = ((x.address && x.address.country_code) || "").toUpperCase(); return `<div class="it"><div class="grow"><b>${cc ? flag(cc) + " " : ""}${esc(x.name || x.display_name.split(",")[0])}</b><div class="mut small">${esc(x.display_name)}</div></div><button class="btn sm" data-act="${pickAct}" data-a="${i}">Wählen</button></div>`; }).join("") || '<div class="mut small">Nichts gefunden.</div>';
+    return rows + (r.limited ? `<div class="row small" style="margin-top:6px"><span class="mut grow">Gesucht nur in den Reiseländern ${r.limited.map(c => flag(c)).join(" ")}</span><button class="chip" data-act="${allAct}">🌍 Auch in anderen Ländern</button></div>`
+      : r.fallback ? `<div class="mut small" style="margin-top:6px">In den Reiseländern ${tripCountries().map(c => flag(c)).join(" ")} nichts gefunden – das sind Treffer aus aller Welt.</div>` : "");
+  }
+  async function searchPlaces(q, all) {
+    if (!SETS.length) await loadSets(); // für die Reiseländer
+    const base = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&addressdetails=1&accept-language=de&q=${encodeURIComponent(q)}`;
+    const ccs = tripCountries();
+    if (!all && ccs.length) {
+      const l = await (await fetch(base + "&countrycodes=" + ccs.join(",").toLowerCase())).json();
+      if (l.length) return { list: l, limited: ccs };
+      return { list: await (await fetch(base)).json(), fallback: true };
+    }
+    return { list: await (await fetch(base)).json() };
+  }
+
+  /* ---------- Merken, zuweisen, auswählen ---------- */
+  const itemOf = (setId, id) => { const s = SETS.find(x => x.id === setId); return s && s.items.find(i => i.id === id); };
+  async function merk(setId, id, d) {
+    const it = itemOf(setId, id); if (!it) return;
+    const ex = inPlan(id).find(p => p.k === "ort") || (String(id).startsWith("merk:") ? S.plan.find(p => p.id === String(id).slice(5) && !p.del) : null);
+    if (ex && String(id).startsWith("merk:") && !ex.aid) { ex.aid = it.id; ex.url = it.offiziell || ex.url || null; if (it.kurz && !(ex.note || "").includes(it.kurz)) ex.note = [ex.note, it.kurz].filter(Boolean).join(" – ").slice(0, 400); }
+    if (ex) { ex.d = d || ex.d || null; await put("plan", ex); }
+    else await addPlan({ k: "ort", ti: it.name, note: [KAT[it.kat] ? KAT[it.kat][1] : "", it.kurz || ""].filter(Boolean).join(" – ").slice(0, 300), lat: it.lat, lon: it.lon, d: d || null, t: Date.now(), src: "assist", aid: it.id, url: it.offiziell || null });
+    toast(d ? `📅 Für ${fmtShort(d)} eingeplant` : "⭐ Gemerkt – steht jetzt bei Planen → Orte");
+    redrawSet();
+  }
+  function pickSheet(setId, id) {
+    const it = itemOf(setId, id), set = SETS.find(s => s.id === setId); if (!it) return;
+    openSheet("✅ Platz auswählen", `<div class="card"><h3>${esc(it.name)}</h3>
+      <label>Ankunftstag</label><select id="asPD">${dayOptions(set.day || A.day || defaultDay())}</select>
+      <label>Nächte</label><input id="asPN" type="number" min="1" max="30" value="1" inputmode="numeric">
+      <button class="btn big" style="margin-top:14px" data-act="asPickGo" data-a="${setId}" data-b="${esc(id)}">✅ In „Buchung“ übernehmen</button>
+      <div class="mut small" style="margin-top:8px">Der Platz landet bei Planen → Buchung. Danach kannst du den Buchungstext erstellen – abschicken tust du ihn selbst.</div></div>`);
+  }
+  async function pickGo(setId, id) {
+    const it = itemOf(setId, id); if (!it) return;
+    const d = $("#asPD").value, n = Math.max(1, Math.min(30, +$("#asPN").value || 1));
+    const note = [it.preis && it.preis.wert ? "Preis: " + it.preis.wert : "", it.rezeption && it.rezeption.wert ? "Rezeption: " + it.rezeption.wert : "", n > 1 ? n + " Nächte" : ""].filter(Boolean).join(" · ");
+    const spot = { ...it }; delete spot.gid; if (!spot.cc) { const st = SETS.find(s => s.id === setId); spot.cc = st && st.center ? st.center.cc : ""; }
+    const p = await addPlan({ k: "buch", ti: "🏕️ " + it.name, d, note, t: Date.now(), src: "assist", aid: it.id, nights: n, spot });
+    toast("✅ Übernommen – jetzt den Buchungstext erstellen");
+    textSheet(p.id);
+  }
+
+  /* ---------- Funktion 3: Buchungstext ---------- */
+  function textSheet(planId, tab) {
+    const p = S.plan.find(x => x.id === planId); if (!p || !p.spot) return;
+    const f = fz(), bt = p.bt, s = p.spot;
+    const est = A.arr[p.d] && A.arr[p.d].at != null ? hm(A.arr[p.d].at) : "";
+    const variant = (k, title) => { const x = bt && bt[k]; if (!x) return "";
+      const em = s.email && s.email.wert, tel = s.telefon && s.telefon.wert, intl = tel && /^(\+|00)/.test(tel.replace(/\s/g, "")) ? tel.replace(/[^\d+]/g, "").replace(/^\+/, "").replace(/^00/, "") : null;
+      return `<div class="card"><h3>${title}</h3><div class="mut small">Betreff</div><div><b>${esc(x.betreff)}</b></div>
+        <textarea class="astext" id="asT_${k}">${esc(x.text)}</textarea>
+        <details><summary class="small">Auf Deutsch (zum Verstehen)</summary><div class="small" style="white-space:pre-line;margin-top:6px">${esc(x.deutsch)}</div></details>
+        <div class="row" style="margin-top:10px"><button class="btn sm" data-act="asCopy" data-a="${k}">📋 Kopieren</button>
+        ${em ? `<a class="btn sm sec" href="mailto:${esc(em)}?subject=${encodeURIComponent(x.betreff)}&body=${encodeURIComponent(x.text)}" data-asmail="${k}">✉️ E-Mail</a>` : ""}
+        ${intl ? `<a class="btn sm sec" href="https://wa.me/${intl}?text=${encodeURIComponent(x.text)}" target="_blank" rel="noopener" data-aswa="${k}">💬 WhatsApp</a>` : ""}
+        ${tel ? `<a class="btn sm sec" href="sms:${esc(tel.replace(/[^\d+]/g, ""))}?body=${encodeURIComponent(x.text)}" data-assms="${k}">📱 SMS</a>` : ""}</div>
+        ${!em && !tel ? `<div class="mut small" style="margin-top:6px">Keine E-Mail oder Telefonnummer gefunden – Text kopieren und über die Webseite schicken.</div>` : ""}</div>`; };
+    openSheet("✉️ Buchungstext", `<div class="card"><h3>${esc(s.name)}</h3>
+      <div class="mut small">Sprache: ${{ en: "Englisch", de: "Deutsch", fr: "Französisch", it: "Italienisch", es: "Spanisch", nl: "Niederländisch" }[s.sprache] || s.sprache || "Landessprache"} · Vorlaufzeit: ${s.vorlauf && s.vorlauf.wert ? esc(s.vorlauf.wert) : "unbekannt"} · Rezeption bis: ${s.rezeption_bis || "unbekannt"}</div>
+      <div class="row" style="margin-top:8px"><div class="grow"><label style="margin:0 0 4px">Ankunftstag</label><select id="asTD">${dayOptions(p.d)}</select></div><div><label style="margin:0 0 4px">Nächte</label><input id="asTN" type="number" min="1" max="30" value="${p.nights || 1}" style="width:80px"></div></div>
+      <div class="row"><div class="grow"><label style="margin:8px 0 4px">Ankunft ca.</label><input id="asTU" type="time" style="width:150px;min-height:46px" value="${esc((bt && bt.uhrzeit) || est || "")}"></div><div><label style="margin:8px 0 4px">Personen</label><input id="asTP" type="number" min="1" max="9" value="${f.personen}" style="width:80px"></div></div>
+      <div class="mut small" style="margin-top:6px">Fahrzeug: ${esc(f.art)}${f.laenge ? ", " + m2(f.laenge) + " m lang" : ""}${f.hoehe ? ", " + m2(f.hoehe) + " m hoch" : ""}${f.kennzeichen ? ", " + esc(f.kennzeichen) : ""} – ändern unter Mehr → Reiseassistent → Fahrzeugprofil.</div>
+      <button class="btn big" style="margin-top:12px" data-act="asTextGo" data-a="${p.id}">✍️ ${bt ? "Neu erstellen" : "Text erstellen"} (KI)</button>
+      <div class="mut small" style="margin-top:6px">Die App schickt nichts selbst ab. Du kopierst den Text oder öffnest E-Mail/WhatsApp/SMS und sendest ihn selbst.</div></div>
+      ${tab === "spaet" ? variant("spaet", "🌙 Späte Ankunft") + variant("normal", "Normale Anfrage") : variant("normal", "Normale Anfrage") + variant("spaet", "🌙 Späte Ankunft")}
+      ${bt && bt.ausnahme ? `<div class="card note small">⚠️ Die Vorlaufzeit ist länger als die Zeit bis zur Ankunft – der Text fragt deshalb ausdrücklich nach einer Ausnahme.</div>` : ""}`);
+  }
+  async function textGo(planId) {
+    const p = S.plan.find(x => x.id === planId); if (!p) return;
+    const f = fz(); const d = $("#asTD").value, n = +$("#asTN").value || 1, u = $("#asTU").value, pers = +$("#asTP").value || f.personen;
+    const btn = document.querySelector('[data-act="asTextGo"]'); if (btn) { btn.disabled = true; btn.textContent = "⏳ Text wird geschrieben …"; }
+    try {
+      const r = await withProg("✉️ Buchungstext", "Die KI schreibt den Text (Landessprache + Deutsch) …", () => call("text", { spot: p.spot, ankunft: d, naechte: n, uhrzeit: u, personen: pers, namen: f.namen, fahrzeug: { art: f.art, laenge: f.laenge, hoehe: f.hoehe, kennzeichen: f.kennzeichen } }), 15, "dauert meist 5 bis 15 Sekunden");
+      p.d = d; p.nights = n; p.bt = { normal: r.normal, spaet: r.spaet, sprache: r.sprache, ausnahme: r.ausnahme, at: Date.now(), uhrzeit: u };
+      await put("plan", p);
+      if (r.cached) toast("Aus dem Zwischenspeicher – keine neuen Kosten");
+      textSheet(p.id);
+    } catch (e) { toast(e.message, 6000); if (btn) { btn.disabled = false; btn.textContent = "✍️ Text erstellen (KI)"; } }
+  }
+
+  /* ---------- Funktion 4: Ankunftswarnung ---------- */
+  A.arr = {};
+  function lastPos() { const tp = S.track.filter(p => !p.stop && Date.now() - p.t < 3 * 3600e3); return tp.length ? tp[tp.length - 1] : null; }
+  async function legTimes(pts) {
+    const key = "legs_" + pts.map(p => (+p.lat).toFixed(4) + "," + (+p.lon).toFixed(4)).join(";");
+    const hit = await ADB.get("kv", key).catch(() => null); if (hit) return hit.v;
+    const r = await call("times", { pts });
+    if (r.off) return null;
+    if (r.legs.every(Boolean)) await ADB.put("kv", { id: key, v: r.legs, at: Date.now() });
+    return r.legs;
+  }
+  async function arrival(d) {
+    const spotP = S.plan.find(p => p.k === "buch" && p.spot && p.d === d && !p.del);
+    if (!spotP) return null;
+    const s = spotP.spot, bis = s.rezeption_bis, isToday = d === today();
+    const sights = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del && !(isToday && p.done)).sort((a, b) => (a.t || a.upd || 0) - (b.t || b.upd || 0));
+    const prev = S.plan.find(p => p.k === "buch" && p.spot && p.d === prevDay(d) && !p.del);
+    let start = isToday ? lastPos() : null; if (!start && prev) start = prev.spot; if (!start) { const e = entryOf(d); if (e && e.pl && e.pl.lat != null) start = e.pl; }
+    const base = { planId: spotP.id, name: s.name, bis, d };
+    if (!start) return { ...base, state: "unknown", why: "Startpunkt unbekannt (kein Platz für die Nacht davor eingetragen)" };
+    let legs; try { legs = await legTimes([start, ...sights, s]); } catch (e) { return { ...base, state: "unknown", why: e.message }; }
+    if (!legs || legs.some(x => !x)) return { ...base, state: "unknown", why: "Fahrzeit unbekannt (Fahrzeitdienst nicht eingerichtet oder Strecke nicht berechenbar)" };
+    const f = fz(), visit = Math.max(0, +f.besuch || 0);
+    let t0 = toMin(LS.get(`rt_as_abf_${S.trip.id}_${d}`, "09:30")) || 570;
+    if (isToday) { const n = new Date(); t0 = Math.max(t0, n.getHours() * 60 + n.getMinutes()); }
+    const drive = legs.reduce((a, x) => a + x.min, 0), at = t0 + drive + visit * sights.length;
+    const res = { ...base, at, drive, n: sights.length, visit };
+    if (bis == null) return { ...res, state: "nobis" };
+    return { ...res, state: at > toMin(bis) ? "warn" : "ok" };
+  }
+  function arrHTML(r, big) {
+    if (!r) return "";
+    if (r.state === "unknown") return `<div class="aline mut">🕐 Ankunft am Platz: unbekannt – ${esc(r.why)}</div>`;
+    const how = `<span class="asrc">(${fmtMin(r.drive)} Fahrt${r.n ? ` + ${r.n} × ${r.visit} Min Besuch` : ""}, Fahrzeiten openrouteservice)</span>`;
+    if (r.state === "nobis") return `<div class="aline">🕐 Ankunft am Platz ca. ${hm(r.at)} ${how} · <span class="mut">Rezeptionsschluss unbekannt</span></div>`;
+    if (r.state === "ok") return `<div class="aline">🕐 Ankunft ca. ${hm(r.at)}, Rezeption bis ${r.bis} ✓ ${how}</div>`;
+    return `<div class="${big ? "card note" : "aline aswarn"}">⚠️ <b>Ankunft ca. ${hm(r.at)} – Rezeption ${esc(r.name)} nur bis ${r.bis}.</b> ${how}<div class="row" style="margin-top:6px"><button class="btn sm warn" data-act="asLate" data-a="${r.planId}">🌙 Spätankunfts-Text</button></div></div>`;
+  }
+  function dayHTML(d) {
+    const has = S.plan.some(p => p.k === "buch" && p.spot && p.d === d && !p.del), fs = ferryOn(d), sec = sectionOn(d);
+    let h = sec ? `<div class="small mut" style="margin-top:6px">📍 Gebiet: ${esc(sec.ti)}</div>` : "";
+    for (const f of fs) h += `<div class="aline">⛴️ <b>${esc(f.strecke || f.ti)}</b> ${esc(f.zeit || "")} <span class="akat">fix</span>${(f.tk || []).length ? ` <button class="btn sm" data-act="asShowTk" data-a="${f.id}">🎫</button>` : ""}<div id="asFD_${f.id}" class="small"></div></div>`;
+    if (has || fs.length) h += `<div class="row small" style="margin-top:8px"><span class="mut">Abfahrt</span><input type="time" data-asabf="${d}" value="${esc(LS.get(`rt_as_abf_${S.trip.id}_${d}`, "09:30"))}"></div>`;
+    if (has) h += `<div id="asArr_${d}">${arrHTML(A.arr[d]) || '<div class="aline mut">🕐 Ankunft wird berechnet …</div>'}</div>`;
+    h += `<div id="asWx_${d}" class="small"></div>`;
+    if (has || fs.length || S.plan.some(p => p.k === "ort" && p.d === d && p.lat != null && !p.del)) h += `<div style="margin-top:6px"><button class="btn sm sec" data-act="asRC" data-a="${d}">🛣️ Route prüfen</button><div id="asRC_${d}" class="small"></div></div>`;
+    return h;
+  }
+  async function fillArrivals(list) {
+    mountRoute();
+    for (const d of list) {
+      for (const f of ferryOn(d)) { const r = await ferryCheck(f).catch(() => null); const w = f.hafen && f.hafen.lat != null ? await wxGet(f.hafen.lat, f.hafen.lon, d) : null; const e = document.getElementById("asFD_" + f.id); if (e) e.innerHTML = ferryHTML(r) + ferryWindHTML(f, w); }
+      { const loc = dayLoc(d); if (loc && document.getElementById("asWx_" + d)) { const w = await wxGet(loc.lat, loc.lon, d); const e2 = document.getElementById("asWx_" + d); if (e2) e2.innerHTML = wxHTML(w, "bei " + loc.name) + (loc.stadt ? uzHTML(uzCheck(loc.stadt, loc.cc), loc.stadt) : ""); } }
+      const el = () => document.getElementById("asArr_" + d);
+      if (!el()) continue;
+      try { A.arr[d] = await arrival(d); } catch (e) { A.arr[d] = null; }
+      const x = el(); if (x) x.innerHTML = arrHTML(A.arr[d]) || "";
+    }
+  }
+  function tageHTML() { return S.trip && phase() === "waehrend" ? `<div id="asTop"></div>` : ""; }
+  async function mountTage() {
+    if (!S.trip || phase() !== "waehrend") return;
+    const d0 = today(), ds = [d0, ymd(new Date(Date.now() + 864e5))];
+    let html = "";
+    // Schnellzugriff: Tickets für heute ganz oben
+    for (const p of S.plan.filter(x => x.k === "buch" && x.d === d0 && (x.tk || []).length && !x.del)) html += `<button class="btn big" style="margin-bottom:10px" data-act="asShowTk" data-a="${p.id}">🎫 Ticket: ${esc(p.ti)}</button>`;
+    for (const d of ds) {
+      for (const f of ferryOn(d)) { const r = await ferryCheck(f).catch(() => null); if (r && r.state === "ok" && (r.knapp || r.zuSpaet || r.planZuSpaet || d === d0)) html += `<div class="card ${r.knapp || r.zuSpaet || r.planZuSpaet ? "note" : ""} small">⛴️ <b>${d === d0 ? "Heute" : "Morgen"}: ${esc(f.strecke || f.ti)} um ${esc(f.zeit)}</b><br>${ferryHTML(r)}</div>`; }
+      if (!S.plan.some(p => p.k === "buch" && p.spot && p.d === d && !p.del)) continue;
+      try { A.arr[d] = await arrival(d); } catch (e) { continue; }
+      const r = A.arr[d]; if (r && r.state === "warn") html += `<div class="mut small" style="margin:0 0 4px 4px">${d === d0 ? "Heute" : "Morgen"}</div>` + arrHTML(r, true);
+    }
+    // Stufe 3: Land erkennen (Länder-Info), Vignetten-Ablauf, Wetter heute/morgen
+    const e0 = entryOf(d0), cc = e0 && e0.pl && e0.pl.cc ? e0.pl.cc.toLowerCase() : "";
+    if (cc) {
+      const c = landOf(cc), lastCc = LS.get("rt_as_cc_last_" + S.trip.id, "");
+      if (lastCc !== cc) { LS.set("rt_as_cc_last_" + S.trip.id, cc); if (lastCc) toast(`${flag(cc)} Willkommen in ${landName(cc)} – Länder-Info oben bei „Tage“`, 6000); }
+      html += `<div class="card small ${lastCc !== cc && lastCc ? "note" : ""}"><div class="row"><span class="grow">${flag(cc)} <b>${esc(landName(cc))}</b>${c ? ` · Maut: ${c.maut_pflicht && c.maut_pflicht.wert ? esc(c.maut_pflicht.wert) : "nicht gefunden"}${c.notruf && c.notruf.wert ? ` · 🆘 ${esc(c.notruf.wert)}` : ""}` : " · noch keine Länder-Info (Maut, Umweltzonen: unbekannt)"}</span><button class="btn sm sec" data-act="asLandShow" data-a="${cc}">🌍 Länder-Info</button></div></div>`;
+    }
+    html += vignWarnings() ? `<div class="card small">${vignWarnings()}</div>` : "";
+    html += `<div class="card small" id="asWxTop"><div class="row"><span class="grow"><b>🌦️ Wetter</b></span><button class="btn sm sec" data-act="asMerkHier">📌 Hier merken</button></div><div class="mut">lädt …</div></div>`;
+    html += versHTML();
+    const el = $("#asTop"); if (el) el.innerHTML = html;
+    ensureTickets();
+    let wx = "";
+    for (const d of ds) {
+      const loc = dayLoc(d) || (d === d0 ? (lastPos() || (e0 && e0.pl)) : null); if (!loc) continue;
+      const w = await wxGet(loc.lat, loc.lon, d); wx += wxHTML(w, `${d === d0 ? "heute" : "morgen"}${loc.name ? " bei " + loc.name : ""}`);
+      for (const f of ferryOn(d)) if (f.hafen && f.hafen.lat != null) wx += ferryWindHTML(f, await wxGet(f.hafen.lat, f.hafen.lon, d));
+    }
+    const wt = $("#asWxTop"); if (wt) wt.innerHTML = `<div class="row"><span class="grow"><b>🌦️ Wetter</b></span><button class="btn sm sec" data-act="asMerkHier">📌 Hier merken</button></div>` + (wx || '<div class="mut">Kein Ort für heute bekannt (Platz, Ziel oder GPS).</div>');
+    mautWatch();
+  }
+  // Mautwarnung am Tag selbst: ca. 20 km vor einer Mautstrecke (aus „Route prüfen“ für heute), solange noch Zeit für eine andere Route ist
+  let mautTimer = null;
+  function mautWatch() {
+    clearInterval(mautTimer);
+    const chk = () => {
+      const m = LS.get("rt_as_maut_heute", null); if (!m || m.d !== today() || !m.maut || !m.maut.length) return;
+      const pos = (typeof lastFix !== "undefined" && lastFix && Date.now() - lastFix.t < 10 * 60e3) ? lastFix : lastPos(); if (!pos) return;
+      for (const [i, t] of m.maut.entries()) {
+        if (m.warned.includes(i)) continue;
+        const c = landOf(t.cc), paid = vignFor(t.cc, today()).length, sonder = c && c.maut_sonder && c.maut_sonder.wert;
+        if (paid && !sonder) continue; // von der eingetragenen Vignette gedeckt
+        const km = dist(pos, t) / 1000;
+        if (km < 20 && km > 0.5) {
+          m.warned.push(i); LS.set("rt_as_maut_heute", m);
+          toast(`🛣️ In ca. ${Math.round(km)} km beginnt eine Mautstrecke (${num(t.km, 1)} km, ${flag(t.cc)}). ${paid ? "Deine Vignette gilt – außer bei eigener Maut: " + sonder : c && c.maut_art && c.maut_art.wert ? "Bezahlung: " + c.maut_art.wert : "Wie bezahlt wird: siehe Länder-Info"}`, 12000);
+          try { navigator.vibrate && navigator.vibrate([300, 150, 300]); } catch (e) {}
+          break;
+        }
+      }
+    };
+    chk(); mautTimer = setInterval(chk, 60e3);
+  }
+
+  /* ---------- Mehr → Reiseassistent ---------- */
+  function mehrHTML() { return SRV ? `<div class="card" id="asMehr"><h3>🤖 Reiseassistent</h3><div class="mut small">lädt …</div></div>` : ""; }
+  function mehrInner() {
+    const s = A.status, f = fz();
+    const ok = (b, t, miss) => `<div class="small">${b ? "✅" : "⚪"} ${t}${b ? "" : ` – <span class="mut">${miss}</span>`}</div>`;
+    const st = s ? ok(s.anthropic && s.sdk, "KI (Anthropic)", !s.anthropic ? "Schlüssel fehlt am Heimserver" : "Anthropic-Paket fehlt am Heimserver") + ok(s.ors, "Fahrzeiten (openrouteservice)", "nicht eingerichtet – es gibt nur Luftlinie") + ok(s.google, "Sterne (Google Maps)", "nicht eingerichtet – es steht „keine Bewertung“")
+      : `<div class="note card small">⚠️ ${esc(A.err || "Heimserver nicht erreichbar")}</div>`;
+    return `<h3>🤖 Reiseassistent</h3>${st}
+      ${s ? `<div class="kpis" style="margin-top:10px"><div class="kpi"><b>${s.heute.n} / ${s.cfg.limit}</b><span>KI-Anfragen heute</span></div><div class="kpi"><b>${usd(s.heute.usd)}</b><span>Kosten heute</span></div><div class="kpi"><b>${usd(s.reise.usd)}</b><span>Kosten diese Reise</span></div></div>
+      <div class="mut small" style="margin-top:6px">Geschätzt pro Suche: Sehenswürdigkeiten ca. ${usd(s.est.sights)}, Übernachtung ca. ${usd(s.est.spots)}, Buchungstext ca. ${usd(s.est.text)}. Google heute: ${s.heute.g} von ${s.cfg.gLimit} Abfragen.</div>
+      <label>Höchstens so viele KI-Anfragen pro Tag</label><input id="asLim" type="number" min="0" max="100" value="${s.cfg.limit}" inputmode="numeric" style="width:110px">
+      <label class="ck"><input type="checkbox" class="check" id="asTest" ${s.cfg.test ? "checked" : ""}> Testphase: vor jeder teuren Anfrage nachfragen</label>` : ""}
+      <h3 style="margin-top:16px;font-size:16px">🚐 Fahrzeug</h3>
+      <div class="small">${esc(f.art)}${f.marke ? " · " + esc(f.marke) + (f.modell ? " " + esc(f.modell) : "") : ""} · ${m2(f.laenge)} m lang · ${m2(f.breite)} m breit · ${m2(f.hoehe)} m hoch${f.gewicht ? " · " + num(f.gewicht) + " kg" : ""}${f.abgasnorm ? " · " + esc(f.kraftstoff || "") + " " + esc(f.abgasnorm) : ""}</div>
+      <div class="mut small">Versorgung: ${m2(f.frischwasser)} l Frischwasser / ${m2(f.grauwasser)} l Abwasser, reicht ${m2(f.wasserTage)} Tage · Einkauf alle ${m2(f.einkaufTage)} Tage</div>
+      <div class="row" style="margin-top:10px"><button class="btn sec" data-act="asFz">🚐 Fahrzeugprofil bearbeiten</button><button class="btn sec" data-act="asFrei">🌄 Freisteh-Regeln</button></div>
+      ${(f.vign || []).length ? `<div class="small" style="margin-top:6px">🎫 Bezahlt: ${f.vign.map(v => `${flag(v.cc)} ${esc(v.art)}${v.bis ? " bis " + fmtDate(v.bis) : ""}`).join(" · ")}</div>` : ""}${vignWarnings()}
+      <h3 style="margin-top:16px;font-size:16px">🌍 Länder-Infos</h3>
+      <div class="mut small">Maut, Vignette, Umweltzonen, Verkehrsregeln und Notruf pro Land – am besten vor der Reise erstellen und prüfen.</div>
+      <button class="btn sec" style="margin-top:6px" data-act="asLandSheet">🌍 Länder-Infos öffnen</button>
+      <h3 style="margin-top:16px;font-size:16px">🌦️ Wetter-Warnung ab</h3>
+      <div class="row"><div class="grow"><label>Böen (km/h)</label><input id="asWB" type="number" inputmode="numeric" value="${wxCfg().boe}"></div><div class="grow"><label>Regen (mm/Tag)</label><input id="asWR" type="number" inputmode="numeric" value="${wxCfg().regen}"></div><div class="grow"><label>Fähre: Böen (km/h)</label><input id="asWF" type="number" inputmode="numeric" value="${wxCfg().faehre}"></div></div>
+      <button class="btn sm sec" style="margin-top:6px" data-act="asWxSave">💾 Schwellen speichern</button>
+      <h3 style="margin-top:16px;font-size:16px">🔧 Panne?</h3>
+      <button class="btn warn" data-act="asWerk">🔧 Nächstgelegene Werkstatt finden</button>`;
+  }
+  async function mountMehr() { if (!$("#asMehr")) return; await Promise.all([refreshStatus(), loadFz()]); const el = $("#asMehr"); if (el) el.innerHTML = mehrInner(); }
+
+  /* ---------- Freisteh-Tabelle ---------- */
+  let FREI = null;
+  async function freiSheet() {
+    FREI = LS.get("rt_as_frei", null);
+    try { FREI = await withProg("🌄 Freisteh-Regeln", "Tabelle wird vom Heimserver geladen …", () => call("freistehen")); LS.set("rt_as_frei", FREI); } catch (e) { if (!FREI) return toast(e.message); toast("Offline – du siehst den zuletzt geladenen Stand"); }
+    drawFrei();
+  }
+  function drawFrei() {
+    const rows = FREI.rows;
+    openSheet("🌄 Freisteh-Regeln", `<div class="card note small">Diese Tabelle pflegst und prüfst du selbst. Der Assistent schlägt nur dann Freisteh-Plätze vor, wenn bei einem Land „Freisteh-Plätze vorschlagen“ angehakt ist, und zeigt die Regel auf jeder Karte an. Die Texte sind ein Entwurf und noch ungeprüft.</div>
+      ${rows.map((r, i) => `<div class="card"><div class="row"><input class="grow" data-asfr="${i}|land" value="${esc(r.land)}" style="font-weight:600"><input data-asfr="${i}|cc" value="${esc(r.cc)}" style="width:90px" title="Länderkürzel, z. B. de, gb-sct"></div>
+        <label>Status</label><select data-asfr="${i}|status">${Object.entries(STATUS).map(([k, l]) => `<option value="${k}" ${r.status === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+        <label>Regel</label><textarea data-asfr="${i}|regel" style="min-height:110px;font:15px/1.45 system-ui">${esc(r.regel)}</textarea>
+        <label>Quelle (Link)</label><input data-asfr="${i}|quelle" value="${esc(r.quelle)}" placeholder="https://…">
+        <div class="row" style="margin-top:8px"><span class="grow small">${r.geprueft ? "✓ geprüft am " + fmtDate(r.geprueft) : "noch nicht geprüft"}</span><button class="btn sm sec" data-act="asFrCheck" data-a="${i}">✓ Heute geprüft</button></div>
+        <label class="ck"><input type="checkbox" class="check" data-asfr="${i}|vorschlaege" ${r.vorschlaege ? "checked" : ""}> Freisteh-Plätze vorschlagen</label>
+        <button class="x" data-act="asFrDel" data-a="${i}">Land entfernen</button></div>`).join("")}
+      <button class="btn sec" data-act="asFrAdd">＋ Land hinzufügen</button>
+      <button class="btn big" style="margin-top:12px" data-act="asFrSave">💾 Speichern</button>
+      <div class="mut small" style="margin-top:8px">Kürzel: Schottland gb-sct, England gb-eng, Wales gb-wls, sonst das zweistellige Länderkürzel (de, fr, …).</div>`);
+  }
+  function freiRead() { document.querySelectorAll("[data-asfr]").forEach(el => { const [i, k] = el.dataset.asfr.split("|"); const r = FREI.rows[+i]; if (!r) return; r[k] = el.type === "checkbox" ? el.checked : el.value; }); }
+
+  /* ================= Stufe 2 ================= */
+
+  /* ---------- Funktion 5: Fahrzeugprofil ---------- */
+  function fzSheet() {
+    const f = fz(), inp = (k, label, ph, type = "text", extra = "") => `<div class="grow"><label>${label}</label><input data-fzf="${k}" type="text" ${type === "number" ? 'inputmode="decimal"' : ""} value="${esc(f[k] ?? "")}" placeholder="${esc(ph || "")}" ${extra}></div>`;
+    const sel = (k, label, opts) => `<div class="grow"><label>${label}</label><select data-fzf="${k}">${["", ...opts].map(o => `<option ${String(f[k] || "") === o ? "selected" : ""}>${o}</option>`).join("")}</select></div>`;
+    A._fz = { vign: (f.vign || []).map(v => ({ ...v })) };
+    openSheet("🚐 Fahrzeugprofil", `<div class="card note small">Einmal eintragen – gilt für alle Reisen und beide Handys. Die Maße bitte <b>mit Anbauten</b> (Fahrradträger, Dachluke, Antenne). Fehlt eine Angabe, sagt die App „unbekannt“ statt „passt“.</div>
+      <div class="card"><h3>Fahrzeug</h3><div class="row">${inp("art", "Art", "Kastenwagen")}</div><div class="row">${inp("marke", "Marke", "z. B. Ford")}${inp("modell", "Modell", "z. B. Transit Custom")}</div>
+        <div class="row">${inp("kennzeichen", "Kennzeichen", "")}${inp("zulassung", "Zulassungsland", "z. B. Österreich")}</div></div>
+      <div class="card"><h3>Maße mit Anbauten</h3><div class="row">${inp("laenge", "Länge (m)", "5,99", "number")}${inp("breite", "Breite (m, mit Spiegeln)", "2,30", "number")}</div>
+        <div class="row">${inp("hoehe", "Höhe (m)", "2,54", "number")}${inp("gewicht", "Zul. Gesamtgewicht (kg)", "3500", "number")}</div></div>
+      <div class="card"><h3>Antrieb</h3><div class="row">${sel("kraftstoff", "Kraftstoff", ["Diesel", "Benzin", "Elektro", "Hybrid", "Gas"])}${sel("abgasnorm", "Abgasnorm", ["Euro 3", "Euro 4", "Euro 5", "Euro 6", "Euro 6c", "Euro 6d", "Euro 6d-TEMP", "Euro 6e"])}</div>
+        <div class="row">${inp("tank", "Tank (l)", "70", "number")}${inp("verbrauch", "Verbrauch (l/100 km)", "9", "number")}</div></div>
+      <div class="card"><h3>Wasser und Versorgung</h3><div class="row">${inp("frischwasser", "Frischwasser (l)", "22", "number")}${inp("grauwasser", "Abwasser (l)", "15", "number")}</div>
+        <div class="row">${inp("wasserTage", "Wasser reicht (Tage)", "3", "number")}${inp("einkaufTage", "Einkauf alle (Tage)", "2", "number")}</div>
+        <div class="mut small">Die App zählt die Tage seit „Aufgefüllt“ / „Abwasser geleert“ und warnt, wenn die Tage erreicht sind. Nach einer Freisteh-Nacht schlägt sie nur Plätze mit Dusche vor.</div></div>
+      <div class="card"><h3>Für Buchungen</h3><div class="row">${inp("personen", "Personen", "2", "number")}${inp("besuch", "Besuchsdauer pro Ziel (Min)", "90", "number")}</div>
+        <div class="row">${inp("namen", "Namen für die Unterschrift", "z. B. Anna und Max Muster")}</div></div>
+      <div class="card"><h3>Schon bezahlte Maut, Vignetten, Registrierungen</h3><div class="mut small">Für gedeckte Strecken kommt keine Mautwarnung mehr – nur noch, wenn etwas bald abläuft oder eine Strecke eigene Maut hat.</div><div id="asVign"></div>
+        <button class="btn sm sec" style="margin-top:8px" data-act="asVignAdd">＋ Eintrag</button></div>
+      <button class="btn big" data-act="asFzSave">💾 Speichern</button>`, () => drawVign());
+  }
+  const VIGN_ART = ["Jahresvignette", "2-Monats-Vignette", "Monatsvignette", "10-Tages-Vignette", "Wochenvignette", "Tagesvignette", "Streckenmaut (Abo/Konto)", "Registrierung Umweltzone", "Umweltplakette", "Sonstiges"];
+  function drawVign() {
+    const el = $("#asVign"); if (!el || !A._fz) return;
+    el.innerHTML = A._fz.vign.map((v, i) => `<div class="it" style="flex-wrap:wrap;gap:6px"><select data-vg="${i}|cc" style="width:auto">${Object.entries(NAMEN).sort((a, b) => a[1].localeCompare(b[1])).map(([k, n]) => `<option value="${k}" ${v.cc === k ? "selected" : ""}>${flag(k)} ${n}</option>`).join("")}</select>
+      <select data-vg="${i}|art" style="width:auto">${VIGN_ART.map(a => `<option ${v.art === a ? "selected" : ""}>${a}</option>`).join("")}</select>
+      <span class="small">von</span><input type="date" data-vg="${i}|von" value="${esc(v.von || "")}" style="width:auto"><span class="small">bis</span><input type="date" data-vg="${i}|bis" value="${esc(v.bis || "")}" style="width:auto"><button class="x" data-act="asVignDel" data-a="${i}">✕</button></div>`).join("") || '<div class="mut small" style="margin-top:6px">Noch nichts eingetragen.</div>';
+  }
+  function fzRead() { if (!A._fz) A._fz = { vign: [] }; document.querySelectorAll("[data-vg]").forEach(el => { const [i, k] = el.dataset.vg.split("|"); if (A._fz.vign[+i]) A._fz.vign[+i][k] = el.value; }); }
+  async function fzSave() {
+    const o = {}; document.querySelectorAll("[data-fzf]").forEach(el => { o[el.dataset.fzf] = el.value.trim(); });
+    fzRead(); o.vign = A._fz.vign;
+    try { LS.set("rt_as_fz2", await call("fahrzeug", o, "PUT")); A.arr = {}; toast("💾 Fahrzeugprofil gespeichert"); history.back(); }
+    catch (e) { toast(e.message, 5000); }
+  }
+  // Höhe/Länge aus einem Quelltext lesen ("2,1 m", "6'6\"", "max. 7 m") und mit dem Fahrzeug vergleichen
+  function meterAus(s) {
+    s = String(s || "").toLowerCase();
+    const ft = s.match(/(\d+)\s*(?:'|ft|feet)\s*(\d+)?\s*(?:"|in)?/); if (ft) return Math.round((+ft[1] * 0.3048 + (+ft[2] || 0) * 0.0254) * 100) / 100;
+    const m = s.replace(",", ".").match(/(\d+(?:\.\d+)?)\s*(m\b|meter)/); return m ? +m[1] : null;
+  }
+  function passtHTML(grenze, eigen, was) {
+    if (grenze == null) return "";
+    if (!eigen) return ` <span class="aswarn">(dein Fahrzeug: ${was} unbekannt – Fahrzeugprofil ausfüllen)</span>`;
+    if (grenze < eigen) return ` <b class="asbad">❌ passt nicht – dein Fahrzeug ${m2(eigen)} m</b>`;
+    if (grenze < eigen + 0.1) return ` <b class="aswarn">⚠️ knapp – dein Fahrzeug ${m2(eigen)} m</b>`;
+    return ` <span class="asok">✓ passt laut Quelle (${m2(eigen)} m)</span>`;
+  }
+
+  /* ---------- Funktion 6: Versorgung und Rhythmus ---------- */
+  const VERS = { wasser: ["💧", "Wasser aufgefüllt", "Aufgefüllt"], abwasser: ["🚽", "Abwasser geleert", "Geleert"], einkauf: ["🛒", "Eingekauft", "Eingekauft"] };
+  const versLast = typ => S.plan.filter(p => p.k === "vers" && p.typ === typ && !p.del).map(p => p.am).sort().pop() || null;
+  function rhythm(d) {
+    const prev = S.plan.find(p => p.k === "buch" && p.spot && p.d === prevDay(d) && !p.del);
+    const wild = !!(prev && prev.spot.art === "frei"), f = fz(), le = versLast("einkauf");
+    return { keinFrei: wild, brauchtDusche: wild, einkauf: !le || diffDays(le, d) >= (+f.einkaufTage || 2), prev, lastEinkauf: le };
+  }
+  function versHTML() {
+    const f = fz(), d0 = today();
+    const row = typ => { const last = versLast(typ), n = last ? diffDays(last, d0) : null, lim = typ === "einkauf" ? (+f.einkaufTage || 2) : (+f.wasserTage || 3), [ic, , btn] = VERS[typ];
+      const txt = n == null ? "noch nicht bestätigt" : n === 0 ? "heute" : n === 1 ? "gestern" : `vor ${n} Tagen`;
+      const warn = n != null && n >= lim;
+      return `<div class="row small" style="margin-top:6px"><span class="grow ${warn ? "aswarn" : ""}">${ic} ${typ === "wasser" ? "Frischwasser" : typ === "abwasser" ? "Abwasser" : "Einkauf"}: ${txt}${warn ? " – fällig!" : ""}</span><button class="btn sm ${warn ? "warn" : "sec"}" data-act="asVers" data-a="${typ}">${ic} ${btn}</button></div>`; };
+    return `<div class="card"><h3 style="font-size:16px">🚐 Versorgung</h3>${row("wasser")}${row("abwasser")}${row("einkauf")}</div>`;
+  }
+  async function versSet(typ) { await addPlan({ k: "vers", typ, am: today(), t: Date.now(), ti: VERS[typ][0] + " " + VERS[typ][1] }); toast(VERS[typ][0] + " " + VERS[typ][1] + " – gemerkt"); render(); }
+  function marktHTML(set) {
+    if (!set.markt) return "";
+    const so = set.day && dayDate(set.day).getDay() === 0;
+    return `<div class="card"><h3 style="font-size:16px">🛒 Einkauf fällig – Supermärkte in der Nähe</h3>${so ? `<div class="aswarn small">⚠️ ${fmtShort(set.day)} ist ein Sonntag – Öffnungszeiten genau prüfen.</div>` : ""}
+      ${set.markt.length ? set.markt.map(m => `<div class="aline">🛒 <b>${esc(m.name)}</b>${m.marke && m.marke !== m.name ? " (" + esc(m.marke) + ")" : ""} · Luftlinie ${num(m.luft, 1)} km<br><span class="small">Öffnungszeiten: ${m.oeffnung ? esc(m.oeffnung) : '<span class="mut">nicht gefunden</span>'} <span class="asrc">(Quelle: OpenStreetMap, ${fmtDate(set.items[0] && set.items[0].abruf)}; Feiertage beachten)</span></span> · <a href="${gmaps(m.lat, m.lon)}" target="_blank" rel="noopener">🗺️ Google Maps</a></div>`).join("") : '<div class="mut small">Kein Supermarkt im Umkreis bei OpenStreetMap gefunden.</div>'}</div>`;
+  }
+
+  /* ---------- Funktion 8: Fähren und Ticket-Ablage ---------- */
+  const ferries = () => S.plan.filter(p => p.k === "buch" && p.typ === "faehre" && !p.del).sort((a, b) => (a.d || "").localeCompare(b.d || "") || (a.zeit || "").localeCompare(b.zeit || ""));
+  const ferryOn = d => ferries().filter(f => f.d === d);
+  function buchHTML() {
+    const fs = ferries();
+    return `<div class="card"><h3>⛴️ Fähren</h3>${fs.map(f => `<div class="it" style="align-items:flex-start"><div class="grow"><b>${esc(f.strecke || f.ti)}</b>
+        <div class="small">${f.d ? fmtDay(f.d, { weekday: "short", day: "numeric", month: "short" }) : "kein Datum"} · Abfahrt ${esc(f.zeit || "?")}${f.checkin ? ` · Check-in bis ${hm(toMin(f.zeit) - f.checkin)}` : ""}${f.hafen ? " · ab " + esc(f.hafen.name) : ""}</div>
+        <div id="asF_${f.id}" class="small mut">…</div>
+        <div class="row" style="margin-top:6px">${(f.tk || []).length ? `<button class="btn sm" data-act="asShowTk" data-a="${f.id}">🎫 Ticket zeigen</button>` : ""}<button class="btn sm sec" data-act="asFerry" data-a="${f.id}">✏️ Bearbeiten</button>${f.hafen ? `<a class="btn sm sec" href="${gmaps(f.hafen.lat, f.hafen.lon)}" target="_blank" rel="noopener">🗺️ Zum Hafen</a>` : ""}</div></div></div>`).join("") || '<div class="mut small">Noch keine Fähre eingetragen.</div>'}
+      <button class="btn sec" style="margin-top:8px" data-act="asFerry">＋ Fähre eintragen</button>
+      <div class="mut small" style="margin-top:6px">Bei jeder Buchung kannst du mit 📎 Tickets (Foto, Screenshot, PDF) anhängen – sie liegen im Handy und privat am Heimserver, nie bei Freunden.</div></div>`;
+  }
+  async function mountBuch() { ensureTickets(); for (const f of ferries()) { const el = document.getElementById("asF_" + f.id); if (!el) continue; const r = await ferryCheck(f).catch(() => null); const e2 = document.getElementById("asF_" + f.id); if (e2) e2.innerHTML = ferryHTML(r); } }
+  function ferrySheet(id) {
+    const f = id ? S.plan.find(p => p.id === id) : { checkin: 30, puffer: 15 }, v = fz();
+    A._ferry = { hafen: f.hafen || null, start: f.start || null, id: id || null };
+    const copy = (label, val) => val ? `<div class="row small" style="margin-top:4px"><span class="grow">${label}: <b>${esc(val)}</b></span><button class="btn sm sec" data-act="asCopyTxt" data-a="${esc(val)}">📋</button></div>` : "";
+    openSheet(id ? "⛴️ Fähre bearbeiten" : "⛴️ Fähre eintragen", `<div class="card">
+      <label>Strecke</label><input id="asFS" value="${esc(f.strecke || "")}" placeholder="z. B. Uig → Tarbert">
+      <label>Fährgesellschaft</label><input id="asFB" value="${esc(f.betreiber || "")}" placeholder="z. B. CalMac">
+      <div class="row"><div class="grow"><label>Datum</label><input id="asFD" type="date" value="${esc(f.d || "")}"></div><div><label>Abfahrt</label><input id="asFZ" type="time" style="width:130px;min-height:46px" value="${esc(f.zeit || "")}"></div></div>
+      <label>Abfahrtshafen</label><div class="row"><input class="grow" id="asFH" value="${esc(f.hafen ? f.hafen.name : "")}" placeholder="z. B. Uig"><button class="btn sm" data-act="asFHafen">Suchen</button></div><div id="asFHR" class="list"></div>
+      <label>Losfahren von (optional)</label><div class="row"><input class="grow" id="asFSt" value="${esc(f.start ? f.start.name : "")}" placeholder="z. B. Venlo"><button class="btn sm" data-act="asFStart">Suchen</button></div><div id="asFStR" class="list"></div>
+      <div class="mut small">Für „spätestens losfahren“. Leer lassen, wenn ein Übernachtungsplatz für die Nacht davor eingetragen ist.</div>
+      <div class="row"><div class="grow"><label>Check-in-Frist (Min vorher)</label><input id="asFC" type="number" inputmode="numeric" value="${esc(f.checkin ?? 30)}"></div><div class="grow"><label>Puffer (Min)</label><input id="asFP" type="number" inputmode="numeric" value="${esc(f.puffer ?? 15)}"></div></div>
+      <div class="row"><div class="grow"><label>Preis (optional)</label><input id="asFPr" value="${esc(f.preis || "")}" placeholder="z. B. £58"></div><div class="grow"><label>Buchungsnummer</label><input id="asFN" value="${esc(f.nr || "")}"></div></div>
+      <label>Webseite / Statusseite der Fährgesellschaft</label><input id="asFU" value="${esc(f.url || "")}" placeholder="https://…">
+      <button class="btn big" style="margin-top:12px" data-act="asFerrySave">💾 Speichern</button>${id ? `<button class="x" style="margin-top:10px" data-act="asFerryDel" data-a="${id}">Fähre löschen</button>` : ""}</div>
+      <div class="card"><h3>🚐 Für die Fährbuchung</h3><div class="mut small">Fährpreise hängen oft von der Länge ab – zum Einfügen auf der Seite der Fährgesellschaft:</div>
+        ${copy("Länge", v.laenge ? m2(v.laenge) + " m" : "")}${copy("Höhe", v.hoehe ? m2(v.hoehe) + " m" : "")}${copy("Kennzeichen", v.kennzeichen)}${copy("Fahrzeug", [v.marke, v.modell].filter(Boolean).join(" ") || v.art)}
+        ${!v.laenge || !v.hoehe ? '<div class="aswarn small">Länge oder Höhe fehlt im Fahrzeugprofil.</div>' : ""}</div>
+      ${id ? tkCardHTML(f) : '<div class="mut small">Tickets kannst du nach dem Speichern anhängen.</div>'}`);
+  }
+  async function ferrySave() {
+    const g = id => $("#" + id).value.trim(), id = A._ferry.id;
+    const strecke = g("asFS"), d = g("asFD"), zeit = g("asFZ");
+    if (!strecke || !d || !zeit) return toast("Strecke, Datum und Abfahrt bitte ausfüllen");
+    const o = { strecke, betreiber: g("asFB"), d, zeit, hafen: A._ferry.hafen && A._ferry.hafen.name === g("asFH") ? A._ferry.hafen : (g("asFH") ? { name: g("asFH") } : null),
+      start: A._ferry.start && A._ferry.start.name === g("asFSt") && A._ferry.start.lat != null ? A._ferry.start : null,
+      checkin: Math.max(0, +g("asFC") || 0), puffer: Math.max(0, +g("asFP") || 0), preis: g("asFPr"), nr: g("asFN"), url: /^https?:\/\//.test(g("asFU")) ? g("asFU") : "" };
+    o.ti = "⛴️ " + strecke + " " + zeit; o.note = [o.betreiber, o.checkin ? `Check-in ${o.checkin} Min vorher` : "", o.nr ? "Nr. " + o.nr : "", o.preis].filter(Boolean).join(" · ");
+    let p;
+    if (id) { p = S.plan.find(x => x.id === id); Object.assign(p, o); await put("plan", p); } else p = await addPlan({ k: "buch", typ: "faehre", t: Date.now(), tk: [], ...o });
+    if (o.hafen && o.hafen.lat == null) toast("Hafen ohne Position gespeichert – für die Fahrzeit bitte über „Suchen“ wählen", 5000); else toast("⛴️ Fähre gespeichert");
+    ferrySheet(p.id);
+  }
+
+  // Tickets: Foto/Screenshot/PDF; PDFs werden beim Anhängen in Bilder umgewandelt, damit der QR-Code offline sicher angezeigt werden kann
+  let PDFJS = null;
+  async function pdfjs() {
+    if (PDFJS) return PDFJS;
+    const v = "4.10.38", m = await import(`https://cdn.jsdelivr.net/npm/pdfjs-dist@${v}/build/pdf.min.mjs`);
+    m.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${v}/build/pdf.worker.min.mjs`;
+    return PDFJS = m;
+  }
+  async function pdfPages(blob) {
+    const lib = await pdfjs(), doc = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise, out = [];
+    for (let i = 1; i <= Math.min(doc.numPages, 4); i++) {
+      const pg = await doc.getPage(i), vp = pg.getViewport({ scale: 2.5 }), c = document.createElement("canvas");
+      c.width = vp.width; c.height = vp.height; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+      await pg.render({ canvasContext: g, viewport: vp }).promise; out.push(await new Promise(r => c.toBlob(r, "image/png")));
+    }
+    return out;
+  }
+  function tkCardHTML(p) {
+    return `<div class="card"><h3>🎫 Tickets</h3><div class="list">${(p.tk || []).map(t => `<div class="it"><div class="grow" data-act="asShowTk" data-a="${p.id}" data-b="${t.id}" style="cursor:pointer">${t.mime === "application/pdf" ? "📄" : "🖼️"} ${esc(t.name || "Ticket")}<div class="mut small">${num((t.size || 0) / 1024)} KB · antippen zum Zeigen</div></div><button class="x" data-act="asTkDel" data-a="${p.id}" data-b="${t.id}">✕</button></div>`).join("") || '<div class="mut small">Noch kein Ticket angehängt.</div>'}</div>
+      <label class="btn sec" style="margin-top:8px;display:inline-block;color:var(--ink)">📎 Ticket anhängen (Foto, Screenshot, PDF)<input type="file" accept="image/*,application/pdf" multiple hidden data-astk="${p.id}"></label>
+      <div class="mut small" style="margin-top:6px">Liegt im Handy (ohne Netz verfügbar) und als Sicherung privat am Heimserver. Wird nie mit Freunden geteilt.</div></div>`;
+  }
+  function tkSheet(planId) { const p = S.plan.find(x => x.id === planId); if (!p) return; openSheet("🎫 Tickets", `<div class="mut small" style="margin-bottom:8px">${esc(p.ti)}</div>${tkCardHTML(p)}`); }
+  async function tkAdd(planId, files) {
+    const p = S.plan.find(x => x.id === planId); if (!p) return;
+    p.tk = p.tk || [];
+    for (const f of files) {
+      if (!/^image\/|application\/pdf/.test(f.type)) { toast("Nur Fotos oder PDF"); continue; }
+      if (f.size > 15 * 1024 * 1024) { toast("Datei zu groß (max. 15 MB)"); continue; }
+      const id = uid(16), rec = { id, trip: S.trip.id, planId, name: f.name || "Ticket", mime: f.type, blob: f, pages: [], at: Date.now(), up: 0 };
+      if (f.type === "application/pdf") { try { rec.pages = await withProg("📄 Ticket vorbereiten", "PDF wird für die Offline-Anzeige in Bilder umgewandelt …", () => pdfPages(f), 10, "dauert meist ein paar Sekunden"); } catch (e) { toast("PDF-Vorschau ging nicht (Netz nötig) – das Original ist gespeichert", 5000); } }
+      await ADB.put("tickets", rec);
+      p.tk.push({ id, name: rec.name, mime: rec.mime, size: f.size });
+    }
+    await put("plan", p);
+    uploadTickets();
+    if (A._ferry && A._ferry.id === planId) ferrySheet(planId); else tkSheet(planId);
+    toast("🎫 Ticket gespeichert");
+  }
+  async function uploadTickets() {
+    if (!SRV || !navigator.onLine) return;
+    let list = []; try { list = await ADB.tx("tickets", "readonly", o => o.index("trip").getAll(S.trip.id)); } catch (e) { return; }
+    for (const t of list.filter(x => !x.up)) {
+      try {
+        const r = await fetch(aurl(`ticket?id=${t.id}&mime=${encodeURIComponent(t.mime)}&name=${encodeURIComponent(t.name)}&plan=${t.planId}`), { method: "PUT", body: t.blob });
+        if (r.ok) { t.up = 1; await ADB.put("tickets", t); }
+      } catch (e) {}
+    }
+  }
+  // Tickets vom anderen Handy holen (liegen dann auch hier offline)
+  async function ensureTickets() {
+    if (!SRV || !navigator.onLine || !S.trip) return;
+    for (const p of S.plan.filter(x => x.k === "buch" && (x.tk || []).length && !x.del)) for (const t of p.tk) {
+      const have = await ADB.get("tickets", t.id).catch(() => null); if (have) continue;
+      try {
+        const r = await fetch(aurl("ticket?id=" + t.id)); if (!r.ok) continue;
+        const blob = await r.blob(), rec = { id: t.id, trip: S.trip.id, planId: p.id, name: t.name, mime: t.mime, blob, pages: [], at: Date.now(), up: 1 };
+        if (t.mime === "application/pdf") try { rec.pages = await pdfPages(blob); } catch (e) {}
+        await ADB.put("tickets", rec);
+      } catch (e) {}
+    }
+    uploadTickets();
+  }
+  async function tkDel(planId, tid) {
+    if (!confirm("Ticket entfernen? (Am Heimserver bleibt eine Sicherheitskopie im Ordner „geloescht“.)")) return;
+    const p = S.plan.find(x => x.id === planId); p.tk = (p.tk || []).filter(t => t.id !== tid); await put("plan", p);
+    await ADB.del("tickets", tid).catch(() => {}); call("ticket?id=" + tid, undefined, "DELETE").catch(() => {});
+    if (A._ferry && A._ferry.id === planId) ferrySheet(planId); else tkSheet(planId);
+  }
+  // Herzeig-Ansicht: Vollbild, weiß, ohne Menüs, Bildschirm bleibt an
+  let showLock = null;
+  async function showTk(planId, tid) {
+    const p = S.plan.find(x => x.id === planId); if (!p || !(p.tk || []).length) return toast("Kein Ticket angehängt");
+    const ids = tid ? [tid] : p.tk.map(t => t.id), parts = [];
+    for (const id of ids) {
+      const t = await ADB.get("tickets", id).catch(() => null);
+      if (!t) { parts.push(`<div class="asshowmsg">Ticket „${esc((p.tk.find(x => x.id === id) || {}).name || "")}“ liegt nicht auf diesem Handy – mit Netz wird es vom Heimserver geholt.</div>`); continue; }
+      const imgs = t.mime === "application/pdf" ? t.pages : [t.blob];
+      if (imgs.length) for (const b of imgs) parts.push(`<img src="${URL.createObjectURL(b)}" alt="Ticket">`);
+      else parts.push(`<div class="asshowmsg">PDF ohne Vorschau.</div>`);
+      if (t.mime === "application/pdf") parts.push(`<button class="btn sec" data-act="asTkOrig" data-a="${t.id}">📄 Original-PDF öffnen</button>`);
+    }
+    let el = document.getElementById("asShow"); if (!el) { el = document.createElement("div"); el.id = "asShow"; document.body.appendChild(el); }
+    el.innerHTML = `<div class="asshowbar"><b>${esc(p.ti)}</b><button class="btn sm" data-act="asShowClose">✕ Schließen</button></div><div class="asshowbody">${parts.join("")}</div><div class="asshowhint">Tipp: Bildschirm-Helligkeit ganz hochdrehen – das kann die App nicht selbst.</div>`;
+    el.style.display = "block"; history.pushState({ asShow: 1 }, "");
+    try { await document.documentElement.requestFullscreen(); } catch (e) {}
+    try { showLock = await navigator.wakeLock.request("screen"); } catch (e) {}
+  }
+  function showClose(fromPop) {
+    const el = document.getElementById("asShow"); if (!el || el.style.display !== "block") return false;
+    el.style.display = "none"; el.innerHTML = ""; if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (showLock) { showLock.release().catch(() => {}); showLock = null; }
+    if (!fromPop && history.state && history.state.asShow) history.back();
+    return true;
+  }
+  // Zurück-Taste schließt zuerst die Herzeig-Ansicht (dieser Hörer läuft vor dem der Haupt-App)
+  window.addEventListener("popstate", ev => { if (showClose(true)) ev.stopImmediatePropagation(); });
+  async function tkOrig(id) { const t = await ADB.get("tickets", id).catch(() => null); if (t) window.open(URL.createObjectURL(t.blob), "_blank"); }
+
+  /* ---------- Funktion 14: Grobroute, Fixtermine, Rückwärtsrechnen ---------- */
+  const sections = () => S.plan.filter(p => p.k === "abschn" && !p.del).sort((a, b) => (a.von || "").localeCompare(b.von || ""));
+  const sectionOn = d => sections().find(s => s.von <= d && d <= s.bis);
+  function routeHTML() {
+    const t = S.trip, sec = sections(), fs = ferries().filter(f => f.d);
+    const ev = [...sec.map(s => ({ d: s.von, s })), ...fs.map(f => ({ d: f.d, f }))].sort((a, b) => a.d.localeCompare(b.d) || (a.f ? -1 : 1));
+    // freie Tage zwischen den Fixterminen
+    const marks = [t.start, ...fs.map(f => f.d), ymd(new Date(dayDate(t.end).getTime() + 864e5))], gaps = [];
+    for (let i = 0; i < marks.length - 1; i++) {
+      const a = marks[i], b = marks[i + 1]; if (b <= a) continue; const total = diffDays(a, b);
+      let used = 0; const names = [];
+      for (const s of sec) { const from = s.von > a ? s.von : a, to = s.bis < b ? s.bis : ymd(new Date(dayDate(b).getTime() - 864e5)); if (to >= from) { const n = diffDays(from, to) + 1; used += n; names.push(`${s.ti} ${n}`); } }
+      const label = (i === 0 ? "Reisebeginn" : "⛴️ " + (fs[i - 1].strecke || "Fähre")) + " → " + (i === marks.length - 2 ? "Reiseende" : "⛴️ " + (fs[i].strecke || "Fähre"));
+      gaps.push(`<div class="small" style="margin-top:4px">${esc(label)}: <b>${total} Tage</b>${names.length ? " – verplant: " + esc(names.join(" + ")) : ""} → ${total - used > 0 ? `<b>${total - used} frei</b>` : total - used === 0 ? "alles verplant" : `<b class="aswarn">${used - total} Tag(e) zu viel</b>`}</div>`);
+    }
+    return `<div class="card"><h3>🗺️ Grobroute</h3>
+      ${ev.map(e => e.s ? `<div class="it"><div class="grow" data-act="asSec" data-a="${e.s.id}" style="cursor:pointer"><b>📍 ${esc(e.s.ti)}</b><div class="mut small">${fmtShort(e.s.von)} – ${fmtShort(e.s.bis)} · ${diffDays(e.s.von, e.s.bis) + 1} Tage${e.s.note ? " · " + esc(e.s.note) : ""}</div></div><span class="aschev" data-act="asSec" data-a="${e.s.id}">›</span></div>`
+        : `<div class="it"><div class="grow"><b>⛴️ ${esc(e.f.strecke || e.f.ti)}</b> <span class="akat">fix</span><div class="mut small">${fmtDay(e.f.d, { weekday: "short", day: "numeric", month: "short" })} · ${esc(e.f.zeit || "")}${e.f.hafen ? " · ab " + esc(e.f.hafen.name) : ""}</div><div id="asR_${e.f.id}" class="small mut"></div></div></div>`).join("") || '<div class="mut small">Teil die Reise in Gebiete mit Zeitraum ein (z. B. „Isle of Skye, 3 Tage“). Fähren aus „Buchung“ erscheinen hier als feste Termine.</div>'}
+      ${gaps.length && (sec.length || fs.length) ? `<div style="margin-top:8px">${gaps.join("")}</div>` : ""}
+      <div class="row" style="margin-top:8px"><button class="btn sec" data-act="asSec">＋ Abschnitt (Gebiet)</button><button class="btn sec" data-act="asKor">🌍 Länder &amp; Maut prüfen</button></div>
+      ${korHTML()}${vignWarnings()}</div>`;
+  }
+  async function mountRoute() { for (const f of ferries().filter(f => f.d)) { const el = document.getElementById("asR_" + f.id); if (!el) continue; const r = await ferryCheck(f).catch(() => null); const e2 = document.getElementById("asR_" + f.id); if (e2) e2.innerHTML = ferryHTML(r); } }
+  function secSheet(id) {
+    const s = id ? S.plan.find(p => p.id === id) : { von: defaultDay(), bis: defaultDay() };
+    A._sec = { id: id || null, ort: s.lat != null ? { name: s.ti, lat: s.lat, lon: s.lon, cc: s.cc } : null };
+    const opts = sel => days().map(d => `<option value="${d}" ${d === sel ? "selected" : ""}>${fmtDay(d, { weekday: "short", day: "numeric", month: "short" })}</option>`).join("");
+    openSheet(id ? "📍 Abschnitt bearbeiten" : "📍 Abschnitt eintragen", `<div class="card">
+      <label>Gebiet (Ortsname)</label><div class="row"><input class="grow" id="asSO" value="${esc(s.ti || "")}" placeholder="z. B. Isle of Skye, Äußere Hebriden"><button class="btn sm" data-act="asSecFind">Suchen</button></div><div id="asSOR" class="list"></div>
+      <div class="row"><div class="grow"><label>von</label><select id="asSV">${opts(s.von)}</select></div><div class="grow"><label>bis</label><select id="asSB">${opts(s.bis)}</select></div></div>
+      <label>Notiz (optional)</label><input id="asSN" value="${esc(s.note || "")}">
+      <button class="btn big" style="margin-top:12px" data-act="asSecSave">💾 Speichern</button>${id ? `<button class="x" style="margin-top:10px" data-act="asSecDel" data-a="${id}">Abschnitt löschen</button>` : ""}
+      <div class="mut small" style="margin-top:8px">Vorschläge für einen Tag in diesem Zeitraum beziehen sich dann auf dieses Gebiet.</div></div>`);
+  }
+  async function secSave() {
+    const ti = $("#asSO").value.trim(), von = $("#asSV").value, bis = $("#asSB").value;
+    if (!ti) return toast("Gebiet eingeben"); if (bis < von) return toast("„bis“ liegt vor „von“");
+    const o = A._sec.ort && A._sec.ort.name === ti ? A._sec.ort : null;
+    const rec = { ti, von, bis, note: $("#asSN").value.trim(), lat: o ? o.lat : null, lon: o ? o.lon : null, cc: o ? o.cc : null };
+    if (A._sec.id) { const p = S.plan.find(x => x.id === A._sec.id); Object.assign(p, rec); await put("plan", p); } else await addPlan({ k: "abschn", t: Date.now(), ...rec });
+    if (!o) toast("Gespeichert – ohne Position (für Vorschläge bitte über „Suchen“ wählen)", 5000); else toast("📍 Abschnitt gespeichert");
+    history.back();
+  }
+  // Rückwärts rechnen: späteste Abfahrt = Fähre − Check-in − Puffer − Fahrzeit zum Hafen; dazu Abgleich mit dem Tagesplan
+  async function ferryCheck(f) {
+    if (!f.hafen || f.hafen.lat == null) return { state: "nohafen" };
+    const dep = toMin(f.zeit); if (dep == null || !f.d) return { state: "nozeit" };
+    const isToday = f.d === today();
+    const prev = S.plan.find(p => p.k === "buch" && p.spot && p.d === prevDay(f.d) && !p.del);
+    let start = isToday ? lastPos() : null, from = isToday && start ? "deinem Standort" : null;
+    if (!start && f.start && f.start.lat != null) { start = f.start; from = f.start.name; }
+    if (!start && prev) { start = prev.spot; from = prev.spot.name; }
+    if (!start) { const sec = S.plan.find(p => p.k === "abschn" && !p.del && p.lat != null && p.von <= prevDay(f.d) && p.bis >= prevDay(f.d)); if (sec) { start = sec; from = sec.ti + " (Abschnitt)"; } }
+    if (!start) return { state: "nostart", f };
+    const sights = S.plan.filter(p => p.k === "ort" && p.d === f.d && p.lat != null && !p.del && !(isToday && p.done)).sort((a, b) => (a.t || a.upd || 0) - (b.t || b.upd || 0));
+    let direct, plan = null;
+    try { direct = await legTimes([start, f.hafen]); } catch (e) { return { state: "nozeit2", why: e.message }; }
+    if (!direct || !direct[0]) return { state: "nozeit2", why: "Fahrzeit unbekannt" };
+    const latest = dep - (f.checkin || 0) - (f.puffer || 0) - direct[0].min;
+    if (sights.length) { try { const legs = await legTimes([start, ...sights, f.hafen]); if (legs && legs.every(Boolean)) { const t0 = toMin(LS.get(`rt_as_abf_${S.trip.id}_${f.d}`, "09:30")) || 570, visit = +fz().besuch || 90; plan = { at: t0 + legs.reduce((a, x) => a + x.min, 0) + visit * sights.length, n: sights.length }; } } catch (e) {} }
+    const now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
+    return { state: "ok", f, latest, drive: direct[0].min, from, isToday, knapp: isToday && nowMin > latest - 30, zuSpaet: isToday && nowMin > latest, plan, planZuSpaet: plan && plan.at > dep - (f.checkin || 0) };
+  }
+  function ferryHTML(r) {
+    if (!r) return "";
+    if (r.state === "nohafen") return `<span class="mut">Späteste Abfahrt: unbekannt – Hafen über „Bearbeiten → Suchen“ wählen</span>`;
+    if (r.state === "nostart") return `<span class="mut">Späteste Abfahrt: unbekannt – Startpunkt fehlt: bei der Fähre „Losfahren von“ eintragen (✏️) oder einen Platz für die Nacht davor buchen</span>`;
+    if (r.state !== "ok") return `<span class="mut">Späteste Abfahrt: unbekannt (${esc(r.why || "Fahrzeit fehlt")})</span>`;
+    const head = r.zuSpaet ? `<b class="asbad">⚠️ Eigentlich schon zu spät – sofort losfahren und bei der Fährgesellschaft melden!</b>` : r.knapp ? `<b class="aswarn">⚠️ Knapp – jetzt losfahren!</b> ` : "";
+    return `${head}🕐 Spätestens um <b>${hm(Math.max(0, r.latest))}</b> losfahren <span class="asrc">(${fmtMin(r.drive)} Fahrt ab ${esc(r.from || "Start")}, Check-in ${r.f.checkin || 0} Min, Puffer ${r.f.puffer || 0} Min; Fahrzeit openrouteservice)</span>`
+      + (r.plan ? (r.planZuSpaet ? `<div class="asbad">❌ Der Tagesplan (${r.plan.n} Ziel/e) passt nicht vor die Fähre – Ankunft am Hafen erst ca. ${hm(r.plan.at)}.</div>` : `<div class="asok">✓ Tagesplan passt: am Hafen ca. ${hm(r.plan.at)}</div>`) : "");
+  }
+
+  /* ---------- Funktion 13: Werkstatt in der Nähe ---------- */
+  function ohOpen(s, now = new Date()) { // einfache Auswertung der OpenStreetMap-Öffnungszeiten; null = nicht sicher auswertbar
+    if (!s) return null; s = s.trim(); if (s === "24/7") return true;
+    const D = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"], wd = now.getDay(), cur = now.getHours() * 60 + now.getMinutes();
+    let res = false, matched = false;
+    for (const rule of s.split(/\s*;\s*/)) {
+      if (!rule) continue; if (/PH|SH|week|easter|\d{4}|[A-Z][a-z]{2}\s\d/.test(rule)) return null;
+      const m = rule.match(/^((?:(?:Mo|Tu|We|Th|Fr|Sa|Su)(?:-(?:Mo|Tu|We|Th|Fr|Sa|Su))?,?)+)?\s*(.*)$/); if (!m) return null;
+      let daysOk = !m[1];
+      if (m[1]) for (const part of m[1].split(",").filter(Boolean)) { const [a, b] = part.split("-"), ia = D.indexOf(a), ib = b ? D.indexOf(b) : ia; if (ia < 0 || ib < 0) return null; for (let i = ia; ; i = (i + 1) % 7) { if (i === wd) daysOk = true; if (i === ib) break; } }
+      if (!daysOk) continue; matched = true;
+      const times = m[2].trim(); if (times === "off" || times === "closed") { res = false; continue; }
+      let any = false; for (const tr2 of times.split(",")) { const t = tr2.trim().match(/^(\d\d):(\d\d)-(\d\d):(\d\d)$/); if (!t) return null; const a = +t[1] * 60 + +t[2], b = +t[3] * 60 + +t[4]; if (cur >= a && cur < (b <= a ? b + 1440 : b)) any = true; }
+      res = any;
+    }
+    return matched ? res : false;
+  }
+  async function werkSheet() {
+    const f = fz(), last = LS.get("rt_as_werk", null);
+    const hint = `<div class="card note small">🚐 Dein Fahrzeug: ${m2(f.hoehe)} m hoch, ${m2(f.laenge)} m lang${f.marke ? ", " + esc(f.marke) + " " + esc(f.modell || "") : ""} – beim Anruf sagen, damit die Hallentür passt.</div>`;
+    openSheet("🔧 Werkstatt in der Nähe", hint + `<div id="asWerkL"><div class="card mut">📍 Standort wird bestimmt …</div></div>`);
+    const draw = (r, offline) => { const el = $("#asWerkL"); if (!el) return; el.innerHTML = (offline ? `<div class="card note small">⚠️ ${esc(offline)} – zuletzt gespeicherte Suche vom ${fmtDT(r.at)}:</div>` : "")
+      + (r.items.length ? r.items.map(w => { const op = ohOpen(w.oeffnung); return `<div class="card ascard"><div class="row">${w.ford ? '<span class="akat">✅ Ford/Transit</span>' : w.lkw ? '<span class="akat">🚚 Transporter/LKW</span>' : '<span class="akat">🔧 Werkstatt</span>'}<span class="grow"></span><span data-sk="${esc(w.id)}" class="small mut">${starWerk(w)}</span></div>
+        <h3 style="margin:6px 0 2px">${esc(w.name)}</h3>
+        <div class="aline">📏 ${w.fahrt ? `${num(w.fahrt.km, 1)} km · 🚗 ${fmtMin(w.fahrt.min)}` : `Luftlinie ${num(w.luft, 1)} km · <span class="mut">Fahrzeit unbekannt</span>`}</div>
+        <div class="aline">🕐 ${w.oeffnung ? `${op === true ? '<b class="asok">jetzt offen</b>' : op === false ? '<b class="asbad">jetzt geschlossen</b>' : '<span class="mut">offen/geschlossen unbekannt</span>'} · ${esc(w.oeffnung)}` : '<span class="mut">Öffnungszeiten nicht gefunden</span>'} <span class="asrc">(OpenStreetMap)</span></div>
+        <div class="row" style="margin-top:8px">${w.telefon ? `<a class="btn sm" href="tel:${esc(w.telefon.replace(/[^\d+]/g, ""))}">📞 ${esc(w.telefon)}</a>` : '<span class="mut small">Telefon nicht gefunden</span>'}<a class="btn sm sec" href="${gmaps(w.lat, w.lon)}" target="_blank" rel="noopener">🗺️ Navigation</a>${w.web ? `<a class="btn sm sec" href="${esc(w.web)}" target="_blank" rel="noopener">🔗 Webseite</a>` : ""}</div></div>`; }).join("")
+        : '<div class="card mut">Keine Werkstatt im Umkreis bei OpenStreetMap gefunden.</div>')
+      + `<div class="mut small">Daten: OpenStreetMap${A.status && A.status.google ? ", Sterne: Google Maps (nur mit Netz)" : ""}. Die App ruft nicht selbst an.</div>`; };
+    if (!navigator.onLine) { const el = $("#asWerkL"); if (last) draw(last, "Werkstatt-Suche braucht Netz"); else if (el) el.innerHTML = '<div class="card note">⚠️ Werkstatt-Suche braucht Netz.</div>'; return; }
+    // Fortschrittsanzeige wie bei der KI-Suche (Kreis, Schritt, Sekunden)
+    const t0 = Date.now(); let schritt = "Standort wird bestimmt (GPS) …";
+    const tick = () => prog("werk", Math.round((Date.now() - t0) / 1000), schritt); tick();
+    const timer = setInterval(tick, 1000), fertig = () => { clearInterval(timer); progDone(); };
+    let pos; try { pos = await getPos(); } catch (e) { fertig(); const el = $("#asWerkL"); if (last) draw(last, "Standort nicht verfügbar"); else if (el) el.innerHTML = '<div class="card note">⚠️ Standort nicht verfügbar – GPS einschalten.</div>'; return; }
+    schritt = "Werkstätten werden bei OpenStreetMap gesucht …"; tick();
+    const el = $("#asWerkL"); if (el) el.innerHTML = '<div class="card mut">🔧 Werkstätten werden gesucht …</div>';
+    try {
+      const r = await call("werkstatt", { lat: pos.lat, lon: pos.lon }); r.at = Date.now(); LS.set("rt_as_werk", r); fertig(); draw(r);
+      toast(`🔧 ${r.items.length} Werkstätten gefunden`);
+      if (A.status && A.status.google) { const st = await call("stars", { items: r.items.map(w => ({ key: w.id, name: w.name, lat: w.lat, lon: w.lon })) }).catch(() => ({})); for (const [k, v] of Object.entries(st)) if (!k.startsWith("_")) A.stars[k] = v; draw(r); }
+    } catch (e) { fertig(); if (last) draw(last, e.message); else { const e2 = $("#asWerkL"); if (e2) e2.innerHTML = `<div class="card note">⚠️ ${esc(e.message)}</div>`; } }
+  }
+  function starWerk(w) { const s = A.stars[w.id]; if (!s) return A.status && A.status.google ? "" : "keine Bewertung"; if (s.r == null) return "keine Bewertung"; return `<a class="astar" href="${esc(s.url || gmaps(w.lat, w.lon))}" target="_blank" rel="noopener">★ ${num(s.r, 1)} (${num(s.n)}) · Google Maps</a>`; }
+
+  /* ---------- Funktion 5: Route des Tages prüfen ---------- */
+  function dayPts(d) {
+    const spotP = S.plan.find(p => p.k === "buch" && p.spot && p.d === d && !p.del), prev = S.plan.find(p => p.k === "buch" && p.spot && p.d === prevDay(d) && !p.del);
+    const sights = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del).sort((a, b) => (a.t || a.upd || 0) - (b.t || b.upd || 0));
+    const fs = ferryOn(d).filter(f => f.hafen && f.hafen.lat != null);
+    let start = d === today() ? lastPos() : null; if (!start && prev) start = prev.spot;
+    const pts = [start, ...sights, ...fs.map(f => f.hafen), spotP && spotP.spot].filter(Boolean);
+    return start ? pts : [];
+  }
+  async function routeCheckDay(d) {
+    const el = document.getElementById("asRC_" + d); if (!el) return;
+    const pts = dayPts(d); if (pts.length < 2) { el.innerHTML = '<span class="mut">Für die Routenprüfung braucht es einen Start (Platz der Nacht davor) und mindestens ein Ziel oder einen Platz.</span>'; return; }
+    const key = "route_" + pts.map(p => (+p.lat).toFixed(4) + "," + (+p.lon).toFixed(4)).join(";") + "_" + JSON.stringify([fz().hoehe, fz().breite, fz().gewicht]);
+    let r = await ADB.get("kv", key).then(x => x && x.v).catch(() => null);
+    if (!r) { el.innerHTML = '<span class="mut">🛣️ Route wird geprüft …</span>'; try { const f = fz(); r = await withProg("🛣️ Route prüfen", "Route, Steigungen und Engstellen werden geprüft (openrouteservice + OpenStreetMap) …", () => call("route", { pts: pts.map(p => ({ lat: p.lat, lon: p.lon })), fz: { hoehe: +f.hoehe || null, breite: +f.breite || null, gewicht: +f.gewicht || null } }), 40, "dauert meist unter einer Minute"); if (!r.off && r.osmOk) await ADB.put("kv", { id: key, v: r, at: Date.now() }); } catch (e) { el.innerHTML = `<span class="aswarn">${esc(e.message)}</span>`; return; } }
+    if (r.off) { el.innerHTML = '<span class="mut">Routenprüfung braucht den openrouteservice-Schlüssel am Heimserver.</span>'; return; }
+    const lim = r.grenzen || [], bad = lim.filter(x => x.status === "passt nicht"), knapp = lim.filter(x => x.status === "knapp");
+    el.innerHTML = `<div class="aline">🛣️ ${num(r.km, 1)} km · ${fmtMin(r.min)} reine Fahrzeit</div>`
+      + (r.steigung ? `<div class="aline">⛰️ Steigungen bis ${r.steigung}</div>` : "")
+      + (r.ausweichstellen || r.einspurig ? `<div class="aline aswarn">↔️ Single-Track-Straße: ${r.ausweichstellen ? r.ausweichstellen + " Ausweichstellen" : ""}${r.ausweichstellen && r.einspurig ? ", " : ""}${r.einspurig ? r.einspurig + " einspurige Abschnitte" : ""} auf der Strecke</div>` : "")
+      + (r.faehre ? `<div class="aline">⛴️ Die Route enthält eine Fährstrecke</div>` : "") + (r.furt ? `<div class="aline aswarn">🌊 Furt auf der Strecke</div>` : "")
+      + (!r.osmOk ? `<div class="aline mut">Höhen-, Breiten- und Gewichtsgrenzen: unbekannt (OpenStreetMap war überlastet)</div>`
+        : lim.length ? lim.map(x => `<div class="aline ${x.status === "passt nicht" ? "asbad" : x.status === "knapp" ? "aswarn" : ""}">${x.status === "passt nicht" ? "❌" : x.status === "knapp" ? "⚠️" : x.status === "passt" ? "✓" : "❔"} ${x.art}grenze ${esc(x.text)}${x.name ? " (" + esc(x.name) + ")" : ""} – ${x.status}${x.lat ? ` · <a href="https://www.google.com/maps/search/?api=1&query=${x.lat},${x.lon}" target="_blank" rel="noopener">wo?</a>` : ""}</div>`).join("")
+        : `<div class="aline mut">Keine Höhen-, Breiten- oder Gewichtsgrenzen in OpenStreetMap entlang der Strecke eingetragen (heißt nicht, dass es keine gibt).</div>`)
+      + (bad.length ? `<div class="aline asbad">❌ ${bad.length} Engstelle(n) passen nicht – Google Maps kennt dein Fahrzeug nicht, bitte Umweg planen.</div>` : knapp.length ? `<div class="aline aswarn">⚠️ Knappe Stellen – langsam fahren.</div>` : "")
+      + mautHTML(r, d)
+      + `<div class="asrc">Quelle: openrouteservice (Pkw-Route) + OpenStreetMap, ${fmtDate(r.abruf)}</div>`;
+    if (r.maut && d === today()) { const old = LS.get("rt_as_maut_heute", {}); LS.set("rt_as_maut_heute", { d, maut: r.maut, warned: old.d === d ? old.warned || [] : [] }); }
+  }
+
+  /* ================= Stufe 3 (Teil A) ================= */
+
+  /* ---------- Funktion 7: Wetter und Wind (Open-Meteo, wie das Tagebuch) ---------- */
+  const wxCfg = () => Object.assign({ boe: 60, regen: 10, faehre: 50 }, LS.get("rt_as_wxcfg", {}));
+  const wxKey = (lat, lon, d) => `${(+lat).toFixed(2)},${(+lon).toFixed(2)},${d}`;
+  function wxCached(lat, lon, d) { const all = LS.get("rt_as_wx", {}); return all[wxKey(lat, lon, d)] || null; }
+  async function wxGet(lat, lon, d) {
+    const off = diffDays(today(), d); if (off < 0 || off > 15 || lat == null) return wxCached(lat, lon, d);
+    const hit = wxCached(lat, lon, d); if (hit && (Date.now() - hit.at < 3 * 3600e3 || !navigator.onLine)) return hit;
+    if (!navigator.onLine) return hit;
+    try {
+      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${(+lat).toFixed(3)}&longitude=${(+lon).toFixed(3)}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_hours,wind_speed_10m_max,wind_gusts_10m_max&hourly=wind_speed_10m,wind_gusts_10m,precipitation&wind_speed_unit=kmh&timezone=auto&start_date=${d}&end_date=${d}`);
+      const j = await r.json(); if (!j.daily) return hit;
+      const v = { c: j.daily.weather_code[0], max: Math.round(j.daily.temperature_2m_max[0]), min: Math.round(j.daily.temperature_2m_min[0]), regen: Math.round(j.daily.precipitation_sum[0] * 10) / 10, regenStd: j.daily.precipitation_hours[0], wind: Math.round(j.daily.wind_speed_10m_max[0]), boe: Math.round(j.daily.wind_gusts_10m_max[0]),
+        hw: j.hourly.wind_speed_10m.map(Math.round), hb: j.hourly.wind_gusts_10m.map(Math.round), at: Date.now() };
+      const all = LS.get("rt_as_wx", {}); all[wxKey(lat, lon, d)] = v; const ks = Object.keys(all); if (ks.length > 80) for (const k of ks.sort((a, b) => all[a].at - all[b].at).slice(0, ks.length - 80)) delete all[k];
+      LS.set("rt_as_wx", all); return v;
+    } catch (e) { return hit; }
+  }
+  const wxRain = w => !!w && (w.regen >= wxCfg().regen || w.regenStd >= 8);
+  function wxHTML(w, wo) {
+    if (!w) return "";
+    const c = wxCfg(), sturm = w.boe >= c.boe, nass = wxRain(w);
+    return `<div class="aline ${sturm || nass ? "aswarn" : ""}">${WMO(w.c)} Wetter ${esc(wo)}: ${w.min}–${w.max}° · Regen ${num(w.regen, 1)} mm${w.regenStd ? ` (${w.regenStd} Std)` : ""} · Wind ${w.wind} km/h, Böen ${w.boe} km/h <span class="asrc">(Open-Meteo, abgerufen ${fmtDT(w.at)})</span>
+      ${sturm ? `<br>💨 <b>Starker Wind</b> (Böen ab ${c.boe} km/h) – Dachluke/Markise zu, auf Brücken und an der Küste vorsichtig.` : ""}${nass ? `<br>🌧️ <b>Viel Regen</b> – bei den Sehenswürdigkeiten kommen Ziele drinnen zuerst.` : ""}</div>`;
+  }
+  function ferryWindHTML(f, w) {
+    if (!w || !w.hb) return "";
+    const h = toMin(f.zeit), i = h == null ? -1 : Math.floor(h / 60), boe = i >= 0 ? Math.max(...w.hb.slice(Math.max(0, i - 1), i + 2)) : w.boe, wind = i >= 0 ? w.hw[i] : w.wind;
+    const hoch = boe >= wxCfg().faehre;
+    return `<div class="aline ${hoch ? "aswarn" : ""}">💨 Wind am Hafen um ${esc(f.zeit || "?")}: ${wind} km/h, Böen ${boe} km/h <span class="asrc">(Open-Meteo, ${fmtDT(w.at)})</span>${hoch ? `<br>⚠️ <b>Ausfallrisiko</b> – die App sagt keinen Ausfall voraus. Bitte die Statusseite der Fährgesellschaft prüfen${f.url ? `: <a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(hostOf(f.url))}</a>` : " (Webseite bei der Fähre eintragen)"}.` : ""}</div>`;
+  }
+  // Ort eines Tages für Wetter und Umweltzone: Platz → Fährhafen → letztes Ziel → Gebiet
+  function dayLoc(d) {
+    const sp = S.plan.find(p => p.k === "buch" && p.spot && p.d === d && !p.del); if (sp) return { lat: sp.spot.lat, lon: sp.spot.lon, name: sp.spot.name, cc: sp.spot.cc || (sectionOn(d) || {}).cc || "", stadt: (sp.spot.osm && (sp.spot.osm["addr:city"] || sp.spot.osm["addr:place"])) || "" };
+    const f = ferryOn(d).find(f => f.hafen && f.hafen.lat != null); if (f) return { lat: f.hafen.lat, lon: f.hafen.lon, name: f.hafen.name, cc: f.hafen.cc, stadt: f.hafen.name };
+    const ls = lastSight(d); if (ls) return { lat: ls.lat, lon: ls.lon, name: ls.ti, cc: "", stadt: "" };
+    const sec = sectionOn(d); if (sec && sec.lat != null) return { lat: sec.lat, lon: sec.lon, name: sec.ti, cc: sec.cc, stadt: sec.ti };
+    return null;
+  }
+
+  /* ---------- Funktion 10: Länder-Infos ---------- */
+  const NAMEN = { de: "Deutschland", at: "Österreich", ch: "Schweiz", gb: "Großbritannien", ie: "Irland", fr: "Frankreich", nl: "Niederlande", be: "Belgien", lu: "Luxemburg", it: "Italien", si: "Slowenien", hr: "Kroatien", hu: "Ungarn", cz: "Tschechien", sk: "Slowakei", pl: "Polen", dk: "Dänemark", se: "Schweden", no: "Norwegen", fi: "Finnland", es: "Spanien", pt: "Portugal", li: "Liechtenstein", ba: "Bosnien und Herzegowina", me: "Montenegro", rs: "Serbien", ro: "Rumänien", bg: "Bulgarien", gr: "Griechenland", al: "Albanien", mk: "Nordmazedonien" };
+  const landName = cc => NAMEN[cc] || cc.toUpperCase();
+  let LAENDER = null;
+  const laender = () => LAENDER || (LAENDER = LS.get("rt_as_laender", []));
+  const landOf = cc => laender().find(c => c.cc === String(cc || "").slice(0, 2).toLowerCase()) || null;
+  async function loadLaender() { try { LAENDER = await call("laender"); LS.set("rt_as_laender", LAENDER); } catch (e) { laender(); } return LAENDER; }
+  const korKey = () => "rt_as_kor_" + S.trip.id;
+  function landListe() {
+    const s = new Set(tripCountries().map(c => c.toLowerCase())), kor = LS.get(korKey(), null);
+    if (kor) for (const sg of kor.segs || []) for (const l of sg.laender || []) if (l.cc) s.add(l.cc);
+    return [...s];
+  }
+  function lval(v, c) { return v && v.wert ? `${esc(v.wert)} <span class="asrc">(Quelle: <a href="${esc(v.quelle)}" target="_blank" rel="noopener">${esc(hostOf(v.quelle))}</a>, ${fmtDate(c.abruf)})</span>` : '<span class="mut">nicht gefunden</span>'; }
+  function vignFor(cc, d) { return (fz().vign || []).filter(v => v.cc === cc && (!v.von || v.von <= d) && (!v.bis || v.bis >= d)); }
+  function vignWarnings() {
+    const out = [], d0 = today(), end = S.trip ? S.trip.end : d0;
+    for (const v of fz().vign || []) {
+      if (!v.bis) continue; const n = diffDays(d0, v.bis);
+      if (n < 0) continue;
+      if (n <= 14 || (S.trip && v.bis < end && end >= d0)) out.push(`<div class="aline aswarn">🎫 ${flag(v.cc)} ${esc(v.art)} läuft ${n === 0 ? "heute" : n === 1 ? "morgen" : "in " + n + " Tagen"} ab (${fmtDate(v.bis)})${S.trip && v.bis < end ? " – noch vor Reiseende" : ""}.</div>`);
+    }
+    return out.join("");
+  }
+  function kaufHilfeHTML(c) {
+    const f = fz(), copy = (label, val) => val ? `<div class="row small" style="margin-top:4px"><span class="grow">${label}: <b>${esc(val)}</b></span><button class="btn sm sec" data-act="asCopyTxt" data-a="${esc(val)}">📋</button></div>` : "";
+    if (!c.kauf) return `<div class="mut small">Offizielle Kaufseite: nicht sicher gefunden – bitte selbst beim staatlichen Anbieter suchen (keine Wiederverkäufer mit Aufpreis).</div>`;
+    return `<div class="aline">🛒 Offizieller Anbieter: <a href="${esc(c.kauf.url)}" target="_blank" rel="noopener"><b>${esc(c.kauf.name)}</b></a> <span class="asrc">(${esc(hostOf(c.kauf.url))} – Zahlung machst du selbst auf der Seite)</span></div>
+      <div class="small mut" style="margin-top:4px">Ausfüllhilfe aus dem Fahrzeugprofil:</div>${copy("Kennzeichen", f.kennzeichen)}${copy("Zulassungsland", f.zulassung)}${copy("Fahrzeugklasse", +f.gewicht > 3500 ? "über 3,5 t" : "bis 3,5 t (Pkw)")}${copy("Startdatum", fmtDate(S.trip ? (S.trip.start > today() ? S.trip.start : today()) : today()))}
+      ${!f.kennzeichen ? '<div class="aswarn small">Kennzeichen fehlt im Fahrzeugprofil.</div>' : ""}`;
+  }
+  function landCardHTML(c, cc) {
+    const fr = (LS.get("rt_as_frei", null) || { rows: [] }).rows.filter(r => String(r.cc || "").slice(0, 2) === cc);
+    const paid = vignFor(cc, today()).concat((fz().vign || []).filter(v => v.cc === cc && v.von > today()));
+    const head = `<div class="row"><h3 class="grow" style="margin:0">${flag(cc)} ${esc(c ? c.name : landName(cc))}</h3>${c ? `<span class="akat">${c.geprueft ? "✓ geprüft " + fmtDate(c.geprueft) : "ungeprüft"}</span>` : ""}</div>`;
+    if (!c) return `<div class="card">${head}<div class="mut small" style="margin-top:6px">Noch keine Länder-Info. Maut, Vignette und Umweltzonen: <b>unbekannt</b>.</div>
+      <button class="btn" style="margin-top:8px" data-act="asLand" data-a="${cc}">🤖 Länder-Info erstellen (ca. ${usd((A.status && A.status.est && A.status.est.land) || 0.3)})</button>${fr.length ? frHTML(fr) : ""}</div>`;
+    const uz = (c.uz_staedte || []).map(s => `<div class="small" style="margin-top:3px">${s.erlaubt === "ja" ? "✅" : s.erlaubt === "nein" ? "⛔" : s.erlaubt === "registrierung" ? "📝" : "❔"} <b>${esc(s.stadt)}</b>: ${esc(s.regel)} <a class="asrc" href="${esc(s.quelle)}" target="_blank" rel="noopener">${esc(hostOf(s.quelle))}</a></div>`).join("");
+    return `<div class="card">${head}
+      <div class="mut small">Erstellt am ${fmtDate(c.abruf)} für ${esc([c.fz && c.fz.kraftstoff, c.fz && c.fz.abgasnorm].filter(Boolean).join(" ") || "dein Fahrzeug")} · Regeln ändern sich – bitte prüfen und dann „geprüft“ setzen.</div>
+      <h3 style="font-size:16px;margin-top:12px">🛣️ Maut und Vignette</h3>
+      <div class="aline"><b>Pflicht:</b> ${lval(c.maut_pflicht, c)}</div><div class="aline"><b>Wie:</b> ${lval(c.maut_art, c)}</div><div class="aline"><b>Kosten für dein Fahrzeug:</b> ${lval(c.maut_kosten, c)}</div>
+      <div class="aline"><b>Fristen:</b> ${lval(c.maut_frist, c)}</div><div class="aline"><b>Einzelne Mautstrecken (Brücken, Tunnel, Städte – auch mit Vignette extra):</b> ${lval(c.maut_sonder, c)}</div>
+      ${paid.length ? paid.map(v => `<div class="aline asok">✓ Schon bezahlt: ${esc(v.art)}${v.bis ? " bis " + fmtDate(v.bis) : ""}</div>`).join("") : ""}
+      ${kaufHilfeHTML(c)}
+      <h3 style="font-size:16px;margin-top:12px">🏙️ Umweltzonen</h3>
+      <div class="aline"><b>Für dein Fahrzeug:</b> ${lval(c.uz_regel, c)}</div><div class="aline"><b>Registrierung/Plakette:</b> ${lval(c.uz_registrierung, c)}</div>
+      ${uz || '<div class="mut small">Keine Städte mit Quelle gefunden.</div>'}
+      <h3 style="font-size:16px;margin-top:12px">🚦 Verkehr</h3>
+      <div class="aline"><b>Besonderheiten:</b> ${lval(c.verkehr, c)}</div><div class="aline"><b>Tempolimits:</b> ${lval(c.tempo, c)}</div><div class="aline"><b>Pflicht-Ausrüstung:</b> ${lval(c.pflicht, c)}</div>
+      <div class="aline">🆘 <b>Notruf:</b> ${lval(c.notruf, c)}</div>
+      ${fr.length ? frHTML(fr) : ""}
+      <div class="row" style="margin-top:12px"><button class="btn sm ${c.geprueft ? "sec" : ""}" data-act="asLandOk" data-a="${cc}">${c.geprueft ? "↩︎ Nicht mehr geprüft" : "✓ Geprüft"}</button><button class="btn sm sec" data-act="asLand" data-a="${cc}">🔄 Neu erstellen</button></div></div>`;
+  }
+  const frHTML = fr => `<h3 style="font-size:16px;margin-top:12px">🌄 Freistehen (deine Tabelle)</h3>` + fr.map(r => `<div class="small" style="margin-top:4px"><b>${esc(r.land)}</b> – ${esc(STATUS[r.status] || r.status)}${r.geprueft ? ", geprüft " + fmtDate(r.geprueft) : ", ungeprüft"}: ${esc(r.regel)}${r.quelle ? ` <a href="${esc(r.quelle)}" target="_blank" rel="noopener">Quelle</a>` : ""}</div>`).join("");
+  async function landSheet(focus) {
+    await withProg("🌍 Länder-Infos", "Gespeicherte Länder-Infos werden geladen …", () => Promise.all([loadLaender(), refreshStatus(), loadFz()]));
+    if (!LS.get("rt_as_frei", null)) { try { LS.set("rt_as_frei", await call("freistehen")); } catch (e) {} }
+    const list = landListe(), extra = laender().map(c => c.cc).filter(cc => !list.includes(cc));
+    const order = focus ? [focus, ...list.filter(c => c !== focus)] : list;
+    openSheet("🌍 Länder-Infos", `<div class="card note small">Pro Land eine Karte mit Maut, Vignette, Umweltzonen, Verkehrsregeln und Notruf – jede Angabe mit Quelle und Datum. Am besten zu Hause vor der Reise erstellen und prüfen; danach ohne Netz lesbar. Durchfahrtsländer kommen dazu, sobald du die Grobroute prüfst (Planen → Tage).</div>
+      ${vignWarnings()}
+      ${order.map(cc => landCardHTML(landOf(cc), cc)).join("") || '<div class="card mut">Noch keine Reiseländer bekannt.</div>'}
+      ${extra.length ? `<div class="card"><h3 style="font-size:16px">Weitere gespeicherte Länder</h3>${extra.map(cc => `<button class="chip" data-act="asLandShow" data-a="${cc}">${flag(cc)} ${esc(landName(cc))}</button>`).join(" ")}</div>` : ""}
+      <div class="card"><h3 style="font-size:16px">Land hinzufügen</h3><div class="row"><select id="asLandNeu">${Object.entries(NAMEN).sort((a, b) => a[1].localeCompare(b[1])).map(([k, v]) => `<option value="${k}">${flag(k)} ${v}</option>`).join("")}</select><button class="btn sm" data-act="asLandAdd">＋</button></div></div>`);
+  }
+  async function landMake(cc) {
+    try {
+      let j = await call("laender", { cc, name: landName(cc) });
+      if (j.confirm) { if (!confirm(`Länder-Info für ${landName(cc)} erstellen?\n\nDie KI sucht Maut, Umweltzonen und Verkehrsregeln mit Websuche.\nGeschätzte Kosten: ca. ${usd(j.est)}\nHeute schon ${j.n} von ${j.limit} KI-Anfragen.`)) return; j = await call("laender", { cc, name: landName(cc), ok: 1 }); }
+      const r = await pollJob(j.job, `🌍 Länder-Info ${landName(cc)}`, 150, "dauert meist 1 bis 3 Minuten");
+      LAENDER = laender().filter(c => c.cc !== cc).concat(r.card); LS.set("rt_as_laender", LAENDER);
+      toast(`✅ Länder-Info ${landName(cc)} fertig – bitte prüfen`, 4000); landSheet(cc);
+    } catch (e) { progDone(); toast(e.message, 6000); }
+  }
+  // Auftrag am Heimserver abwarten (mit Fortschrittsanzeige)
+  async function pollJob(id, titel, erwartet, dauerText) {
+    const t0 = Date.now(); let fails = 0;
+    progShow(titel, "wird gestartet …", 0, erwartet, dauerText);
+    try {
+      for (;;) {
+        await new Promise(r => setTimeout(r, 3000));
+        if (Date.now() - t0 > 8 * 60e3) throw new Error("Das dauert ungewöhnlich lange – bitte später nochmal öffnen.");
+        let s; try { s = await call("job?id=" + encodeURIComponent(id)); fails = 0; } catch (e) { if (++fails > 10) throw e; continue; }
+        if (s.state === "running") { progShow(titel, s.schritt, s.sek, erwartet, dauerText); continue; }
+        if (s.error) throw new Error(s.error);
+        return s;
+      }
+    } finally { progDone(); }
+  }
+  // Umweltzone für einen Ort (Stadtname) laut Länder-Info
+  function uzCheck(stadt, cc) {
+    cc = String(cc || "").slice(0, 2).toLowerCase(); if (!cc) return null;
+    const c = landOf(cc); if (!c) return { state: "unknown", cc };
+    const n = normTxt(stadt); if (!n) return null;
+    const hit = (c.uz_staedte || []).find(s => { const m = normTxt(s.stadt); return m && (n.includes(m) || m.includes(n)); });
+    return hit ? { state: hit.erlaubt, hit, c } : { state: "none", c };
+  }
+  const normTxt = s => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  function uzHTML(r, wo) {
+    if (!r) return "";
+    if (r.state === "unknown") return `<div class="aline mut">🏙️ Umweltzone ${esc(wo)}: unbekannt – <button class="chip" data-act="asLandShow" data-a="${r.cc}">${flag(r.cc)} Länder-Info anlegen</button></div>`;
+    if (r.state === "none") return `<div class="aline mut">🏙️ ${esc(wo)}: keine Umweltzone in der Länder-Info gelistet <span class="asrc">(Stand ${fmtDate(r.c.abruf)}${r.c.geprueft ? "" : ", ungeprüft"})</span></div>`;
+    const ic = r.state === "ja" ? "✅" : r.state === "nein" ? "⛔" : r.state === "registrierung" ? "📝" : "❔";
+    return `<div class="aline ${r.state === "ja" ? "" : "aswarn"}">🏙️ Umweltzone ${esc(r.hit.stadt)}: ${ic} ${esc(r.hit.regel)} <span class="asrc">(<a href="${esc(r.hit.quelle)}" target="_blank" rel="noopener">${esc(hostOf(r.hit.quelle))}</a>, ${fmtDate(r.c.abruf)})</span></div>`;
+  }
+  // Maut auf einer Route (aus der Routenprüfung) mit Länder-Info und schon bezahlten Vignetten verbinden
+  function mautHTML(r, d) {
+    if (!r || !r.laender) return "";
+    const out = [`<div class="aline">🌍 Länder: ${r.laender.map(l => `${flag(l.cc)} ${esc(l.name || landName(l.cc))} ${num(l.km)} km`).join(" · ")}</div>`];
+    for (const l of r.laender) {
+      if (!l.cc) continue; const c = landOf(l.cc), paid = vignFor(l.cc, d || today()), tolls = (r.maut || []).filter(t => t.cc === l.cc), km = tolls.reduce((a, t) => a + t.km, 0);
+      const pfl = c && c.maut_pflicht && c.maut_pflicht.wert, ja = pfl && /^ja/i.test(pfl);
+      let line = `${flag(l.cc)} `;
+      if (paid.length) line += `<span class="asok">✓ ${esc(landName(l.cc))}: ${esc(paid.map(v => v.art).join(", "))} gültig${paid[0].bis ? " bis " + fmtDate(paid[0].bis) : ""}</span>${c && c.maut_sonder && c.maut_sonder.wert ? ` · <span class="aswarn">Achtung, eigene Maut: ${esc(c.maut_sonder.wert)}</span>` : !c ? ` · <span class="mut">Strecken mit eigener Maut: unbekannt (keine Länder-Info)</span>` : ""}`;
+      else if (!c) line += `Maut ${esc(landName(l.cc))}: <b>unbekannt</b> – <button class="chip" data-act="asLandShow" data-a="${l.cc}">Länder-Info anlegen</button>`;
+      else if (ja) line += `<b class="aswarn">Maut/Vignette nötig:</b> ${esc(pfl)} <button class="chip" data-act="asLandShow" data-a="${l.cc}">🛒 Kaufen &amp; Ausfüllhilfe</button>`;
+      else line += `${pfl ? esc(pfl) : "Maut: unbekannt"} <span class="asrc">(Länder-Info ${fmtDate(c.abruf)})</span>`;
+      if (tolls.length) line += `<div class="small">🛣️ Mautstrecken laut OpenStreetMap: ${tolls.length} Abschnitt(e), ${num(km, 1)} km – erste ab <a href="https://www.google.com/maps/search/?api=1&query=${tolls[0].lat},${tolls[0].lon}" target="_blank" rel="noopener">hier</a></div>`;
+      out.push(`<div class="aline">${line}</div>`);
+    }
+    out.push(`<div class="asrc">Mautstrecken: nur was in OpenStreetMap als mautpflichtig eingetragen ist – fehlt dort etwas, weiß die App es nicht. Kosten und Pflicht: Länder-Info.</div>`);
+    return out.join("");
+  }
+
+  /* ---------- Funktion 14 + 10: Länder und Maut der ganzen Grobroute ---------- */
+  function korSegs() {
+    // Punkte in Reihenfolge: Start vor der Fähre, Fährhafen, Gebiete, gebuchte Plätze – an jeder Fähre wird die Strecke unterbrochen
+    const ev = [];
+    for (const s of sections()) if (s.lat != null) ev.push({ d: s.von, o: 2, p: { lat: s.lat, lon: s.lon, name: s.ti } });
+    for (const p of S.plan) if (p.k === "buch" && p.spot && p.d && !p.del && p.spot.lat != null) ev.push({ d: p.d, o: 3, p: { lat: p.spot.lat, lon: p.spot.lon, name: p.spot.name } });
+    for (const f of ferries()) { if (!f.d) continue; if (f.start && f.start.lat != null) ev.push({ d: f.d, o: 0, p: { lat: f.start.lat, lon: f.start.lon, name: f.start.name } }); if (f.hafen && f.hafen.lat != null) ev.push({ d: f.d, o: 1, p: { lat: f.hafen.lat, lon: f.hafen.lon, name: f.hafen.name }, brk: true }); }
+    ev.sort((a, b) => a.d.localeCompare(b.d) || a.o - b.o);
+    const segs = [[]];
+    for (const e of ev) { const cur = segs[segs.length - 1]; const last = cur[cur.length - 1]; if (!last || Math.abs(last.lat - e.p.lat) + Math.abs(last.lon - e.p.lon) > 0.01) cur.push(e.p); if (e.brk) segs.push([]); }
+    return segs.filter(s => s.length >= 2);
+  }
+  function korHTML() {
+    const kor = LS.get(korKey(), null);
+    if (!kor) return `<div class="small mut" style="margin-top:8px">Länder, Maut und Vignetten entlang der Grobroute: noch nicht geprüft.</div>`;
+    return `<div style="margin-top:8px">` + (kor.segs || []).map((s, i) => `<div class="small" style="margin-top:8px"><b>Teilstrecke ${i + 1}: ${esc(kor.namen[i] || "")}</b>${s.error ? ` – <span class="aswarn">${esc(s.error)}</span>` : ` · ${num(s.km)} km`}</div>${s.error ? "" : mautHTML(s, kor.tage[i])}`).join("") + `<div class="asrc">Geprüft am ${fmtDT(kor.at)} · openrouteservice + OpenStreetMap</div></div>`;
+  }
+  async function korRun() {
+    const segs = korSegs();
+    if (!segs.length) return toast("Für die Routenprüfung braucht es mindestens zwei Punkte mit Position (Gebiet über „Suchen“, Fähre mit Hafen und „Losfahren von“, gebuchte Plätze).", 7000);
+    try {
+      await loadLaender();
+      const j = await call("korridor", { segs: segs.map(s => ({ pts: s.map(p => ({ lat: p.lat, lon: p.lon })) })) });
+      const r = await pollJob(j.job, "🌍 Länder und Maut der Route", 30, "dauert meist unter einer Minute");
+      if (r.off) return toast("Braucht den openrouteservice-Schlüssel am Heimserver.");
+      const kor = { ...r, at: Date.now(), namen: segs.map(s => s[0].name + " → " + s[s.length - 1].name), tage: segs.map(() => null) };
+      LS.set(korKey(), kor); render();
+      const fehlt = landListe().filter(cc => !landOf(cc));
+      toast(fehlt.length ? `Route geprüft. Für ${fehlt.map(landName).join(", ")} fehlt noch eine Länder-Info.` : "✅ Route geprüft", 6000);
+    } catch (e) { progDone(); toast(e.message, 6000); }
+  }
+
+  /* ---------- Funktion 12: Merkliste „unterwegs entdeckt“ ---------- */
+  function merkHierSheet() {
+    A._mk = { ph: null };
+    openSheet("📌 Hier merken", `<div class="card"><div class="mut small">Speichert deinen Standort – geht auch ohne Netz. Der Ort landet bei Planen → Orte als „unterwegs entdeckt“.</div>
+      <label>Was ist hier? (optional)</label><input id="asMkT" placeholder="z. B. Schild Burgruine, Tipp vom Wirt">
+      <label>Notiz (optional – 🎤 auf der Tastatur zum Diktieren)</label><textarea id="asMkN" style="min-height:80px"></textarea>
+      <label>Foto (optional)</label><input type="file" accept="image/*" capture="environment" id="asMkP"><div id="asMkPv"></div>
+      <button class="btn big" style="margin-top:12px" data-act="asMerkSave">📌 Standort merken</button></div>`, () => {
+      $("#asMkP").onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const bmp = await createImageBitmap(f); A._mk.ph = await resize(bmp, 480, 0.6, true); bmp.close && bmp.close(); $("#asMkPv").innerHTML = `<img src="${A._mk.ph}" style="max-width:160px;border-radius:8px;margin-top:6px">`; } catch (x) { toast("Foto konnte nicht gelesen werden"); } };
+    });
+  }
+  async function merkHierSave() {
+    let pos; try { pos = await withProg("📌 Hier merken", "GPS wird abgefragt …", () => getPos({ maximumAge: 30000 }), 15); } catch (e) { return toast("Standort nicht gefunden: " + (e.message || e)); }
+    let ti = $("#asMkT").value.trim();
+    if (!ti && navigator.onLine) { try { const g = await geoName(pos.lat, pos.lon); ti = g.name ? "Bei " + g.name : ""; } catch (e) {} }
+    if (!ti) ti = "Gemerkter Ort " + new Date().toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" });
+    await addPlan({ k: "ort", ti, note: $("#asMkN").value.trim(), lat: +pos.lat.toFixed(6), lon: +pos.lon.toFixed(6), d: null, t: Date.now(), src: "unterwegs", am: today(), ph: A._mk.ph || null });
+    toast("📌 Gemerkt – steht bei Planen → Orte"); history.back();
+  }
+  function merkNear(c, km = 30) {
+    if (!c) return [];
+    return S.plan.filter(p => p.k === "ort" && !p.done && !p.del && p.lat != null && !p.aid).map(p => ({ p, km: dist(c, p) / 1000 })).filter(x => x.km <= km).sort((a, b) => (b.p.src === "unterwegs") - (a.p.src === "unterwegs") || a.km - b.km).slice(0, 8);
+  }
+  function merkNearHTML() {
+    const l = merkNear(A.center); if (!l.length) return "";
+    return `<div class="card"><h3 style="font-size:16px">📌 Eure gemerkten Orte in der Nähe</h3>${l.map(x => `<div class="it"><div class="grow"><b>${x.p.src === "unterwegs" ? "📌" : "📍"} ${esc(x.p.ti)}</b><div class="mut small">${x.p.src === "unterwegs" ? "unterwegs entdeckt" + (x.p.am ? " am " + fmtShort(x.p.am) : "") + " · " : ""}Luftlinie ${num(x.km, 1)} km${x.p.d ? " · geplant " + fmtShort(x.p.d) : ""}</div></div>${x.p.ph ? `<img src="${x.p.ph}" style="width:46px;height:46px;object-fit:cover;border-radius:6px">` : ""}</div>`).join("")}
+      <button class="btn sec" style="margin-top:8px" data-act="asMerkInfo" ${A.busy ? "disabled" : ""}>🔎 Infos ergänzen (Eintritt, Kurzinfo, Fahrzeit)</button></div>`;
+  }
+
+  /* ================= Stufe 3 (Teil B) ================= */
+
+  /* ---------- Funktion 9: Reisekasse mit Belegfoto ---------- */
+  const rubName = c => String(c || "").split(" ").slice(1).join(" ") || String(c || "");
+  const CUR = ["EUR", "GBP", "CHF", "DKK", "SEK", "NOK", "CZK", "HUF", "PLN", "USD"];
+  const CUR_SYM = { "£": "GBP", "€": "EUR", "$": "USD", "CHF": "CHF", "kr": "DKK" };
+  // Tageskurs: Frankfurter-API (Kurse der Europäischen Zentralbank, kostenlos, ohne Schlüssel)
+  async function kursFuer(cur, d) {
+    if (!cur || cur === "EUR") return { kurs: 1 };
+    const key = `${cur}_${d}`, all = LS.get("rt_as_kurs", {});
+    if (all[key]) return all[key];
+    if (!navigator.onLine) return null;
+    try {
+      const day = d > today() ? today() : d;
+      const j = await (await fetch(`https://api.frankfurter.dev/v1/${day}?base=${cur}&symbols=EUR`)).json();
+      if (!j.rates || !j.rates.EUR) return null;
+      const r = { kurs: j.rates.EUR, am: j.date, quelle: "EZB-Referenzkurs (frankfurter.dev)" }; all[key] = r; LS.set("rt_as_kurs", all); return r;
+    } catch (e) { return null; }
+  }
+  async function belegList() { try { return (await ADB.byTrip("belege", S.trip.id)).sort((a, b) => b.t - a.t); } catch (e) { return []; } }
+  function kasseHTML() { return `<div class="card" id="asKasse"><div class="row"><button class="btn grow" data-act="asBeleg">🧾 Beleg fotografieren</button><button class="btn sec" data-act="asAusw">📊 Auswertung</button><button class="btn sec" data-act="asRub" title="Rubriken ändern">🏷️</button></div><div id="asKQ" class="small"></div></div>`; }
+  async function mountKasse() {
+    const el = $("#asKQ"); if (!el) return;
+    const bl = await belegList(), offen = bl.filter(b => b.status !== "fertig"), d0 = today();
+    const ausBuch = buchungsPreise();
+    el.innerHTML = (offen.length ? `<div style="margin-top:8px"><b>Belege in der Warteschlange</b>${offen.map(b => `<div class="it"><div class="grow">🧾 ${fmtDT(b.t)} · ${b.fotos.length} Foto(s)<div class="mut small">${b.status === "gelesen" ? "✅ gelesen – bitte bestätigen" : b.err ? "⚠️ " + esc(b.err) : navigator.onLine ? "⏳ wird gelesen …" : "⏳ wartet auf Netz"}</div></div>${b.status === "gelesen" ? `<button class="btn sm" data-act="asBelegOk" data-a="${b.id}">Prüfen</button>` : `<button class="btn sm sec" data-act="asBelegOk" data-a="${b.id}">Von Hand</button>`}<button class="x" data-act="asBelegDel" data-a="${b.id}">✕</button></div>`).join("")}</div>` : "")
+      + (ausBuch.length ? `<div style="margin-top:8px"><b>Aus Buchungen eintragen</b>${ausBuch.map(x => `<div class="it"><div class="grow">${esc(x.ti)}<div class="mut small">${esc(x.preis)}${x.d ? " · " + fmtShort(x.d) : ""}</div></div><button class="btn sm sec" data-act="asAusBuch" data-a="${x.id}">＋ Eintragen</button></div>`).join("")}</div>` : "");
+    if (offen.some(b => b.status === "wartet") && navigator.onLine) belegQueue();
+  }
+  // Platzpreis aus „Auswählen“ und Fährpreis: als Ausgabe vorschlagen (noch nicht eingetragene)
+  function buchungsPreise() {
+    const done = new Set(S.money.filter(m => m.aid).map(m => m.aid));
+    return S.plan.filter(p => p.k === "buch" && !p.del && !done.has(p.id) && ((p.spot && p.spot.preis && p.spot.preis.wert) || (p.typ === "faehre" && p.preis)))
+      .map(p => ({ id: p.id, ti: p.ti, d: p.d, preis: p.typ === "faehre" ? p.preis : p.spot.preis.wert + (p.nights > 1 ? ` · ${p.nights} Nächte` : "") }));
+  }
+  function parsePreis(s) {
+    s = String(s || ""); const m = s.match(/(£|€|\$|EUR|GBP|CHF|USD)\s?(\d+(?:[.,]\d{1,2})?)|(\d+(?:[.,]\d{1,2})?)\s?(£|€|EUR|GBP|CHF|USD)/i);
+    if (!m) return null; const sym = (m[1] || m[4]).toUpperCase(), n = parseFloat((m[2] || m[3]).replace(",", "."));
+    return { betrag: n, cur: CUR_SYM[sym] || sym };
+  }
+  function belegSheet() {
+    A._bl = { fotos: [] };
+    openSheet("🧾 Beleg fotografieren", `<div class="card"><div class="mut small">Das Foto wird sofort im Handy gespeichert. Mit Netz liest der Assistent Betrag, Währung, Datum und Händler aus (Kosten unter 1 Cent) – ohne Netz später automatisch. Du prüfst alles, bevor es gespeichert wird.</div>
+      <div id="asBlF" class="grid" style="margin-top:10px"></div>
+      <input type="file" accept="image/*" capture="environment" id="asBlIn" style="display:none">
+      <button class="btn big" style="margin-top:10px" data-act="asBlFoto" id="asBlBtn">📸 Foto aufnehmen</button>
+      <div class="mut small" style="margin-top:6px">Langer Beleg? Mehrere Fotos von oben nach unten, sie dürfen sich überschneiden.</div>
+      <button class="btn big sec" style="margin-top:10px" data-act="asBlSave" id="asBlSave" disabled>✅ Beleg speichern</button></div>`, () => {
+      $("#asBlIn").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+        try { const bmp = await createImageBitmap(f); const blob = await resize(bmp, 1800, 0.82, false); bmp.close && bmp.close(); A._bl.fotos.push(blob); drawBl(); } catch (x) { toast("Foto konnte nicht gelesen werden"); } };
+    });
+  }
+  function drawBl() {
+    const el = $("#asBlF"); if (!el) return;
+    el.innerHTML = A._bl.fotos.map((b, i) => `<div class="ph"><img src="${URL.createObjectURL(b)}" alt=""><span class="fav">${i + 1}</span></div>`).join("");
+    $("#asBlBtn").textContent = A._bl.fotos.length ? "📸 Weiteres Foto (Beleg geht weiter)" : "📸 Foto aufnehmen"; $("#asBlSave").disabled = !A._bl.fotos.length;
+  }
+  async function belegSave() {
+    const b = { id: uid(), trip: S.trip.id, t: Date.now(), fotos: A._bl.fotos, ids: A._bl.fotos.map(() => uid()), up: A._bl.fotos.map(() => false), status: "wartet" };
+    await ADB.put("belege", b); toast(navigator.onLine ? "🧾 Gespeichert – wird gelesen …" : "🧾 Gespeichert – wird gelesen, sobald Netz da ist", 4000);
+    history.back(); belegQueue(b.id);
+  }
+  let queueRuns = false;
+  async function belegQueue(openId) {
+    if (queueRuns || !navigator.onLine || !SRV || !S.trip) return; queueRuns = true;
+    try {
+      for (const b of (await belegList()).filter(x => x.status === "wartet").reverse()) {
+        try {
+          for (let i = 0; i < b.fotos.length; i++) if (!b.up[i]) {
+            const r = await fetch(aurl(`beleg?id=${b.ids[i]}`), { method: "PUT", body: b.fotos[i] }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Hochladen fehlgeschlagen");
+            b.up[i] = true; await ADB.put("belege", b);
+          }
+          const res = await call("beleglesen", { fotos: b.ids, rubriken: CATS.map(rubName) });
+          b.res = res; b.status = "gelesen"; b.err = null; await ADB.put("belege", b);
+          if (openId === b.id) belegOk(b.id); else toast("🧾 Beleg gelesen – bei Ausgaben bestätigen", 4000);
+        } catch (e) { b.err = e.message; await ADB.put("belege", b); if (/Tageslimit|Schlüssel|nicht erreichbar|kein Netz/i.test(e.message)) break; }
+      }
+    } finally { queueRuns = false; }
+    if ($("#asKQ")) mountKasse();
+  }
+  // Bestätigen (Beleg gelesen, von Hand oder aus Buchung) – nichts wird ohne diesen Schritt gespeichert
+  async function belegOk(belegId, fromPlan) {
+    let r = {}, b = null, p = null;
+    if (belegId) { b = (await belegList()).find(x => x.id === belegId); if (!b) return; r = b.res || {}; }
+    if (fromPlan) { p = S.plan.find(x => x.id === fromPlan); const pr = parsePreis(p && (p.typ === "faehre" ? p.preis : p.spot && p.spot.preis && p.spot.preis.wert)); r = { betrag: pr && pr.betrag * (p.typ === "faehre" ? 1 : (p.nights || 1)), waehrung: pr ? pr.cur : "", datum: p.d || "", haendler: (p.spot && p.spot.name) || p.betreiber || p.strecke || "", rubrik: p.typ === "faehre" ? "Fähre" : (p.spot && p.spot.art === "camping") ? "Campingplatz" : "Campingplatz", lesbar: !!pr, unsicher: pr ? (p.typ === "faehre" ? "" : "Preis von der Webseite × Nächte – bitte mit der Rechnung vergleichen.") : "Preis nicht eindeutig lesbar – bitte eintippen." }; }
+    A._bk = { belegId, planId: fromPlan || null, cat: CATS.find(c => rubName(c) === r.rubrik) || CATS[CATS.length - 1] };
+    const fotos = b ? b.fotos.map(f => `<img src="${URL.createObjectURL(f)}" style="width:100%;border-radius:8px;margin-top:6px">`).join("") : "";
+    openSheet("💶 Ausgabe prüfen", `<div class="card">
+      ${belegId && !r.lesbar && b && b.res ? '<div class="aswarn small">Der Beleg war nicht sicher lesbar – bitte die Felder selbst ausfüllen.</div>' : ""}${r.unsicher ? `<div class="aswarn small">❔ ${esc(r.unsicher)}</div>` : ""}
+      <div class="row"><div class="grow"><label>Betrag</label><input id="asBkB" type="text" inputmode="decimal" value="${r.betrag != null ? (+r.betrag).toFixed(2).replace(".", ",") : ""}"></div><div><label>Währung</label><select id="asBkC" style="width:100px">${CUR.map(c => `<option ${c === (r.waehrung || (S.trip && tripCountries().includes("GB") ? "GBP" : "EUR")) ? "selected" : ""}>${c}</option>`).join("")}</select></div></div>
+      <div id="asBkE" class="small mut"></div>
+      <div class="row"><div class="grow"><label>Datum</label><input id="asBkD" type="date" value="${esc(r.datum || today())}"></div></div>
+      <label>Händler / wofür</label><input id="asBkH" value="${esc(r.haendler || "")}">
+      <label>Rubrik</label><div class="chips">${CATS.map(c => `<button class="chip ${c === A._bk.cat ? "on" : ""}" data-act="asBkCat" data-a="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+      <label>Notiz (optional)</label><input id="asBkN">
+      <button class="btn big" style="margin-top:12px" data-act="asBkSave">💾 Ausgabe speichern</button>
+      ${b ? `<div class="mut small" style="margin-top:8px">Gelesen vom Assistenten – Kartennummern werden nie übernommen.</div>${fotos}` : ""}</div>`, () => {
+      const upd = async () => { const v = parseFloat(($("#asBkB").value || "").replace(",", ".")), c = $("#asBkC").value, d = $("#asBkD").value || today(), el = $("#asBkE"); if (!el) return;
+        const ausser = S.trip && (d < S.trip.start || d > S.trip.end) ? `<div class="aswarn">⚠️ Das Datum liegt außerhalb der Reise (${fmtDate(S.trip.start)} – ${fmtDate(S.trip.end)}) – bitte prüfen.</div>` : "";
+        if (c === "EUR" || !v) { el.innerHTML = ausser; return; } el.textContent = "Kurs wird geholt …"; const k = await kursFuer(c, d);
+        el.innerHTML = ausser + (k ? `= <b>${num(v * k.kurs, 2)} €</b> (1 ${c} = ${num(k.kurs, 4)} €, ${esc(k.quelle)}, ${fmtDate(k.am)})` : `<span class="aswarn">Kurs ohne Netz nicht verfügbar – wird beim Speichern mit Netz nachgeholt, sonst bitte Euro-Betrag in die Notiz.</span>`); };
+      ["asBkB", "asBkC", "asBkD"].forEach(id => { const x = $("#" + id); x.oninput = x.onchange = upd; }); upd();
+    });
+  }
+  async function belegSaveMoney() {
+    const v = parseFloat(($("#asBkB").value || "").replace(",", ".")); if (!v || v <= 0) return toast("Betrag eingeben");
+    const cur = $("#asBkC").value, d = $("#asBkD").value || today(), h = $("#asBkH").value.trim(), n = $("#asBkN").value.trim();
+    const k = await kursFuer(cur, d); if (!k) return toast("Für Fremdwährung braucht es einmal Netz für den Tageskurs.", 5000);
+    const b = A._bk.belegId ? (await belegList()).find(x => x.id === A._bk.belegId) : null;
+    const m = { id: uid(), trip: S.trip.id, t: dayDate(d).getTime() + 12 * 3600e3, d, eur: Math.round(v * k.kurs * 100) / 100, cat: A._bk.cat, note: [h, n].filter(Boolean).join(" – "),
+      betrag: v, cur, kurs: k.kurs, kursAm: k.am || null, haendler: h, beleg: b ? b.id : null, bfotos: b ? b.ids : null, aid: A._bk.planId || null, src: b ? "beleg" : A._bk.planId ? "buchung" : "hand" };
+    S.money.push(m); await put("money", m);
+    if (b) { b.status = "fertig"; b.moneyId = m.id; await ADB.put("belege", b); }
+    toast("💶 Ausgabe gespeichert"); history.back(); setTimeout(() => { if (typeof moneySheet === "function" && $("#sheet").classList.contains("open")) moneySheet(); }, 200);
+  }
+  async function belegShow(moneyId) {
+    const m = S.money.find(x => x.id === moneyId); if (!m || !m.bfotos) return;
+    const loc = m.beleg ? (await belegList()).find(x => x.id === m.beleg) : null;
+    const srcs = loc ? loc.fotos.map(f => URL.createObjectURL(f)) : m.bfotos.map(id => aurl(`beleg?id=${id}`));
+    openSheet("🧾 Beleg", `<div class="card"><b>${esc(m.note || m.cat)}</b> · ${m.cur && m.cur !== "EUR" ? `${num(m.betrag, 2)} ${m.cur} = ` : ""}${num(m.eur, 2)} €<div class="mut small">${fmtDate(m.d)}${m.an ? " · " + esc(m.an) : ""}</div>${srcs.map(s => `<img src="${s}" style="width:100%;border-radius:8px;margin-top:8px" alt="Beleg (braucht ggf. Netz)">`).join("")}</div>`);
+  }
+  // Auswertung: pro Tag, Rubrik, Land, ganze Reise; Durchschnitt pro Tag und pro Übernachtung; Tabelle zum Herunterladen
+  function moneyLand(m) {
+    const e = S.entries.find(x => x.d === m.d); if (e && e.pl && e.pl.cc) return e.pl.cc.slice(0, 2).toUpperCase();
+    if (e && e.pl && e.pl.country) { const hit = Object.entries(NAMEN).find(([, n]) => n.toLowerCase() === e.pl.country.toLowerCase()); if (hit) return hit[0].toUpperCase(); }
+    const byCur = { GBP: "GB", CHF: "CH", DKK: "DK", SEK: "SE", NOK: "NO", CZK: "CZ", HUF: "HU", PLN: "PL" }[m.cur]; if (byCur) return byCur;
+    const l = dayLoc(m.d); if (l && l.cc) return l.cc.slice(0, 2).toUpperCase();
+    return "?";
+  }
+  function auswSheet() {
+    const t = S.trip, L = S.money.filter(m => !m.del), tot = L.reduce((s, m) => s + (+m.eur || 0), 0);
+    const nDays = Math.max(1, Math.min(diffDays(t.start, today()), diffDays(t.start, t.end)) + 1);
+    const naechte = S.plan.filter(p => p.k === "buch" && p.spot && !p.del).reduce((s, p) => s + (p.nights || 1), 0) || Math.max(1, nDays - 1);
+    const grp = f => { const o = {}; for (const m of L) { const k = f(m); o[k] = (o[k] || 0) + (+m.eur || 0); } return Object.entries(o); };
+    const bars = (rows, lab) => rows.map(([k, v]) => `<div style="margin-top:6px"><div class="row small"><span class="grow">${lab(k)}</span><b>${num(v, 2)} €</b></div><div class="bar2"><i style="width:${tot ? v / tot * 100 : 0}%"></i></div></div>`).join("");
+    openSheet("📊 Auswertung", `<div class="card"><div class="kpis"><div class="kpi"><b>${num(tot, 2)} €</b><span>ganze Reise</span></div><div class="kpi"><b>${num(tot / nDays, 2)} €</b><span>pro Tag (${nDays})</span></div><div class="kpi"><b>${num(tot / naechte, 2)} €</b><span>pro Übernachtung (${naechte})</span></div></div>
+      ${L.some(m => m.cur && m.cur !== "EUR") ? '<div class="mut small" style="margin-top:6px">Fremdwährungen umgerechnet mit dem EZB-Kurs des Tages (frankfurter.dev).</div>' : ""}</div>
+      <div class="card"><h3>Nach Rubrik</h3>${bars(grp(m => m.cat).sort((a, b) => b[1] - a[1]), k => esc(k))}</div>
+      <div class="card"><h3>Nach Land</h3>${bars(grp(moneyLand).sort((a, b) => b[1] - a[1]), k => k === "?" ? "unbekannt" : `${flag(k)} ${esc(landName(k.toLowerCase()))}`)}</div>
+      <div class="card"><h3>Nach Tag</h3>${bars(grp(m => m.d || ymd(new Date(m.t))).sort((a, b) => a[0].localeCompare(b[0])), k => esc(fmtShort(k)))}</div>
+      <button class="btn big sec" data-act="asCsv">⬇️ Tabelle herunterladen (CSV für Excel)</button>`);
+  }
+  function csvSave() {
+    const q = s => `"${String(s == null ? "" : s).replace(/"/g, '""')}"`;
+    const rows = [["Datum", "Rubrik", "Händler/Notiz", "Betrag", "Währung", "Kurs", "Euro", "Land", "Wer", "Beleg"].map(q).join(";")]
+      .concat(S.money.filter(m => !m.del).sort((a, b) => (a.d || "").localeCompare(b.d || "")).map(m => [m.d || ymd(new Date(m.t)), m.cat, m.note, num(m.betrag != null ? m.betrag : m.eur, 2), m.cur || "EUR", m.kurs ? num(m.kurs, 4) : "", num(m.eur, 2), moneyLand(m), m.an || "", m.beleg ? "ja" : ""].map(q).join(";")));
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["﻿" + rows.join("\r\n")], { type: "text/csv" })); a.download = `Ausgaben ${S.trip.title}.csv`; a.click();
+  }
+  function rubSheet() {
+    openSheet("🏷️ Rubriken", `<div class="card"><div class="mut small">Eine Rubrik pro Zeile, vorne ein Symbol (z. B. „⛽ Sprit“). Bestehende Ausgaben behalten ihre Rubrik.</div><textarea id="asRub" style="min-height:240px">${esc(CATS.join("\n"))}</textarea><button class="btn big" style="margin-top:10px" data-act="asRubSave">💾 Speichern</button></div>`);
+  }
+
+  /* ---------- Funktion 11: Tagebuchtext-Entwurf ---------- */
+  const ewKey = d => `ew_${S.trip.id}_${d}_${me.id}`;
+  function entwurfHTML(d) { return SRV && me ? `<div id="asEw" data-d="${d}" class="card" style="margin:10px 0 0;background:#f6f1e7"><div class="row"><b class="grow">✨ Entwurf vom Assistenten</b><button class="btn sm sec" data-act="asEwOpen" data-a="${d}">Erstellen</button></div><div id="asEwBody" class="small mut">Nur für dich – ${esc(me.name)} – und nie mit Freunden geteilt. Dein Text bleibt unverändert.</div></div>` : ""; }
+  async function mountEntwurf(d) { const hit = await ADB.get("kv", ewKey(d)).catch(() => null); if (hit && hit.v) drawEw(d, hit.v); }
+  function drawEw(d, r) {
+    const el = $("#asEwBody"); if (!el) return;
+    el.classList.remove("mut");
+    el.innerHTML = `<div style="white-space:pre-wrap;font:15px/1.5 Georgia,serif;margin-top:6px">${esc(r.text)}</div>${r.fehlt ? `<div class="mut small" style="margin-top:6px">💡 Damit es lebendiger wird: ${esc(r.fehlt)}</div>` : ""}
+      <div class="asrc">Entwurf vom ${fmtDT(r.at)}${r.mitFotos ? ` · mit ${r.mitFotos} Fotos` : " · ohne Fotos"} – nur aus euren Angaben, nichts dazuerfunden</div>
+      <div class="row" style="margin-top:8px"><button class="btn sm" data-act="asEwUse" data-a="${d}">⤵️ In meinen Text übernehmen</button><button class="btn sm sec" data-act="asEwCopy" data-a="${d}">📋</button><button class="btn sm sec" data-act="asEwDel" data-a="${d}">🗑</button></div>`;
+  }
+  function ewSheet(d) {
+    const st = LS.get("rt_as_stil_" + me.id, { ton: "", vorlage: "" });
+    openSheet("✨ Entwurf für " + fmtShort(d), `<div class="card"><div class="mut small">Der Assistent schreibt aus euren Angaben (Fotos-Zeiten, Route, Kilometer, besuchte Ziele, Platz, Wetter) und deinen Stichworten einen Entwurf. Er erfindet nichts dazu. Kosten ca. 1–3 Cent.</div>
+      <label>Deine Stichworte (optional – 🎤 auf der Tastatur)</label><textarea id="asEwK" style="min-height:90px" placeholder="z. B. Regen am Vormittag, Fish &amp; Chips in Oban, Seehunde gesehen"></textarea>
+      <label class="ck"><input type="checkbox" class="check" id="asEwF"> Fotos dieses Tages mitschicken (kleine Vorschaubilder, nur für diesen Entwurf)</label>
+      <details style="margin-top:10px"><summary class="small">Ton und Stilvorlage</summary>
+        <label>Ton</label><input id="asEwT" value="${esc(st.ton)}" placeholder="z. B. locker, mit Humor, 150 Wörter">
+        <label>Stilvorlage (ein Beispieltext von dir)</label><textarea id="asEwV" style="min-height:90px">${esc(st.vorlage)}</textarea></details>
+      <button class="btn big" style="margin-top:12px" data-act="asEwGo" data-a="${d}">✨ Entwurf erstellen</button></div>`);
+  }
+  function dayData(d) {
+    const e = S.entries.find(x => x.d === d) || {}, mine = S.texts.find(x => x.trip === S.trip.id && x.d === d && x.au === me.id) || S.texts.find(x => x.id === `${S.trip.id}_${d}_${me.id}`);
+    const hhmm = t => new Date(t).toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" });
+    const tr = S.track.filter(p => ymd(new Date(p.t)) === d);
+    const ziele = S.plan.filter(p => p.k === "ort" && p.d === d && !p.del).map(p => ({ name: p.ti, besucht: !!p.done, info: (p.note || "").slice(0, 200) }));
+    const sp = S.plan.find(p => p.k === "buch" && p.spot && p.d === d && !p.del), fs = ferryOn(d);
+    return { tag: d, wochentag: dayDate(d).toLocaleDateString("de-AT", { weekday: "long" }), reise: S.trip.title, tagNr: diffDays(S.trip.start, d) + 1,
+      ueberschrift: e.ti || "", ort: e.pl ? [e.pl.name, e.pl.country].filter(Boolean).join(", ") : "", wetter: e.w ? { beschreibung: WMO(e.w.c), min: e.w.min, max: e.w.max } : null,
+      kilometer: tr.length > 1 ? Math.round(km(tr.filter(p => !p.stop)) * 10) / 10 : null, stopps: tr.filter(p => p.stop).map(p => ({ zeit: hhmm(p.t), ort: p.stop })),
+      fotos: photosOf(d).slice(0, 40).map(p => ({ zeit: p.t ? hhmm(p.t) : null, bildtext: p.cap || null, favorit: !!p.fav })),
+      ziele, uebernachtung: sp ? { name: sp.spot.name, art: sp.spot.art } : null, faehre: fs.map(f => ({ strecke: f.strecke, zeit: f.zeit })),
+      eigenerBisherigerText: mine && (mine.x || "").trim() ? mine.x.trim().slice(0, 3000) : null };
+  }
+  async function ewGo(d) {
+    const st = { ton: $("#asEwT").value.trim(), vorlage: $("#asEwV").value.trim() }; LS.set("rt_as_stil_" + me.id, st);
+    const daten = { ...dayData(d), stichworte: $("#asEwK").value.trim() || null };
+    const bilder = $("#asEwF").checked ? photosOf(d).filter(p => /^data:image\/jpeg/.test(p.th || "")).sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0)).slice(0, 6).map(p => p.th) : [];
+    try {
+      const r = await withProg("✨ Tagebuch-Entwurf", "Der Assistent schreibt …", () => call("entwurf", { d, au: me.id, an: me.name, daten, bilder, ton: st.ton, stil: st.vorlage }), 25, "dauert meist unter 30 Sekunden");
+      await ADB.put("kv", { id: ewKey(d), v: r, at: Date.now() });
+      history.back(); setTimeout(() => drawEw(d, r), 300);
+    } catch (e) { toast(e.message, 6000); }
+  }
+  async function ewUse(d) {
+    const hit = await ADB.get("kv", ewKey(d)).catch(() => null), ta = $("#eX"); if (!hit || !ta) return;
+    const cur = ta.value.trim();
+    if (cur && !confirm("Du hast schon Text. Den Entwurf darunter anhängen? (Dein Text bleibt erhalten.)")) return;
+    ta.value = cur ? cur + "\n\n" + hit.v.text : hit.v.text; ta.oninput && ta.oninput(); toast("⤵️ Übernommen – du kannst ihn jetzt ändern");
+  }
+
+  /* ---------- Funktion 5: Hinweise aus Bewertungen ---------- */
+  const BEW_THEMA = { zufahrt_eng: "enge Zufahrt", steigung: "Steigung", boden: "Boden (matschig/uneben)", platzgroesse: "kleine Stellplätze", hoehe: "niedrige Durchfahrt/Bäume", sonstiges: "Sonstiges" };
+  const bewOf = id => LS.get("rt_as_bew", {})[id] || null;
+  function bewHTML(it) {
+    const r = bewOf(it.id);
+    if (!r) return `<div class="aline"><button class="chip" data-act="asBew" data-a="${esc(it.id)}">💬 Hinweise aus Bewertungen</button></div>`;
+    if (!r.hinweise.length) return `<div class="aline mut">💬 Hinweise aus Bewertungen: keine Hinweise gefunden${r.gesamt ? ` (${r.gesamt} Kommentare gelesen)` : ""} <span class="asrc">(${fmtDate(r.abruf)})</span></div>`;
+    return `<div class="aline">💬 <b>Hinweise aus Bewertungen</b> <span class="asrc">(zusammengefasst, Kommentare sind subjektiv und können veraltet sein)</span>${r.hinweise.map(h => `<div class="small ${["zufahrt_eng", "hoehe", "platzgroesse"].includes(h.thema) ? "aswarn" : ""}">• ${h.anzahl}${r.gesamt ? " von " + r.gesamt : ""} Kommentar(en) nennen ${esc(BEW_THEMA[h.thema] || h.thema)}: ${esc(h.text)} <span class="asrc">(${h.neueste ? "neuester " + esc(h.neueste) + ", " : ""}<a href="${esc(h.quelle)}" target="_blank" rel="noopener">${esc(hostOf(h.quelle))}</a>, ${fmtDate(r.abruf)})</span></div>`).join("")}</div>`;
+  }
+  async function bewRun(id) {
+    const set = SETS.find(s => s.id === A.sheetSet), it = set && set.items.find(x => x.id === id); if (!it) return;
+    const body = { name: it.name, lat: it.lat, lon: it.lon, web: it.offiziell || "", ort: it.osm && (it.osm["addr:city"] || it.osm["addr:place"]) || set.center.name, laenge: +fz().laenge || null };
+    try {
+      let j = await call("bewertung", body);
+      if (j.confirm) { if (!confirm(`Bewertungen zu „${it.name}“ lesen lassen?\n\nGeschätzte Kosten: ca. ${usd(j.est)}\nHeute schon ${j.n} von ${j.limit} KI-Anfragen.`)) return; j = await call("bewertung", { ...body, ok: 1 }); }
+      const r = await pollJob(j.job, "💬 Hinweise aus Bewertungen", 60, "dauert meist unter einer Minute");
+      const all = LS.get("rt_as_bew", {}); all[id] = { gesamt: r.gesamt, hinweise: r.hinweise, abruf: r.abruf }; LS.set("rt_as_bew", all);
+      if (r.cached) toast("Aus dem Zwischenspeicher – keine neuen Kosten"); redrawSet();
+    } catch (e) { progDone(); toast(e.message, 6000); }
+  }
+
+  /* ---------- Aktionen ---------- */
+  const ACTS = {
+    async asFind(all) {
+      const q = $("#asQ").value.trim(); if (!q) return; const box = $("#asRes"); box.innerHTML = '<div class="mut small">Suche …</div>';
+      try {
+        const r = await withProg("🔎 Ortssuche", "Orte werden gesucht (OpenStreetMap) …", () => searchPlaces(q, all === true)); A._res = r.list;
+        box.innerHTML = placeListHTML(r, "asPickRes", "asFindAll");
+      } catch (e) { box.innerHTML = '<div class="mut small">Ortssuche braucht Netz.</div>'; }
+    },
+    asFindAll: () => ACTS.asFind(true),
+    async asPickRes(a) { const x = A._res[+a]; A.center = await withProg("📌 Ort übernehmen", "Land und Region werden ermittelt …", () => centerFrom(+x.lat, +x.lon, x.name || x.display_name.split(",")[0])); A._res = null; render(); },
+    async asHere() { try { A.center = await withProg("📍 Mein Standort", "GPS wird abgefragt …", async step => { const p = await getPos(); step("Ortsname wird ermittelt …"); return centerFrom(p.lat, p.lon, ""); }, 15, "dauert meist ein paar Sekunden"); render(); } catch (e) { toast("Standort nicht verfügbar"); } },
+    async asLast() { const s = lastSight(A.day); if (!s) return; A.center = await centerFrom(s.lat, s.lon, s.ti); render(); },
+    asRun: a => run(a),
+    asMore: a => { const s = SETS.find(x => x.id === a); if (s) run(s.kind, s.id); },
+    asOpen: a => openSet(a),
+    async asDelSet(a) { if (!confirm("Diese gespeicherten Vorschläge löschen? (Gemerkte Orte und Buchungen bleiben.)")) return; await ADB.del("sets", a); call("verlauf?id=" + a, undefined, "DELETE").catch(() => {}); await loadSets(); render(); },
+    asFilt: a => { A.filt = a || ""; redrawSet(); },
+    asSort: a => { A.sort = a; redrawSet(); },
+    asMerk: (a, b) => merk(a, b, null),
+    asPick: (a, b) => pickSheet(a, b),
+    asPickGo: (a, b) => pickGo(a, b),
+    asText: a => textSheet(a),
+    asLate: a => textSheet(a, "spaet"),
+    asTextGo: a => textGo(a),
+    async asCopy(a) { const t = $("#asT_" + a); try { await navigator.clipboard.writeText(t.value); toast("📋 Kopiert"); } catch (e) { t.select(); toast("Text markiert – jetzt kopieren"); } },
+    asFrei: () => freiSheet(),
+    // Stufe 2
+    asFz: () => fzSheet(), asFzSave: () => fzSave(),
+    asVers: a => versSet(a),
+    asFerry: a => ferrySheet(a || null), asFerrySave: () => ferrySave(),
+    async asFerryDel(a) { const p = S.plan.find(x => x.id === a); if (!p || !confirm("Diese Fähre löschen? (Angehängte Tickets bleiben am Heimserver als Sicherheitskopie.)")) return; S.plan = S.plan.filter(x => x.id !== a); await remove("plan", a); history.back(); },
+    async asFHafen(all) {
+      const q = $("#asFH").value.trim(); if (!q) return; const box = $("#asFHR"); box.innerHTML = '<div class="mut small">Suche …</div>';
+      try { const r = await withProg("🔎 Hafen suchen", "Orte werden gesucht (OpenStreetMap) …", () => searchPlaces(q, all === true)); A._hres = r.list; box.innerHTML = placeListHTML(r, "asFHPick", "asFHAll"); }
+      catch (e) { box.innerHTML = '<div class="mut small">Ortssuche braucht Netz.</div>'; }
+    },
+    asFHAll: () => ACTS.asFHafen(true),
+    async asFStart(all) {
+      const q = $("#asFSt").value.trim(); if (!q) return; const box = $("#asFStR"); box.innerHTML = '<div class="mut small">Suche …</div>';
+      try { const r = await withProg("🔎 Startort suchen", "Orte werden gesucht (OpenStreetMap) …", () => searchPlaces(q, all === true)); A._sres = r.list; box.innerHTML = placeListHTML(r, "asFStPick", "asFStAll"); }
+      catch (e) { box.innerHTML = '<div class="mut small">Ortssuche braucht Netz.</div>'; }
+    },
+    asFStAll: () => ACTS.asFStart(true),
+    asFStPick(a) { const x = A._sres[+a], name = $("#asFSt").value.trim() || x.name || x.display_name.split(",")[0]; A._ferry.start = { name, lat: +x.lat, lon: +x.lon }; $("#asFSt").value = name; $("#asFStR").innerHTML = `<div class="mut small">✓ ${esc(name)} gewählt</div>`; },
+    async asFHPick(a) { const x = A._hres[+a], name = $("#asFH").value.trim() || x.name || x.display_name.split(",")[0]; const c = await withProg("📌 Hafen übernehmen", "Land und Region werden ermittelt …", () => centerFrom(+x.lat, +x.lon, name, "", true)); A._ferry.hafen = { name, lat: c.lat, lon: c.lon, cc: c.cc }; $("#asFH").value = name; $("#asFHR").innerHTML = `<div class="mut small">✓ ${esc(name)} gewählt</div>`; },
+    async asCopyTxt(a) { try { await navigator.clipboard.writeText(a); toast("📋 Kopiert: " + a); } catch (e) { toast(a); } },
+    asTk: a => tkSheet(a), asShowTk: (a, b) => showTk(a, typeof b === "string" ? b : null), asShowClose: () => showClose(false), asTkDel: (a, b) => tkDel(a, b), asTkOrig: a => tkOrig(a),
+    asSec: a => secSheet(a || null), asSecSave: () => secSave(),
+    async asSecDel(a) { if (!confirm("Diesen Abschnitt löschen?")) return; S.plan = S.plan.filter(x => x.id !== a); await remove("plan", a); history.back(); },
+    async asSecFind(all) {
+      const q = $("#asSO").value.trim(); if (!q) return; const box = $("#asSOR"); box.innerHTML = '<div class="mut small">Suche …</div>';
+      try { const r = await withProg("🔎 Gebiet suchen", "Orte werden gesucht (OpenStreetMap) …", () => searchPlaces(q, all === true)); A._sres = r.list; box.innerHTML = placeListHTML(r, "asSecPick", "asSecAll"); }
+      catch (e) { box.innerHTML = '<div class="mut small">Ortssuche braucht Netz.</div>'; }
+    },
+    asSecAll: () => ACTS.asSecFind(true),
+    async asSecPick(a) { const x = A._sres[+a], name = $("#asSO").value.trim() || x.name || x.display_name.split(",")[0]; const c = await withProg("📌 Gebiet übernehmen", "Land und Region werden ermittelt …", () => centerFrom(+x.lat, +x.lon, name, "", true)); A._sec.ort = { name, lat: c.lat, lon: c.lon, cc: c.cc }; $("#asSO").value = name; $("#asSOR").innerHTML = `<div class="mut small">✓ ${esc(name)} gewählt</div>`; },
+    asCenterHafen: a => { const f = S.plan.find(x => x.id === a); if (f && f.hafen) { setCenter({ lat: f.hafen.lat, lon: f.hafen.lon, name: f.hafen.name, cc: f.hafen.cc || "", full: "Fährhafen" }); render(); } },
+    asCenterSec: a => { const s = S.plan.find(x => x.id === a); if (s) { setCenter({ lat: s.lat, lon: s.lon, name: s.ti, cc: s.cc || "", full: "Gebiet laut Grobroute" }); render(); } },
+    asWerk: () => werkSheet(),
+    asBeleg: () => belegSheet(), asBlFoto: () => $("#asBlIn").click(), asBlSave: () => belegSave(),
+    asBelegOk: a => belegOk(a), asBkSave: () => belegSaveMoney(), asAusBuch: a => belegOk(null, a),
+    asBkCat: (a, b) => { A._bk.cat = a; document.querySelectorAll('[data-act="asBkCat"]').forEach(x => x.classList.toggle("on", x.dataset.a === a)); },
+    async asBelegDel(a) { if (!confirm("Diesen Beleg aus der Warteschlange löschen? (Das Foto im Handy wird entfernt.)")) return; await ADB.del("belege", a); mountKasse(); },
+    asBelegShow: a => belegShow(a), asAusw: () => auswSheet(), asCsv: () => csvSave(), asRub: () => rubSheet(),
+    asRubSave: () => { const l = $("#asRub").value.split("\n").map(s => s.trim()).filter(Boolean); if (!l.length) return; LS.set("rt_cats", l); CATS.splice(0, CATS.length, ...l); toast("💾 Rubriken gespeichert"); history.back(); },
+    asEwOpen: a => ewSheet(a), asEwGo: a => ewGo(a), asEwUse: a => ewUse(a),
+    async asEwCopy(a) { const h = await ADB.get("kv", ewKey(a)).catch(() => null); if (!h) return; try { await navigator.clipboard.writeText(h.v.text); toast("📋 Kopiert"); } catch (e) { toast("Kopieren ging nicht"); } },
+    async asEwDel(a) { if (!confirm("Entwurf verwerfen?")) return; await ADB.del("kv", ewKey(a)); const el = $("#asEwBody"); if (el) { el.classList.add("mut"); el.textContent = "Entwurf verworfen."; } },
+    asBew: a => bewRun(a),
+    asLand: a => landMake(a),
+    async asLandOk(a) { const c = landOf(a); if (!c) return; try { const n = await call("laender", { cc: a, geprueft: !c.geprueft }, "PUT"); LAENDER = laender().map(x => x.cc === a ? n : x); LS.set("rt_as_laender", LAENDER); toast(n.geprueft ? "✓ Als geprüft markiert" : "Prüfung zurückgenommen"); landSheet(a); } catch (e) { toast(e.message); } },
+    asLandShow: a => landSheet(a),
+    asLandSheet: () => landSheet(),
+    asLandAdd: () => { const cc = $("#asLandNeu").value; if (landOf(cc)) return landSheet(cc); landMake(cc); },
+    asKor: () => korRun(),
+    asMerkHier: () => merkHierSheet(), asMerkSave: () => merkHierSave(),
+    asMerkInfo: () => { const l = merkNear(A.center).slice(0, 6); if (!l.length) return; run("sights", null, l.map(x => ({ id: x.p.id, name: x.p.ti, lat: x.p.lat, lon: x.p.lon }))); },
+    asVignAdd: () => { fzRead(); A._fz.vign = (A._fz.vign || []).concat({ cc: "at", art: "Jahresvignette", von: "", bis: "" }); drawVign(); },
+    asVignDel: a => { fzRead(); A._fz.vign.splice(+a, 1); drawVign(); },
+    async asWxSave() { const g = id => Math.max(1, +$("#" + id).value || 0); LS.set("rt_as_wxcfg", { boe: g("asWB"), regen: g("asWR"), faehre: g("asWF") }); toast("💾 Wetter-Schwellen gespeichert"); },
+    asRC: a => routeCheckDay(a),
+    asFrCheck: a => { freiRead(); FREI.rows[+a].geprueft = today(); drawFrei(); },
+    asFrDel: a => { if (!confirm("Dieses Land aus der Tabelle entfernen?")) return; freiRead(); FREI.rows.splice(+a, 1); drawFrei(); },
+    asFrAdd: () => { freiRead(); FREI.rows.push({ cc: "", land: "", status: "ungeprueft", regel: "", quelle: "", geprueft: null, vorschlaege: false }); drawFrei(); },
+    async asFrSave() { freiRead(); try { FREI = await call("freistehen", FREI, "PUT"); LS.set("rt_as_frei", FREI); toast("💾 Gespeichert"); history.back(); } catch (e) { toast(e.message, 5000); } },
+  };
+  document.addEventListener("change", async ev => {
+    const t = ev.target;
+    if (t.id === "asDay") { A.day = t.value; autoCenter(A.day); render(); return; }
+    if (t.id === "asRad") { A.radius = +t.value; return; }
+    if (t.dataset && t.dataset.asday) { const [s, id] = t.dataset.asday.split("|"); if (t.value) await merk(s, id, t.value); return; }
+    if (t.dataset && t.dataset.asabf) { LS.set(`rt_as_abf_${S.trip.id}_${t.dataset.asabf}`, t.value || "09:30"); fillArrivals([t.dataset.asabf]); return; }
+    if (t.dataset && t.dataset.astk) { const files = [...t.files]; t.value = ""; if (files.length) await tkAdd(t.dataset.astk, files); return; }
+    if (t.id === "asLim" || t.id === "asTest") { try { await call("cfg", t.id === "asLim" ? { limit: +t.value } : { test: t.checked }); toast("Gespeichert"); const el = $("#asMehr"); if (el) el.innerHTML = mehrInner(); } catch (e) { toast(e.message); } }
+  });
+  // Links nach außen (E-Mail/WhatsApp/SMS, Webseiten) öffnen normal; nichts wird von der App selbst gesendet.
+
+  const css = document.createElement("style");
+  css.textContent = `.seg{overflow-x:auto}.seg button{min-width:56px}
+.ascard h3{font-size:19px}.akat{display:inline-block;background:#ece2d0;border-radius:99px;padding:3px 10px;font:600 13px system-ui}
+.aline{font-size:14px;margin-top:6px}.asrc{color:var(--mut);font-size:12px}.asrc a{color:var(--mut)}
+.alinks{font-size:14px;margin-top:8px;line-height:1.8}.alinks a{color:var(--acc);text-decoration:none;font-weight:600}
+.astar{color:#b07a00;text-decoration:none;font-weight:700;font-size:15px}.aswarn{color:#a8431f;font-weight:600}
+.aslate{opacity:.8;border-style:dashed}.asel{width:auto;flex:1;min-width:170px;padding:6px 8px;font-size:14px}
+.aspick{margin-top:8px;background:#eef7f6;border-radius:10px;padding:8px 10px}
+textarea.astext{min-height:160px;font:15px/1.5 system-ui;margin-top:8px}
+.aschev{font-size:28px;color:var(--acc);padding:0 6px;cursor:pointer;line-height:1}
+#asProg{position:fixed;left:10px;right:10px;bottom:calc(74px + env(safe-area-inset-bottom));z-index:950;background:#2b2420;color:#fff;border-radius:16px;padding:12px 14px;display:none;gap:12px;align-items:center;box-shadow:0 6px 20px #0005;max-width:740px;margin:0 auto}
+#asProg .grow{flex:1;min-width:0}
+.aspin{width:30px;height:30px;border:4px solid #ffffff40;border-top-color:#ffd34d;border-radius:50%;animation:asSpin .9s linear infinite;flex:none}
+@keyframes asSpin{to{transform:rotate(360deg)}}
+.asbar{height:5px;background:#ffffff30;border-radius:9px;overflow:hidden;margin:6px 0 3px}.asbar i{display:block;height:100%;background:#ffd34d;transition:width 2.5s linear}
+.asbad{color:#b3261e;font-weight:700}.asok{color:#1e7b3a}
+#asShow{position:fixed;inset:0;z-index:3000;background:#fff;overflow:auto;display:none}
+#asShow .asshowbar{position:sticky;top:0;display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;background:#fff;border-bottom:1px solid #ddd;font-size:15px}
+#asShow .asshowbody{padding:8px;display:flex;flex-direction:column;gap:12px;align-items:center}
+#asShow img{width:100%;max-width:900px;height:auto;display:block;background:#fff}
+#asShow .asshowmsg{padding:20px;color:#555;text-align:center}
+#asShow .asshowhint{color:#888;font-size:12px;text-align:center;padding:8px 12px 20px}`;
+  document.head.appendChild(css);
+
+  window.addEventListener("online", () => setTimeout(() => belegQueue(), 3000)); // Belege auslesen, sobald wieder Netz da ist
+  setTimeout(() => { if (S.trip && navigator.onLine) belegQueue(); }, 8000);
+  return { kasseHTML, mountKasse, entwurfHTML, mountEntwurf, withProg, planHTML, mountPlan, dayHTML, fillArrivals, tageHTML, mountTage, mehrHTML, mountMehr, buchHTML, mountBuch, routeHTML, mountRoute, ACT: ACTS };
+})();
