@@ -1521,7 +1521,7 @@ const ASSIST = (() => {
       <div class="card">
       <label>Link (aus „Teilen“)</label><div class="row"><input class="grow" id="asHL" value="${esc(li.url)}" placeholder="https://…"><button class="btn sm sec" data-act="asHPaste">📋 Einfügen</button></div>
       <label>Name des Platzes</label><input id="asHN" value="${esc(li.name)}">
-      <label>Wo? (Ort, Adresse oder Koordinaten wie „57.09105, -2.23966“)</label><div class="row"><input class="grow" id="asHO" value="${esc([li.name, li.ort].filter(Boolean).join(", "))}"><button class="btn sm" data-act="asHFind">Suchen</button></div><div id="asHOR" class="list"></div>
+      <label>Wo? (Ort, Adresse oder Koordinaten wie „57.09105, -2.23966“)</label><div class="row"><input class="grow" id="asHO" value="" placeholder="${esc([li.name, li.ort].filter(Boolean).join(", ") || "z. B. 57.09105, -2.23966")}"><button class="btn sm sec" data-act="asHOPaste" title="Koordinaten einfügen">📋</button><button class="btn sm" data-act="asHFind">Suchen</button></div><div id="asHOR" class="list"></div>
       <div class="row"><div class="grow"><label>Art</label><select id="asHA"><option value="camping">⛺ Campingplatz</option><option value="stellplatz">🚐 Stellplatz</option><option value="frei">🌄 Freisteh-Platz</option></select></div></div>
       <label>Preis pro Nacht</label><input id="asHP" placeholder="z. B. 35–50 € (2 Personen)">
       <div class="row"><div class="grow"><label>Rezeption bis</label><input id="asHR" type="time" style="min-height:46px"></div><div class="grow"><label>Vorlaufzeit (optional)</label><input id="asHV" placeholder="z. B. 2 Tage vorher buchen"></div></div>
@@ -1625,9 +1625,9 @@ const ASSIST = (() => {
     async asEwDel(a) { if (!confirm("Entwurf verwerfen?")) return; await ADB.del("kv", ewKey(a)); const el = $("#asEwBody"); if (el) { el.classList.add("mut"); el.textContent = "Entwurf verworfen."; } },
     asBew: a => bewRun(a),
     asHand: () => handSheet(""), asHSave: () => handSave(),
-    async asHPaste() { try { const t = await navigator.clipboard.readText(); const li = linkInfo(t); if (!li.url && !li.name) return toast("In der Zwischenablage ist kein Link"); A._hand.li = li; $("#asHL").value = li.url; if (li.name) $("#asHN").value = li.name; $("#asHO").value = [li.name, li.ort].filter(Boolean).join(", "); toast("📋 Eingefügt"); } catch (e) { toast("Einfügen ging nicht – bitte lange ins Feld tippen und „Einfügen“ wählen"); } },
+    async asHPaste() { try { const t = await navigator.clipboard.readText(); const li = linkInfo(t); if (!li.url && !li.name) return toast("In der Zwischenablage ist kein Link"); A._hand.li = li; $("#asHL").value = li.url; if (li.name) $("#asHN").value = li.name; $("#asHO").placeholder = [li.name, li.ort].filter(Boolean).join(", ") || "z. B. 57.09105, -2.23966"; toast("📋 Eingefügt"); } catch (e) { toast("Einfügen ging nicht – bitte lange ins Feld tippen und „Einfügen“ wählen"); } },
     async asHFind(all) {
-      const q = $("#asHO").value.trim(); if (!q) return; const box = $("#asHOR"); box.innerHTML = '<div class="mut small">Suche …</div>';
+      const q = $("#asHO").value.trim() || (/^z. B./.test($("#asHO").placeholder) ? "" : $("#asHO").placeholder); if (!q) return toast("Ort oder Koordinaten eingeben"); const box = $("#asHOR"); box.innerHTML = '<div class="mut small">Suche …</div>';
       // Koordinaten direkt eingefügt (z. B. aus Campercontact „57.09105, -2.23966“): Position übernehmen, ohne zu suchen
       const k = q.match(/^\s*(-?\d{1,2}\.\d+)\s*[,; ]\s*(-?\d{1,3}\.\d+)\s*$/);
       if (k && Math.abs(+k[1]) <= 90 && Math.abs(+k[2]) <= 180) {
@@ -1640,6 +1640,7 @@ const ASSIST = (() => {
       catch (e) { box.innerHTML = '<div class="mut small">Ortssuche braucht Netz.</div>'; }
     },
     asHAll: () => ACTS.asHFind(true),
+    async asHOPaste() { try { const t = (await navigator.clipboard.readText() || "").trim(); if (!t) return toast("Zwischenablage ist leer"); $("#asHO").value = t.split("\n")[0].trim(); ACTS.asHFind(); } catch (e) { toast("Einfügen ging nicht – bitte lange ins Feld tippen und „Einfügen“ wählen"); } },
     async asHPick(a) { const x = A._hres2[+a]; const c = await withProg("📌 Ort übernehmen", "Land und Region werden ermittelt …", () => centerFrom(+x.lat, +x.lon, $("#asHN").value.trim(), A._hand.li.cc, true)); A._hand.pos = { lat: c.lat, lon: c.lon, cc: c.cc }; $("#asHOR").innerHTML = `<div class="mut small">✓ ${esc(x.display_name.split(",").slice(0, 3).join(","))} gewählt</div>`; },
     asLand: a => landMake(a),
     async asLandOk(a) { const c = landOf(a); if (!c) return; try { const n = await call("laender", { cc: a, geprueft: !c.geprueft }, "PUT"); LAENDER = laender().map(x => x.cc === a ? n : x); LS.set("rt_as_laender", LAENDER); toast(n.geprueft ? "✓ Als geprüft markiert" : "Prüfung zurückgenommen"); landSheet(a); } catch (e) { toast(e.message); } },
