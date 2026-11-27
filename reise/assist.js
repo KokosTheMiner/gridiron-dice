@@ -87,7 +87,7 @@ const ASSIST = (() => {
   const inPlan = id => S.plan.filter(p => p.aid === id && !p.del);
   function val(v, it, label) {
     if (v && v.wert) {
-      const src = v.quelle === "osm" ? "OpenStreetMap" : `<a href="${esc(v.quelle)}" target="_blank" rel="noopener">${esc(hostOf(v.quelle))}</a>`;
+      const src = v.quelle === "osm" ? "OpenStreetMap" : /^https?:\/\//.test(v.quelle || "") ? `<a href="${esc(v.quelle)}" target="_blank" rel="noopener">${esc(hostOf(v.quelle))}</a>${it.hand ? ", von dir übernommen" : ""}` : "eigene Angabe";
       return `${esc(v.wert)} <span class="asrc">(Quelle: ${src}, ${fmtDate(it.abruf)})</span>`;
     }
     return `<span class="mut">${label || (it.ki ? "nicht gefunden" : "nicht geprüft")}</span>`;
@@ -690,6 +690,8 @@ const ASSIST = (() => {
         <div id="asF_${f.id}" class="small mut">…</div>
         <div class="row" style="margin-top:6px">${(f.tk || []).length ? `<button class="btn sm" data-act="asShowTk" data-a="${f.id}">🎫 Ticket zeigen</button>` : ""}<button class="btn sm sec" data-act="asFerry" data-a="${f.id}">✏️ Bearbeiten</button>${f.hafen ? `<a class="btn sm sec" href="${gmaps(f.hafen.lat, f.hafen.lon)}" target="_blank" rel="noopener">🗺️ Zum Hafen</a>` : ""}</div></div></div>`).join("") || '<div class="mut small">Noch keine Fähre eingetragen.</div>'}
       <button class="btn sec" style="margin-top:8px" data-act="asFerry">＋ Fähre eintragen</button>
+      <h3 style="margin-top:16px">🏕️ Platz selbst gefunden?</h3><div class="mut small">Z. B. in Campercontact: dort auf „Teilen“ → „Reisetagebuch“ – oder hier von Hand eintragen. Danach gibt es den Buchungstext.</div>
+      <button class="btn sec" style="margin-top:8px" data-act="asHand">＋ Platz übernehmen</button>
       <div class="mut small" style="margin-top:6px">Bei jeder Buchung kannst du mit 📎 Tickets (Foto, Screenshot, PDF) anhängen – sie liegen im Handy und privat am Heimserver, nie bei Freunden.</div></div>`;
   }
   async function mountBuch() { ensureTickets(); for (const f of ferries()) { const el = document.getElementById("asF_" + f.id); if (!el) continue; const r = await ferryCheck(f).catch(() => null); const e2 = document.getElementById("asF_" + f.id); if (e2) e2.innerHTML = ferryHTML(r); } }
@@ -1498,6 +1500,53 @@ const ASSIST = (() => {
     } catch (e) { progDone(); toast(e.message, 6000); }
   }
 
+  /* ---------- Platz von Hand übernehmen (z. B. aus der Campercontact-App über „Teilen“) ---------- */
+  // Es wird nur der geteilte Text gelesen (Link + Name aus der Adresse) – die Seite selbst wird nie abgerufen.
+  const LANDSLUG = { "vereinigtes-konigreich": "gb", "deutschland": "de", "osterreich": "at", "frankreich": "fr", "niederlande": "nl", "belgien": "be", "italien": "it", "schweiz": "ch", "spanien": "es", "portugal": "pt", "danemark": "dk", "schweden": "se", "norwegen": "no", "kroatien": "hr", "slowenien": "si", "irland": "ie", "luxemburg": "lu", "tschechien": "cz", "polen": "pl", "ungarn": "hu" };
+  const titel = s => String(s || "").replace(/[-_]+/g, " ").replace(/\b\w/g, c => c.toUpperCase()).replace(/\b(Of|On|The|And|Am|Im|An|Der|Die|Das|De|La|Le)\b/g, w => w.toLowerCase()).replace(/^./, c => c.toUpperCase()).trim();
+  function linkInfo(text) {
+    const t = String(text || ""), m = t.match(/https?:\/\/[^\s"<>]+/), url = m ? m[0].replace(/[).,;]+$/, "") : "";
+    const out = { url, name: "", ort: "", cc: "", quelle: url ? hostOf(url) : "" };
+    if (/campercontact\.com/i.test(url)) {
+      const seg = new URL(url).pathname.split("/").filter(Boolean); // /de/<land>/<region>/<ort>/<id>/<name>
+      const i = seg.findIndex(s => /^\d+$/.test(s));
+      if (i > 0) { out.name = titel(seg[i + 1] || ""); out.ort = titel(seg[i - 1]); out.cc = LANDSLUG[seg[1]] || ""; if (out.cc === "gb" && /schottland/.test(seg[2] || "")) out.cc = "gb-sct"; }
+    }
+    if (!out.name) { const first = t.split("\n").map(s => s.trim()).find(s => s && !/^https?:/.test(s) && !/^(hallo|hi)\b/i.test(s) && s.length < 90); if (first && !/gefunden|überprüfe|check/i.test(first)) out.name = first; }
+    return out;
+  }
+  function handSheet(text) {
+    const li = linkInfo(text); A._hand = { pos: null, li };
+    openSheet("🏕️ Platz übernehmen", `<div class="card note small">Trag die Angaben ein, wie du sie in Campercontact (oder auf der Webseite des Platzes) siehst. Die App liest Campercontact nicht selbst aus – sie merkt sich nur den Link. Danach erstellt sie den Buchungstext.</div>
+      <div class="card">
+      <label>Link (aus „Teilen“)</label><div class="row"><input class="grow" id="asHL" value="${esc(li.url)}" placeholder="https://…"><button class="btn sm sec" data-act="asHPaste">📋 Einfügen</button></div>
+      <label>Name des Platzes</label><input id="asHN" value="${esc(li.name)}">
+      <label>Wo? (für Route, Wetter, Ankunft)</label><div class="row"><input class="grow" id="asHO" value="${esc([li.name, li.ort].filter(Boolean).join(", "))}"><button class="btn sm" data-act="asHFind">Suchen</button></div><div id="asHOR" class="list"></div>
+      <div class="row"><div class="grow"><label>Art</label><select id="asHA"><option value="camping">⛺ Campingplatz</option><option value="stellplatz">🚐 Stellplatz</option><option value="frei">🌄 Freisteh-Platz</option></select></div></div>
+      <label>Preis pro Nacht</label><input id="asHP" placeholder="z. B. 35–50 € (2 Personen)">
+      <div class="row"><div class="grow"><label>Rezeption bis</label><input id="asHR" type="time" style="min-height:46px"></div><div class="grow"><label>Vorlaufzeit (optional)</label><input id="asHV" placeholder="z. B. 2 Tage vorher buchen"></div></div>
+      <div class="chips" style="margin-top:10px"><label class="ck"><input type="checkbox" class="check" id="asHD"> 🚿 Dusche</label><label class="ck"><input type="checkbox" class="check" id="asHW"> 💧 Frischwasser</label><label class="ck"><input type="checkbox" class="check" id="asHG"> 🚽 Abwasser</label></div>
+      <div class="row"><div class="grow"><label>Telefon</label><input id="asHT" inputmode="tel" placeholder="+44 …"></div><div class="grow"><label>E-Mail</label><input id="asHE" inputmode="email"></div></div>
+      <label>Webseite des Platzes (optional)</label><input id="asHWeb" placeholder="https://…">
+      <div class="row"><div class="grow"><label>Ankunftstag</label><select id="asHDay">${dayOptions(A.day || defaultDay())}</select></div><div><label>Nächte</label><input id="asHNi" type="number" min="1" max="30" value="1" inputmode="numeric" style="width:90px"></div></div>
+      <button class="btn big" style="margin-top:14px" data-act="asHSave">✅ In „Buchung“ übernehmen</button>
+      <div class="mut small" style="margin-top:6px">Telefon und E-Mail brauchst du für die Knöpfe „E-Mail“, „WhatsApp“, „SMS“ beim Buchungstext.</div></div>`);
+  }
+  async function handSave() {
+    const g = id => ($("#" + id).value || "").trim(), name = g("asHN"); if (!name) return toast("Name des Platzes eingeben");
+    const link = /^https?:\/\//.test(g("asHL")) ? g("asHL") : "", pos = A._hand.pos;
+    if (!pos) { if (!confirm("Ohne Position gehen Route, Wetter und Ankunftswarnung nicht. Trotzdem übernehmen?\n\n(Besser: bei „Wo?“ auf „Suchen“ tippen und den Ort wählen.)")) return; }
+    const v = w => w ? { wert: w, quelle: link || "eigene" } : { wert: null, quelle: null }, ja = id => $("#" + id).checked ? v("ja") : { wert: null, quelle: null };
+    const web = /^https?:\/\//.test(g("asHWeb")) ? g("asHWeb") : null, tage = /(\d+)\s*tag/i.exec(g("asHV"));
+    const spot = { id: "hand:" + uid(), name, art: g("asHA"), lat: pos ? pos.lat : null, lon: pos ? pos.lon : null, cc: pos ? pos.cc : (A._hand.li.cc || ""), hand: true, link, abruf: today(), ki: true,
+      preis: v(g("asHP")), rezeption: v(g("asHR") ? "bis " + g("asHR") : ""), rezeption_bis: g("asHR") || null, vorlauf: v(g("asHV")), vorlauf_tage: tage ? +tage[1] : null,
+      dusche: ja("asHD"), frischwasser: ja("asHW"), grauwasser: ja("asHG"), telefon: v(g("asHT")), email: v(g("asHE")), offiziell: web, osm: { "addr:city": A._hand.li.ort || "" } };
+    const d = $("#asHDay").value, n = Math.max(1, Math.min(30, +g("asHNi") || 1));
+    const note = [spot.preis.wert ? "Preis: " + spot.preis.wert : "", spot.rezeption_bis ? "Rezeption bis " + spot.rezeption_bis : "", n > 1 ? n + " Nächte" : "", link ? hostOf(link) : ""].filter(Boolean).join(" · ");
+    const p = await addPlan({ k: "buch", ti: (spot.art === "stellplatz" ? "🚐 " : spot.art === "frei" ? "🌄 " : "🏕️ ") + name, d, note, t: Date.now(), src: "hand", nights: n, spot, url: link || web || null });
+    A.arr = {}; toast("✅ Übernommen – jetzt den Buchungstext erstellen"); textSheet(p.id);
+  }
+
   /* ---------- Aktionen ---------- */
   const ACTS = {
     async asFind(all) {
@@ -1575,6 +1624,17 @@ const ASSIST = (() => {
     async asEwCopy(a) { const h = await ADB.get("kv", ewKey(a)).catch(() => null); if (!h) return; try { await navigator.clipboard.writeText(h.v.text); toast("📋 Kopiert"); } catch (e) { toast("Kopieren ging nicht"); } },
     async asEwDel(a) { if (!confirm("Entwurf verwerfen?")) return; await ADB.del("kv", ewKey(a)); const el = $("#asEwBody"); if (el) { el.classList.add("mut"); el.textContent = "Entwurf verworfen."; } },
     asBew: a => bewRun(a),
+    asHand: () => handSheet(""), asHSave: () => handSave(),
+    async asHPaste() { try { const t = await navigator.clipboard.readText(); const li = linkInfo(t); if (!li.url && !li.name) return toast("In der Zwischenablage ist kein Link"); A._hand.li = li; $("#asHL").value = li.url; if (li.name) $("#asHN").value = li.name; $("#asHO").value = [li.name, li.ort].filter(Boolean).join(", "); toast("📋 Eingefügt"); } catch (e) { toast("Einfügen ging nicht – bitte lange ins Feld tippen und „Einfügen“ wählen"); } },
+    async asHFind(all) {
+      const q = $("#asHO").value.trim(); if (!q) return; const box = $("#asHOR"); box.innerHTML = '<div class="mut small">Suche …</div>';
+      try { let r = await withProg("🔎 Platz suchen", "Ort wird gesucht (OpenStreetMap) …", () => searchPlaces(q, all === true));
+        if (!r.list.length && A._hand.li.ort && all !== true) r = await searchPlaces(A._hand.li.ort, false); // Platzname unbekannt → wenigstens den Ort
+        A._hres2 = r.list; box.innerHTML = placeListHTML(r, "asHPick", "asHAll"); }
+      catch (e) { box.innerHTML = '<div class="mut small">Ortssuche braucht Netz.</div>'; }
+    },
+    asHAll: () => ACTS.asHFind(true),
+    async asHPick(a) { const x = A._hres2[+a]; const c = await withProg("📌 Ort übernehmen", "Land und Region werden ermittelt …", () => centerFrom(+x.lat, +x.lon, $("#asHN").value.trim(), A._hand.li.cc, true)); A._hand.pos = { lat: c.lat, lon: c.lon, cc: c.cc }; $("#asHOR").innerHTML = `<div class="mut small">✓ ${esc(x.display_name.split(",").slice(0, 3).join(","))} gewählt</div>`; },
     asLand: a => landMake(a),
     async asLandOk(a) { const c = landOf(a); if (!c) return; try { const n = await call("laender", { cc: a, geprueft: !c.geprueft }, "PUT"); LAENDER = laender().map(x => x.cc === a ? n : x); LS.set("rt_as_laender", LAENDER); toast(n.geprueft ? "✓ Als geprüft markiert" : "Prüfung zurückgenommen"); landSheet(a); } catch (e) { toast(e.message); } },
     asLandShow: a => landSheet(a),
@@ -1629,5 +1689,5 @@ textarea.astext{min-height:160px;font:15px/1.5 system-ui;margin-top:8px}
 
   window.addEventListener("online", () => setTimeout(() => { belegQueue(); tbFlush(); }, 3000)); // Belege auslesen und Tankungen nachschicken, sobald wieder Netz da ist
   setTimeout(() => { if (S.trip && navigator.onLine) { belegQueue(); if (SRV) tbFlush(); } }, 8000);
-  return { kasseHTML, mountKasse, entwurfHTML, mountEntwurf, withProg, planHTML, mountPlan, dayHTML, fillArrivals, tageHTML, mountTage, mehrHTML, mountMehr, buchHTML, mountBuch, routeHTML, mountRoute, ACT: ACTS };
+  return { shareIn: t => handSheet(t), kasseHTML, mountKasse, entwurfHTML, mountEntwurf, withProg, planHTML, mountPlan, dayHTML, fillArrivals, tageHTML, mountTage, mehrHTML, mountMehr, buchHTML, mountBuch, routeHTML, mountRoute, ACT: ACTS };
 })();

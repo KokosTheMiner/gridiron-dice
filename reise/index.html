@@ -1378,6 +1378,12 @@ function handleHash(){
   if (h.includes("track")) { localStorage.removeItem("rt_trkoff_"+today()); return startTracking(); }
   if (h.includes("comments")) return allComments();
 }
+// „Teilen“ aus einer anderen App (z. B. Campercontact): nur der geteilte Text/Link wird übernommen
+function handleShare(){
+  const sp=new URLSearchParams(location.search), t=[sp.get("title"),sp.get("text"),sp.get("url")].filter(Boolean).join("\n");
+  if (!t) return; history.replaceState(null,"",location.pathname+location.hash);
+  if (AS&&S.trip) setTimeout(()=>AS.shareIn(t),300); else toast("Bitte zuerst eine Reise anlegen oder öffnen – dann nochmal teilen.",5000);
+}
 (async function start(){
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(()=>{});
   if (VIEW) return viewerInit();
@@ -1385,7 +1391,7 @@ function handleHash(){
   if (navigator.storage&&navigator.storage.persist) navigator.storage.persist().catch(()=>{});
   await loadTrips();
   const want=localStorage.rt_trip; await loadTrip(S.trips.some(t=>t.id===want)?want:(S.trips[0]&&S.trips[0].id));
-  render(); updBadge(); handleHash();
+  render(); updBadge(); handleHash(); handleShare();
   if (S.trip && localStorage.rt_tracking===S.trip.id && phase()!=="nach" && !bgGps()) startTracking(true); else autoTrack();
   sync(); pullComments();
   setInterval(()=>{ if (document.visibilityState==="visible"){ sync(); pullComments(); } }, 45000);
