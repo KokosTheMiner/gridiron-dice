@@ -148,6 +148,16 @@ const eur = x => f(x, 2) + " €";
 const unit = v => v.typ === "h" ? "h" : "km";
 const odoTxt = (v, o) => v.typ === "h" ? f(o, 1) + " h" : f(o) + " km";
 const consUnit = v => v.typ === "h" ? "l/h" : "l/100 km";
+// Meilen und Fremdwährung (z. B. Großbritannien): gespeichert wird immer in km und Euro, das Original zusätzlich
+const MI = 1.609344;
+const CUR_SYM = { EUR: "€", GBP: "£", CHF: "CHF", DKK: "dkr", SEK: "skr", NOK: "nkr", CZK: "Kč", HUF: "Ft", PLN: "zł" };
+const pplTxt = e => e.cur && e.cur !== "EUR" ? `${f(e.pplOrig, 3)} ${CUR_SYM[e.cur] || e.cur} (≈ ${f(e.ppl, 3)} €)` : f(e.ppl, 3) + " €";
+async function kursEUR(cur, day) { // Referenzkurs der Europäischen Zentralbank (frankfurter.dev, kostenlos)
+  if (cur === "EUR") return 1;
+  const all = lsGet("tb-kurs", {}), key = cur + "_" + day; if (all[key]) return all[key];
+  try { const j = await (await fetch(`https://api.frankfurter.dev/v1/${day}?base=${cur}&symbols=EUR`)).json(); const x = j.rates && j.rates.EUR; if (x) { all[key] = x; lsSet("tb-kurs", all); return x; } } catch {}
+  return null;
+}
 const dTxt = d => { const [y, m, t] = d.slice(0, 10).split("-"); return `${t}.${m}.${y}`; };
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -232,8 +242,8 @@ function render() {
       const warn = e.ppl > 4 || e.ppl < 0.5;
       h += `<div class="entry" onclick="openEntry('${e.id}')"><div class="l">
         <div class="d">${dTxt(e.d)} ${e.voll ? "" : '<span class="tag">teilweise</span>'}${warn ? '<span class="tag w">⚠ Preis prüfen</span>' : ""}</div>
-        <div class="s">${odoTxt(v, e.odo)}${isFinite(e.dist) ? ` · +${v.typ === "h" ? f(e.dist, 1) : f(e.dist)} ${u}` : ""}${e.note ? " · " + esc(e.note) : ""}</div>
-        <div class="s">${f(e.l, 2)} l × ${f(e.ppl, 3)} €</div></div>
+        <div class="s">${odoTxt(v, e.odo)}${e.odoMi ? ` (${f(e.odoMi)} mi)` : ""}${isFinite(e.dist) ? ` · +${v.typ === "h" ? f(e.dist, 1) : f(e.dist)} ${u}` : ""}${e.note ? " · " + esc(e.note) : ""}</div>
+        <div class="s">${f(e.l, 2)} l × ${pplTxt(e)}</div></div>
         <div class="r"><div><b>${eur(e.cost)}</b></div>${e.cons ? `<div class="cons ${cls}">${f(e.cons, 2)} ${consUnit(v)}</div>` : ""}</div></div>`;
     }
     h += `</div>`;
@@ -264,27 +274,42 @@ const nowLocal = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.g
 function openEntry(id) {
   const e = id ? S.e[id] : null, vid = e ? e.v : S.cur, v = S.v[vid], c = calc(vid);
   const prev = c.es.filter(x => x.id !== id && (!e || x.odo < e.odo)).pop();
-  const lastPpl = c.last && !e ? c.last.ppl : "";
+  const km = v.typ !== "h";
+  // Einheit und Währung: bei einer bestehenden Tankung wie gespeichert, sonst die zuletzt gewählte für dieses Fahrzeug
+  const uSel = e ? (e.odoMi ? "mi" : "km") : (km ? lsGet("tb-u-" + vid, "km") : "km");
+  const cSel = e ? (e.cur || "EUR") : lsGet("tb-c-" + vid, "EUR");
+  const lastSame = c.last && !e && (c.last.cur || "EUR") === cSel ? (cSel === "EUR" ? c.last.ppl : c.last.pplOrig) : "";
+  const odoVal = e ? (e.odoMi || e.odo) : "";
+  const pVal = e ? (e.cur && e.cur !== "EUR" ? e.pplOrig : e.ppl) : lastSame;
   dialog(`<h3>${e ? "Tankung bearbeiten" : "Tanken"} · ${esc(v.name)}</h3>
-    <label>${v.typ === "h" ? "Betriebsstunden-Stand (h)" : "Kilometerstand (km)"}</label>
-    <input id="fOdo" inputmode="decimal" autocomplete="off" placeholder="${prev ? "zuletzt " + odoTxt(v, prev.odo) : ""}" value="${e ? String(e.odo).replace(".", ",") : ""}">
+    <label>${km ? "Tachostand" : "Betriebsstunden-Stand (h)"}</label>
+    <div class="row" style="align-items:center"><div style="flex:3"><input id="fOdo" inputmode="decimal" autocomplete="off" value="${odoVal !== "" ? String(odoVal).replace(".", ",") : ""}"></div>
+    ${km ? `<div style="flex:1"><select id="fU"><option value="km" ${uSel === "km" ? "selected" : ""}>km</option><option value="mi" ${uSel === "mi" ? "selected" : ""}>Meilen</option></select></div>` : ""}</div>
     <div class="hint" id="hOdo"></div>
     <div class="row"><div><label>Getankt (Liter)</label><input id="fL" inputmode="decimal" autocomplete="off" value="${e ? String(e.l).replace(".", ",") : ""}"></div>
-    <div><label>Preis pro Liter (€)</label><input id="fP" inputmode="decimal" autocomplete="off" value="${e ? String(e.ppl).replace(".", ",") : lastPpl ? String(lastPpl).replace(".", ",") : ""}"></div></div>
+    <div><label>Preis pro Liter</label><div class="row" style="gap:6px"><input id="fP" inputmode="decimal" autocomplete="off" style="flex:2" value="${pVal !== "" && pVal != null ? String(pVal).replace(".", ",") : ""}"><select id="fC" style="flex:1">${Object.keys(CUR_SYM).map(k => `<option value="${k}" ${k === cSel ? "selected" : ""}>${CUR_SYM[k]}</option>`).join("")}</select></div></div></div>
+    <div class="hint" id="hCur"></div>
     <div class="sum"><span>Gesamt</span><b id="fSum">–</b></div>
     <label class="chk"><input type="checkbox" id="fVoll" ${!e || e.voll ? "checked" : ""}> Vollgetankt</label>
     <div class="row"><div><label>Datum</label><input type="datetime-local" id="fD" value="${e ? e.d.slice(0, 16) : nowLocal()}"></div></div>
     <label>Notiz / Tankstelle (optional)</label><input id="fN" value="${esc(e?.note || "")}" style="font-size:16px">
     <div class="btns">${e ? `<button class="btn del" onclick="delEntry('${id}')">🗑</button>` : ""}<button class="btn" onclick="closeDlg()">Abbrechen</button><button class="btn p" onclick="saveEntry('${id || ""}','${vid}')">Speichern</button></div>`);
-  const upd = () => {
-    const o = num($("fOdo").value), l = num($("fL").value), p = num($("fP").value);
-    $("fSum").textContent = isFinite(l) && isFinite(p) ? eur(l * p) : "–";
+  const isMi = () => km && $("fU") && $("fU").value === "mi";
+  const curSel = () => $("fC").value;
+  const upd = async () => {
+    const oIn = num($("fOdo").value), o = isMi() ? oIn * MI : oIn, l = num($("fL").value), p = num($("fP").value), cur = curSel(), sym = CUR_SYM[cur] || cur;
+    $("fOdo").placeholder = prev ? "zuletzt " + (isMi() ? f(prev.odoMi || prev.odo / MI) + " mi" : odoTxt(v, prev.odo)) : "";
+    $("fSum").textContent = isFinite(l) && isFinite(p) ? (cur === "EUR" ? eur(l * p) : `${f(l * p, 2)} ${sym}`) : "–";
+    const hC = $("hCur");
+    if (cur !== "EUR" && isFinite(l) && isFinite(p)) { hC.textContent = "Kurs wird geholt …"; const k = await kursEUR(cur, ($("fD").value || nowLocal()).slice(0, 10)); if (curSel() !== cur) return; hC.textContent = k ? `≈ ${eur(l * p * k)} · ${f(p * k, 3)} €/l (EZB-Kurs: 1 ${sym} = ${f(k, 4)} €)` : "⚠ Ohne Netz kein Kurs – zum Speichern einmal Netz nötig oder Preis in € eingeben."; }
+    else hC.textContent = "";
     const hO = $("hOdo"); hO.className = "hint";
+    if (isMi() && isFinite(oIn)) hO.textContent = `= ${f(o)} km`;
     if (isFinite(o) && prev) {
       const d = o - prev.odo;
-      if (d <= 0) { hO.className = "hint w"; hO.textContent = `⚠ kleiner als der letzte Stand (${odoTxt(v, prev.odo)})`; }
+      if (d <= 0) { hO.className = "hint w"; hO.textContent = `⚠ kleiner als der letzte Stand (${odoTxt(v, prev.odo)}${prev.odoMi ? ` = ${f(prev.odoMi)} mi` : ""})${isMi() ? "" : " – steht der Tacho auf Meilen? Dann rechts „Meilen“ wählen."}`; }
       else {
-        let t = `+${v.typ === "h" ? f(d, 1) : f(d)} ${unit(v)} seit letzter Tankung`;
+        let t = `${isMi() ? `= ${f(o)} km · ` : ""}+${v.typ === "h" ? f(d, 1) : f(d)} ${unit(v)}${isMi() ? ` (${f(d / MI)} mi)` : ""} seit letzter Tankung`;
         if (isFinite(l) && $("fVoll").checked) {
           // Voll-zu-Voll: Liter seit der letzten Volltankung
           const lf = c.es.filter(x => x.id !== id && x.odo < o && x.voll).pop();
@@ -294,14 +319,23 @@ function openEntry(id) {
       }
     } else hO.textContent = "";
   };
-  ["fOdo", "fL", "fP", "fVoll"].forEach(k => $(k).addEventListener("input", upd));
+  ["fOdo", "fL", "fP", "fVoll", "fD"].forEach(k => $(k).addEventListener("input", upd));
+  ["fU", "fC"].forEach(k => $(k) && $(k).addEventListener("change", () => {
+    // beim Umschalten der Einheit bleibt der eingetippte Wert stehen; die Wahl gilt ab jetzt für dieses Fahrzeug
+    if ($("fU")) lsSet("tb-u-" + vid, $("fU").value); lsSet("tb-c-" + vid, curSel()); upd();
+  }));
   upd();
   if (!e) setTimeout(() => $("fOdo").focus(), 50);
 }
-function saveEntry(id, vid) {
-  const o = num($("fOdo").value), l = num($("fL").value), p = num($("fP").value);
-  if (!isFinite(o) || !isFinite(l) || l <= 0 || !isFinite(p) || p <= 0) { alert("Bitte Stand, Liter und Preis pro Liter eingeben."); return; }
-  const val = { v: vid, d: $("fD").value || nowLocal(), odo: o, l, ppl: p, voll: $("fVoll").checked ? 1 : 0 };
+async function saveEntry(id, vid) {
+  const v = S.v[vid], mi = v.typ !== "h" && $("fU") && $("fU").value === "mi";
+  const oIn = num($("fOdo").value), l = num($("fL").value), p = num($("fP").value), cur = $("fC").value;
+  if (!isFinite(oIn) || !isFinite(l) || l <= 0 || !isFinite(p) || p <= 0) { alert("Bitte Stand, Liter und Preis pro Liter eingeben."); return; }
+  const d = $("fD").value || nowLocal();
+  let k = 1; if (cur !== "EUR") { k = await kursEUR(cur, d.slice(0, 10)); if (!k) { alert("Für den Preis in " + (CUR_SYM[cur] || cur) + " braucht es einmal Netz für den Tageskurs. Bitte später speichern oder den Preis in € eingeben."); return; } }
+  const val = { v: vid, d, odo: mi ? Math.round(oIn * MI * 10) / 10 : oIn, l, ppl: Math.round(p * k * 1000) / 1000, voll: $("fVoll").checked ? 1 : 0 };
+  if (mi) val.odoMi = oIn;
+  if (cur !== "EUR") { val.cur = cur; val.pplOrig = p; val.kurs = k; }
   const n = $("fN").value.trim(); if (n) val.note = n;
   closeDlg(); put("e", id || uid(), val);
 }

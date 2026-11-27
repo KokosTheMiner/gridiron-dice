@@ -1,6 +1,6 @@
 // Offline-fähig: App-Dateien kommen sofort aus dem Speicher am Handy (auch ohne Netz / ohne Heimserver),
 // im Hintergrund wird die neueste Version geholt und beim nächsten Öffnen verwendet.
-const C = "tankbuch-v4";
+const C = "tankbuch-v5";
 self.addEventListener("install", e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(["./", "manifest.webmanifest", "icon.svg"]))); });
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener("fetch", e => {
