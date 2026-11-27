@@ -1393,13 +1393,15 @@ const ASSIST = (() => {
   }
 
   /* ---------- Funktion 5: Hinweise aus Bewertungen ---------- */
-  const BEW_THEMA = { zufahrt_eng: "enge Zufahrt", steigung: "Steigung", boden: "Boden (matschig/uneben)", platzgroesse: "kleine Stellplätze", hoehe: "niedrige Durchfahrt/Bäume", sonstiges: "Sonstiges" };
-  const bewOf = id => LS.get("rt_as_bew", {})[id] || null;
+  const BEW_THEMA = { zufahrt_eng: "Zufahrt", steigung: "Steigung", boden: "Boden", platzgroesse: "Platzgröße", hoehe: "Höhe (Bäume, Durchfahrten)", sonstiges: "Sonstiges" };
+  const BEW_GESPERRT = /(^|.)(tripadvisor|trivago|expedia|booking|campercontact|park4night|google)./; // Nutzungsbedingungen verbieten das Auslesen
+  const bewOf = id => { const r = LS.get("rt_as_bew", {})[id]; if (!r) return null; const h = r.hinweise.filter(x => !BEW_GESPERRT.test(hostOf(x.quelle))); return { ...r, hinweise: h, entfernt: r.hinweise.length - h.length }; };
   function bewHTML(it) {
     const r = bewOf(it.id);
     if (!r) return `<div class="aline"><button class="chip" data-act="asBew" data-a="${esc(it.id)}">💬 Hinweise aus Bewertungen</button></div>`;
-    if (!r.hinweise.length) return `<div class="aline mut">💬 Hinweise aus Bewertungen: keine Hinweise gefunden${r.gesamt ? ` (${r.gesamt} Kommentare gelesen)` : ""} <span class="asrc">(${fmtDate(r.abruf)})</span></div>`;
-    return `<div class="aline">💬 <b>Hinweise aus Bewertungen</b> <span class="asrc">(zusammengefasst, Kommentare sind subjektiv und können veraltet sein)</span>${r.hinweise.map(h => `<div class="small ${["zufahrt_eng", "hoehe", "platzgroesse"].includes(h.thema) ? "aswarn" : ""}">• ${h.anzahl}${r.gesamt ? " von " + r.gesamt : ""} Kommentar(en) nennen ${esc(BEW_THEMA[h.thema] || h.thema)}: ${esc(h.text)} <span class="asrc">(${h.neueste ? "neuester " + esc(h.neueste) + ", " : ""}<a href="${esc(h.quelle)}" target="_blank" rel="noopener">${esc(hostOf(h.quelle))}</a>, ${fmtDate(r.abruf)})</span></div>`).join("")}</div>`;
+    const weg = r.entfernt ? `<div class="asrc">${r.entfernt} Hinweis(e) aus Quellen ausgeblendet, die das Auslesen nicht erlauben.${r.hinweise.length ? "" : ` <button class="chip" data-act="asBew" data-a="${esc(it.id)}">Neu lesen lassen</button>`}</div>` : "";
+    if (!r.hinweise.length) return `<div class="aline mut">💬 Hinweise aus Bewertungen: ${r.entfernt ? "keine aus erlaubten Quellen" : "keine Hinweise gefunden"}${r.gesamt && !r.entfernt ? ` (${r.gesamt} Kommentare gelesen)` : ""} <span class="asrc">(${fmtDate(r.abruf)})</span>${weg}</div>`;
+    return `<div class="aline">💬 <b>Hinweise aus Bewertungen</b> <span class="asrc">(zusammengefasst, Kommentare sind subjektiv und können veraltet sein)</span>${r.hinweise.map(h => `<div class="small">• <b>${esc(BEW_THEMA[h.thema] || h.thema)}</b> (${h.anzahl}${r.gesamt ? " von " + r.gesamt : ""} Kommentar${h.anzahl === 1 ? "" : "en"}): ${esc(h.text)} <span class="asrc">(${h.neueste ? "neuester " + esc(h.neueste) + ", " : ""}<a href="${esc(h.quelle)}" target="_blank" rel="noopener">${esc(hostOf(h.quelle))}</a>, ${fmtDate(r.abruf)})</span></div>`).join("")}${weg}</div>`;
   }
   async function bewRun(id) {
     const set = SETS.find(s => s.id === A.sheetSet), it = set && set.items.find(x => x.id === id); if (!it) return;

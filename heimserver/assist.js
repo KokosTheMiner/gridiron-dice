@@ -795,7 +795,9 @@ Angaben (JSON): ${JSON.stringify(daten).slice(0, 12000)}`}];
 
 /* ---------- Funktion 5: Hinweise aus Bewertungen (zusammengefasst, nicht zitiert) ---------- */
 // Campercontact und park4night verbieten das Auslesen – gesperrt; Google-Bewertungen dürfen nicht gespeichert/verarbeitet werden – gesperrt
-const BEW_BLOCK = BLOCKED.concat(["campercontact.com", "park4night.com", "google.com", "maps.google.com", "google.co.uk", "google.de"]);
+// Tripadvisor, Booking, Trivago, Expedia verbieten automatisches Auslesen ebenfalls – gesperrt
+const BEW_BLOCK = BLOCKED.concat(["campercontact.com", "park4night.com", "google.com", "maps.google.com", "google.co.uk", "google.de", "tripadvisor.com", "tripadvisor.co.uk", "tripadvisor.ie", "tripadvisor.de", "tripadvisor.at", "booking.com", "trivago.com", "trivago.co.uk", "trivago.de", "expedia.com", "expedia.co.uk", "hotels.com"]);
+const bewGesperrt = h => BEW_BLOCK.some(x => h.endsWith(x)) || /(^|.)(tripadvisor|trivago|expedia|booking|campercontact|park4night)./.test(h);
 const BEW_TOOL = { name: "ergebnis", description: "Meldet die zusammengefassten Hinweise. Genau einmal am Ende aufrufen.", strict: true,
   input_schema: { type: "object", additionalProperties: false, required: ["kommentare_gesamt", "hinweise", "quellen"], properties: {
     kommentare_gesamt: { type: "integer", description: "Zahl der gelesenen Kommentare, 0 wenn keine" },
@@ -809,14 +811,16 @@ async function bewertung(b, trip) {
   const web = /^https?:\/\//.test(b.web || "") ? b.web : "";
   const res = await ki({ kind: "bewertung", trip, model: MODEL_BIG, effort: "medium", finalTool: "ergebnis", maxTokens: 8000,
     system: `Du fasst öffentlich lesbare Gäste-Kommentare zu einem Camping-/Stellplatz zusammen, für Reisende mit einem ${b.laenge ? b.laenge + " m langen" : ""} Kastenwagen.
-- Suche mit web_search nach Bewertungen/Erfahrungen (z. B. Seite des Platzes, pitchup, ukcampsite, ACSI, Foren). campercontact, park4night und Google sind gesperrt – nicht verwenden.
+- Suche mit web_search nach Bewertungen/Erfahrungen (z. B. Seite des Platzes, pitchup, ukcampsite, ACSI, Foren). campercontact, park4night, Google, Tripadvisor, Booking, Trivago und Expedia sind gesperrt – nicht verwenden.
+- Bevorzuge Kommentare der letzten 5 Jahre; ältere nur, wenn es nichts Neueres gibt, und dann in der Zusammenfassung „alt“ dazuschreiben.
+- Keine eigene Bewertung, ob das Fahrzeug passt (nicht „scheint kein Thema zu sein“) – nur berichten, was Gäste schreiben.
 - Zähle nur Kommentare, die du in dieser Recherche wirklich gelesen hast. Fasse zusammen, zitiere nicht wörtlich. Nichts erfinden, nichts aus dem Gedächtnis.
 - Themen: enge Zufahrt, Steigung, Boden (matschig, Kies, uneben), Platzgröße/Länge, Höhe (Bäume, Durchfahrten), Sonstiges Wichtiges für große Fahrzeuge.
 - "anzahl" = wie viele Kommentare das Thema nennen; "quelle" = URL der Seite. Findest du keine Kommentare: kommentare_gesamt 0, hinweise leer.
 - Höchstens 3 Seiten laden. Texte auf Deutsch.`,
     user: `Platz: ${name}${b.ort ? ", " + str(b.ort, 80) : ""} (Position ${(+b.lat).toFixed(4)}, ${(+b.lon).toFixed(4)}). Heute: ${ymd()}.${web ? `\nWebseite des Platzes (darf mit web_fetch geladen werden): ${web}` : ""}`,
     tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 3, blocked_domains: BEW_BLOCK }, { type: "web_fetch_20250910", name: "web_fetch", max_uses: 3, max_content_tokens: 8000, blocked_domains: BEW_BLOCK }, BEW_TOOL] });
-  const hosts = new Set([...res.urls].map(hostOf)), ok = u => /^https?:\/\//.test(u || "") && hosts.has(hostOf(u)) && !BEW_BLOCK.some(x => hostOf(u).endsWith(x));
+  const hosts = new Set([...res.urls].map(hostOf)), ok = u => /^https?:\/\//.test(u || "") && hosts.has(hostOf(u)) && !bewGesperrt(hostOf(u));
   const o = res.out, hinweise = (o.hinweise || []).filter(h => ok(h.quelle) && h.anzahl > 0).slice(0, 6).map(h => ({ thema: h.thema, anzahl: Math.round(h.anzahl), text: str(h.zusammenfassung, 300), neueste: /^\d{4}-\d\d/.test(h.neueste || "") ? h.neueste.slice(0, 7) : "", quelle: str(h.quelle, 400) }));
   const out = { gesamt: hinweise.length ? Math.max(Math.round(+o.kommentare_gesamt || 0), ...hinweise.map(h => h.anzahl)) : Math.max(0, Math.round(+o.kommentare_gesamt || 0)), hinweise, quellen: (o.quellen || []).filter(ok).slice(0, 5), abruf: ymd() };
   cachePut(key, out); return { ...out, usd: res.usd };
