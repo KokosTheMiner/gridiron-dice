@@ -1521,7 +1521,7 @@ const ASSIST = (() => {
       <div class="card">
       <label>Link (aus „Teilen“)</label><div class="row"><input class="grow" id="asHL" value="${esc(li.url)}" placeholder="https://…"><button class="btn sm sec" data-act="asHPaste">📋 Einfügen</button></div>
       <label>Name des Platzes</label><input id="asHN" value="${esc(li.name)}">
-      <label>Wo? (für Route, Wetter, Ankunft)</label><div class="row"><input class="grow" id="asHO" value="${esc([li.name, li.ort].filter(Boolean).join(", "))}"><button class="btn sm" data-act="asHFind">Suchen</button></div><div id="asHOR" class="list"></div>
+      <label>Wo? (Ort, Adresse oder Koordinaten wie „57.09105, -2.23966“)</label><div class="row"><input class="grow" id="asHO" value="${esc([li.name, li.ort].filter(Boolean).join(", "))}"><button class="btn sm" data-act="asHFind">Suchen</button></div><div id="asHOR" class="list"></div>
       <div class="row"><div class="grow"><label>Art</label><select id="asHA"><option value="camping">⛺ Campingplatz</option><option value="stellplatz">🚐 Stellplatz</option><option value="frei">🌄 Freisteh-Platz</option></select></div></div>
       <label>Preis pro Nacht</label><input id="asHP" placeholder="z. B. 35–50 € (2 Personen)">
       <div class="row"><div class="grow"><label>Rezeption bis</label><input id="asHR" type="time" style="min-height:46px"></div><div class="grow"><label>Vorlaufzeit (optional)</label><input id="asHV" placeholder="z. B. 2 Tage vorher buchen"></div></div>
@@ -1628,6 +1628,12 @@ const ASSIST = (() => {
     async asHPaste() { try { const t = await navigator.clipboard.readText(); const li = linkInfo(t); if (!li.url && !li.name) return toast("In der Zwischenablage ist kein Link"); A._hand.li = li; $("#asHL").value = li.url; if (li.name) $("#asHN").value = li.name; $("#asHO").value = [li.name, li.ort].filter(Boolean).join(", "); toast("📋 Eingefügt"); } catch (e) { toast("Einfügen ging nicht – bitte lange ins Feld tippen und „Einfügen“ wählen"); } },
     async asHFind(all) {
       const q = $("#asHO").value.trim(); if (!q) return; const box = $("#asHOR"); box.innerHTML = '<div class="mut small">Suche …</div>';
+      // Koordinaten direkt eingefügt (z. B. aus Campercontact „57.09105, -2.23966“): Position übernehmen, ohne zu suchen
+      const k = q.match(/^\s*(-?\d{1,2}\.\d+)\s*[,; ]\s*(-?\d{1,3}\.\d+)\s*$/);
+      if (k && Math.abs(+k[1]) <= 90 && Math.abs(+k[2]) <= 180) {
+        const c = await withProg("📌 Koordinaten übernehmen", "Land und Region werden ermittelt …", () => centerFrom(+k[1], +k[2], $("#asHN").value.trim(), A._hand.li.cc, true));
+        A._hand.pos = { lat: c.lat, lon: c.lon, cc: c.cc }; box.innerHTML = `<div class="mut small">✓ Position übernommen: ${esc(c.full || c.name)}</div>`; return;
+      }
       try { let r = await withProg("🔎 Platz suchen", "Ort wird gesucht (OpenStreetMap) …", () => searchPlaces(q, all === true));
         if (!r.list.length && A._hand.li.ort && all !== true) r = await searchPlaces(A._hand.li.ort, false); // Platzname unbekannt → wenigstens den Ort
         A._hres2 = r.list; box.innerHTML = placeListHTML(r, "asHPick", "asHAll"); }
