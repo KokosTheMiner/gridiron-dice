@@ -1294,7 +1294,7 @@ const ASSIST = (() => {
     let r = {}, b = null, p = null;
     if (belegId) { b = (await belegList()).find(x => x.id === belegId); if (!b) return; r = b.res || {}; }
     if (fromPlan) { p = S.plan.find(x => x.id === fromPlan); const pr = parsePreis(p && (p.typ === "faehre" ? p.preis : p.spot && p.spot.preis && p.spot.preis.wert)); r = { betrag: pr && pr.betrag * (p.typ === "faehre" ? 1 : (p.nights || 1)), waehrung: pr ? pr.cur : "", datum: p.d || "", haendler: (p.spot && p.spot.name) || p.betreiber || p.strecke || "", rubrik: p.typ === "faehre" ? "Fähre" : (p.spot && p.spot.art === "camping") ? "Campingplatz" : "Campingplatz", lesbar: !!pr, unsicher: pr ? (p.typ === "faehre" ? "" : "Preis von der Webseite × Nächte – bitte mit der Rechnung vergleichen.") : "Preis nicht eindeutig lesbar – bitte eintippen." }; }
-    A._bk = { belegId, planId: fromPlan || null, cat: CATS.find(c => rubName(c) === r.rubrik) || CATS[CATS.length - 1] };
+    A._bk = { belegId, planId: fromPlan || null, cat: CATS.find(c => rubName(c) === r.rubrik) || CATS[CATS.length - 1], liter: r.liter || null, preis_l: r.preis_l || null, uhrzeit: r.uhrzeit || "" };
     const fotos = b ? b.fotos.map(f => `<img src="${URL.createObjectURL(f)}" style="width:100%;border-radius:8px;margin-top:6px">`).join("") : "";
     openSheet("💶 Ausgabe prüfen", `<div class="card">
       ${belegId && !r.lesbar && b && b.res ? '<div class="aswarn small">Der Beleg war nicht sicher lesbar – bitte die Felder selbst ausfüllen.</div>' : ""}${r.unsicher ? `<div class="aswarn small">❔ ${esc(r.unsicher)}</div>` : ""}
@@ -1303,6 +1303,7 @@ const ASSIST = (() => {
       <div class="row"><div class="grow"><label>Datum</label><input id="asBkD" type="date" value="${esc(r.datum || today())}"></div></div>
       <label>Händler / wofür</label><input id="asBkH" value="${esc(r.haendler || "")}">
       <label>Rubrik</label><div class="chips">${CATS.map(c => `<button class="chip ${c === A._bk.cat ? "on" : ""}" data-act="asBkCat" data-a="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+      <div id="asTb"></div>
       <label>Notiz (optional)</label><input id="asBkN">
       <button class="btn big" style="margin-top:12px" data-act="asBkSave">💾 Ausgabe speichern</button>
       ${b ? `<div class="mut small" style="margin-top:8px">Gelesen vom Assistenten – Kartennummern werden nie übernommen.</div>${fotos}` : ""}</div>`, () => {
@@ -1311,18 +1312,78 @@ const ASSIST = (() => {
         if (c === "EUR" || !v) { el.innerHTML = ausser; return; } el.textContent = "Kurs wird geholt …"; const k = await kursFuer(c, d);
         el.innerHTML = ausser + (k ? `= <b>${num(v * k.kurs, 2)} €</b> (1 ${c} = ${num(k.kurs, 4)} €, ${esc(k.quelle)}, ${fmtDate(k.am)})` : `<span class="aswarn">Kurs ohne Netz nicht verfügbar – wird beim Speichern mit Netz nachgeholt, sonst bitte Euro-Betrag in die Notiz.</span>`); };
       ["asBkB", "asBkC", "asBkD"].forEach(id => { const x = $("#" + id); x.oninput = x.onchange = upd; }); upd();
+      drawTb();
     });
   }
+
+  /* ---------- Tankbeleg auch ins Tankbuch (gleicher Heimserver, Datenbank tankbuch/daten) ---------- */
+  const TB = () => `${SRV}/db/tankbuch/daten`;
+  const MI = 1.609344;
+  let TBV = null; // Fahrzeuge + letzter Stand aus dem Tankbuch
+  async function tbLoad() {
+    try {
+      const [v, e] = await Promise.all([fetch(TB() + "/v.json").then(r => r.json()), fetch(TB() + "/e.json").then(r => r.json())]);
+      const last = {}; for (const x of Object.values(e || {})) if (!last[x.v] || x.odo > last[x.v].odo) last[x.v] = x;
+      TBV = Object.entries(v || {}).filter(([, x]) => x.typ === "km" && !x.archiv).map(([id, x]) => ({ id, name: x.name, last: last[id] || null }));
+      LS.set("rt_as_tbv", TBV);
+    } catch (e) { TBV = LS.get("rt_as_tbv", null); }
+    return TBV;
+  }
+  async function drawTb() {
+    const el = $("#asTb"); if (!el) return;
+    if (rubName(A._bk.cat) !== "Sprit") { el.innerHTML = ""; return; }
+    if (!TBV) { el.innerHTML = '<div class="mut small" style="margin-top:8px">Tankbuch wird geladen …</div>'; await tbLoad(); }
+    if (!TBV || !TBV.length) { el.innerHTML = '<div class="mut small" style="margin-top:8px">⛽ Tankbuch nicht erreichbar – die Tankung bitte später dort eintragen.</div>'; return; }
+    const vSel = LS.get("rt_as_tb_v", "") , u = LS.get("rt_as_tb_u", "km"), cur = TBV.find(x => x.id === vSel) || TBV.find(x => /transit/i.test(x.name)) || TBV[0];
+    el.innerHTML = `<div class="card" style="margin:12px 0 0;background:#f6f1e7"><label class="ck" style="margin:0"><input type="checkbox" class="check" id="asTbOn" checked> <b>⛽ Auch ins Tankbuch eintragen</b></label>
+      <div id="asTbF"><div class="row"><div class="grow"><label>Fahrzeug</label><select id="asTbV">${TBV.map(x => `<option value="${x.id}" ${x === cur ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div></div>
+      <div class="row"><div class="grow"><label>Tachostand</label><input id="asTbO" type="text" inputmode="decimal"></div><div><label>&nbsp;</label><select id="asTbU" style="width:110px"><option value="km" ${u === "km" ? "selected" : ""}>km</option><option value="mi" ${u === "mi" ? "selected" : ""}>Meilen</option></select></div></div>
+      <div id="asTbH" class="small mut"></div>
+      <div class="row"><div class="grow"><label>Liter</label><input id="asTbL" type="text" inputmode="decimal" value="${A._bk.liter != null ? String(A._bk.liter).replace(".", ",") : ""}"></div><div class="grow"><label>Preis pro Liter</label><input id="asTbP" type="text" inputmode="decimal" value="${A._bk.preis_l != null ? String(A._bk.preis_l).replace(".", ",") : ""}"></div></div>
+      <label class="ck"><input type="checkbox" class="check" id="asTbVoll" checked> Vollgetankt</label>
+      <div class="mut small">Der Tachostand steht auf keinem Beleg – bitte ablesen. Preis pro Liter in der Währung oben.</div></div></div>`;
+    const hint = () => { const t = TBV.find(x => x.id === $("#asTbV").value), mi = $("#asTbU").value === "mi", o = parseFloat(($("#asTbO").value || "").replace(/\s/g, "").replace(",", ".")), h = $("#asTbH"); if (!h) return;
+      const last = t && t.last ? `zuletzt ${num(t.last.odo)} km${t.last.odoMi ? ` (${num(t.last.odoMi)} mi)` : ""} am ${fmtDate(String(t.last.d).slice(0, 10))}` : "noch keine Tankung";
+      if (!isFinite(o)) { h.textContent = last; return; }
+      const okm = mi ? o * MI : o, dkm = t && t.last ? okm - t.last.odo : null;
+      h.innerHTML = `${mi ? `= ${num(okm)} km · ` : ""}${dkm == null ? last : dkm <= 0 ? `<span class="aswarn">⚠ kleiner als der letzte Stand (${last})${mi ? "" : " – Tacho auf Meilen? Dann „Meilen“ wählen."}</span>` : `+${num(dkm)} km seit der letzten Tankung`}`; };
+    ["asTbV", "asTbU", "asTbO"].forEach(id => { const x = $("#" + id); x.oninput = x.onchange = () => { if (id === "asTbV") LS.set("rt_as_tb_v", x.value); if (id === "asTbU") LS.set("rt_as_tb_u", x.value); hint(); }; });
+    $("#asTbOn").onchange = e => { $("#asTbF").style.display = e.target.checked ? "" : "none"; };
+    hint();
+  }
+  // Tankung ins Tankbuch schreiben; ohne Verbindung im Handy merken und später nachschicken
+  async function tbPut(id, val) {
+    try { const r = await fetch(`${TB()}/e/${id}.json`, { method: "PUT", body: JSON.stringify(val) }); if (!r.ok) throw new Error(r.status); return true; }
+    catch (e) { const q = LS.get("rt_as_tb_queue", {}); q[id] = val; LS.set("rt_as_tb_queue", q); return false; }
+  }
+  async function tbFlush() { const q = LS.get("rt_as_tb_queue", {}); for (const [id, val] of Object.entries(q)) { try { const r = await fetch(`${TB()}/e/${id}.json`, { method: "PUT", body: JSON.stringify(val) }); if (r.ok) { delete q[id]; LS.set("rt_as_tb_queue", q); } } catch (e) { return; } } }
   async function belegSaveMoney() {
     const v = parseFloat(($("#asBkB").value || "").replace(",", ".")); if (!v || v <= 0) return toast("Betrag eingeben");
     const cur = $("#asBkC").value, d = $("#asBkD").value || today(), h = $("#asBkH").value.trim(), n = $("#asBkN").value.trim();
     const k = await kursFuer(cur, d); if (!k) return toast("Für Fremdwährung braucht es einmal Netz für den Tageskurs.", 5000);
+    // Tankbuch: Werte prüfen, bevor irgendetwas gespeichert wird
+    let tb = null;
+    if (rubName(A._bk.cat) === "Sprit" && $("#asTbOn") && $("#asTbOn").checked) {
+      const pn = id => parseFloat(($("#" + id).value || "").replace(/\s/g, "").replace(",", "."));
+      const o = pn("asTbO"), l = pn("asTbL"), mi = $("#asTbU").value === "mi"; let p = pn("asTbP");
+      if (!isFinite(o) || o <= 0) return toast("Bitte den Tachostand eintragen – oder „Auch ins Tankbuch“ abhaken.", 5000);
+      if (!isFinite(l) || l <= 0) return toast("Bitte die Liter eintragen.", 4000);
+      if (!isFinite(p) || p <= 0) p = v / l;
+      tb = { v: $("#asTbV").value, d: d + "T" + (A._bk.uhrzeit && /^\d{1,2}:\d\d$/.test(A._bk.uhrzeit) ? A._bk.uhrzeit.padStart(5, "0") : "12:00"), odo: mi ? Math.round(o * MI * 10) / 10 : o, l, ppl: Math.round(p * k.kurs * 1000) / 1000, voll: $("#asTbVoll").checked ? 1 : 0, note: [h, "aus dem Reisetagebuch"].filter(Boolean).join(" – ") };
+      if (mi) tb.odoMi = o;
+      if (cur !== "EUR") { tb.cur = cur; tb.pplOrig = Math.round(p * 1000) / 1000; tb.kurs = k.kurs; }
+    }
     const b = A._bk.belegId ? (await belegList()).find(x => x.id === A._bk.belegId) : null;
     const m = { id: uid(), trip: S.trip.id, t: dayDate(d).getTime() + 12 * 3600e3, d, eur: Math.round(v * k.kurs * 100) / 100, cat: A._bk.cat, note: [h, n].filter(Boolean).join(" – "),
       betrag: v, cur, kurs: k.kurs, kursAm: k.am || null, haendler: h, beleg: b ? b.id : null, bfotos: b ? b.ids : null, aid: A._bk.planId || null, src: b ? "beleg" : A._bk.planId ? "buchung" : "hand" };
     S.money.push(m); await put("money", m);
     if (b) { b.status = "fertig"; b.moneyId = m.id; await ADB.put("belege", b); }
-    toast("💶 Ausgabe gespeichert"); history.back(); setTimeout(() => { if (typeof moneySheet === "function" && $("#sheet").classList.contains("open")) moneySheet(); }, 200);
+    if (tb) {
+      const tid = "r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); m.tank = tid; await put("money", m);
+      const ok = await tbPut(tid, tb); TBV = null;
+      toast(ok ? "💶 Ausgabe gespeichert · ⛽ auch im Tankbuch" : "💶 Ausgabe gespeichert · ⛽ Tankbuch wird nachgetragen, sobald Verbindung da ist", 5000);
+    } else toast("💶 Ausgabe gespeichert");
+    history.back(); setTimeout(() => { if (typeof moneySheet === "function" && $("#sheet").classList.contains("open")) moneySheet(); }, 200);
   }
   async function belegShow(moneyId) {
     const m = S.money.find(x => x.id === moneyId); if (!m || !m.bfotos) return;
@@ -1504,7 +1565,7 @@ const ASSIST = (() => {
     asWerk: () => werkSheet(),
     asBeleg: () => belegSheet(), asBlFoto: () => $("#asBlIn").click(), asBlSave: () => belegSave(),
     asBelegOk: a => belegOk(a), asBkSave: () => belegSaveMoney(), asAusBuch: a => belegOk(null, a),
-    asBkCat: (a, b) => { A._bk.cat = a; document.querySelectorAll('[data-act="asBkCat"]').forEach(x => x.classList.toggle("on", x.dataset.a === a)); },
+    asBkCat: (a, b) => { A._bk.cat = a; document.querySelectorAll('[data-act="asBkCat"]').forEach(x => x.classList.toggle("on", x.dataset.a === a)); drawTb(); },
     async asBelegDel(a) { if (!confirm("Diesen Beleg aus der Warteschlange löschen? (Das Foto im Handy wird entfernt.)")) return; await ADB.del("belege", a); mountKasse(); },
     asBelegShow: a => belegShow(a), asAusw: () => auswSheet(), asCsv: () => csvSave(), asRub: () => rubSheet(),
     asRubSave: () => { const l = $("#asRub").value.split("\n").map(s => s.trim()).filter(Boolean); if (!l.length) return; LS.set("rt_cats", l); CATS.splice(0, CATS.length, ...l); toast("💾 Rubriken gespeichert"); history.back(); },
@@ -1564,7 +1625,7 @@ textarea.astext{min-height:160px;font:15px/1.5 system-ui;margin-top:8px}
 #asShow .asshowhint{color:#888;font-size:12px;text-align:center;padding:8px 12px 20px}`;
   document.head.appendChild(css);
 
-  window.addEventListener("online", () => setTimeout(() => belegQueue(), 3000)); // Belege auslesen, sobald wieder Netz da ist
-  setTimeout(() => { if (S.trip && navigator.onLine) belegQueue(); }, 8000);
+  window.addEventListener("online", () => setTimeout(() => { belegQueue(); tbFlush(); }, 3000)); // Belege auslesen und Tankungen nachschicken, sobald wieder Netz da ist
+  setTimeout(() => { if (S.trip && navigator.onLine) { belegQueue(); if (SRV) tbFlush(); } }, 8000);
   return { kasseHTML, mountKasse, entwurfHTML, mountEntwurf, withProg, planHTML, mountPlan, dayHTML, fillArrivals, tageHTML, mountTage, mehrHTML, mountMehr, buchHTML, mountBuch, routeHTML, mountRoute, ACT: ACTS };
 })();
