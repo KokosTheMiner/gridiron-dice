@@ -420,7 +420,7 @@ const ASSIST = (() => {
     const f = fz(); const d = $("#asTD").value, n = +$("#asTN").value || 1, u = $("#asTU").value, pers = +$("#asTP").value || f.personen;
     const btn = document.querySelector('[data-act="asTextGo"]'); if (btn) { btn.disabled = true; btn.textContent = "⏳ Text wird geschrieben …"; }
     try {
-      const r = await withProg("✉️ Buchungstext", "Die KI schreibt den Text (Landessprache + Deutsch) …", () => call("text", { spot: p.spot, ankunft: d, naechte: n, uhrzeit: u, personen: pers, namen: f.namen, strom: f.strom !== "nein", fahrzeug: { art: f.art, laenge: f.laenge ? Math.round(+f.laenge * 100) / 100 : null, hoehe: f.hoehe ? Math.round(+f.hoehe * 100) / 100 : null, kennzeichen: f.kennzeichen } }), 15, "dauert meist 5 bis 15 Sekunden");
+      const r = await withProg("✉️ Buchungstext", "Die KI schreibt den Text (Landessprache + Deutsch) …", () => call("text", { spot: p.spot, ankunft: d, naechte: n, uhrzeit: u, personen: pers, namen: pers === 1 && me && me.name ? [me.name, (String(f.namen || "").trim().split(/s+/).pop() || "")].filter((x, i, a) => x && (i === 0 || !a[0].includes(x))).join(" ") : f.namen, strom: f.strom !== "nein", fahrzeug: { art: f.art, laenge: f.laenge ? Math.round(+f.laenge * 100) / 100 : null, hoehe: f.hoehe ? Math.round(+f.hoehe * 100) / 100 : null, kennzeichen: f.kennzeichen } }), 15, "dauert meist 5 bis 15 Sekunden");
       p.d = d; p.nights = n; p.bt = { normal: r.normal, spaet: r.spaet, sprache: r.sprache, ausnahme: r.ausnahme, at: Date.now(), uhrzeit: u };
       await put("plan", p);
       if (r.cached) toast("Aus dem Zwischenspeicher – keine neuen Kosten");

@@ -516,7 +516,7 @@ async function bookingText(b, trip) {
 2. "spaet": dieselbe Anfrage, aber für späte Ankunft: frage nach Self-Check-in oder einer späten Anreise-Möglichkeit${input.rezeption_bis ? ` (Rezeption laut Webseite bis ${input.rezeption_bis})` : ""}.
 ${ausnahme ? `Wichtig: Der Platz verlangt laut Webseite eine längere Vorlaufzeit ("${input.vorlauf}"), bis zur Ankunft sind es nur ${daysUntil} Tag(e). Frage deshalb in beiden Texten ausdrücklich, ob ausnahmsweise trotzdem ein freier Platz für diesen Tag möglich ist.` : ""}
 Nichts erfinden: keine Preise, keine Wünsche oder Angaben, die unten nicht stehen. Fehlende Angaben einfach weglassen. Unterschreibe mit den Namen, falls angegeben.
-Immer in der Wir-Form schreiben (wir reisen zu zweit bzw. mit der angegebenen Personenzahl). Höflich ANFRAGEN, ob ein Platz frei ist – nicht so formulieren, als wäre schon verbindlich gebucht.
+Bei personen = 1 in der Ich-Form schreiben (ich reise allein), sonst immer in der Wir-Form. Höflich ANFRAGEN, ob ein Platz frei ist – nicht so formulieren, als wäre schon verbindlich gebucht.
 Zu jedem Text: "betreff" (kurz, in der Landessprache), "text" (in der Landessprache), "deutsch" (sinngemäße deutsche Übersetzung).
 Angaben: ${JSON.stringify(input)}`;
   const r = await ki({ kind: "text", trip, model: MODEL_SMALL, effort: "low", maxTokens: 4000, user,
