@@ -852,6 +852,99 @@ async function bewertung(b, trip) {
   cachePut(key, out); return { ...out, usd: res.usd };
 }
 
+/* ---------- Reisepaket: Sehenswürdigkeiten, Supermärkte, Werkstätten einer Region vorab laden (offline nutzbar, ohne KI) ---------- */
+// Quellen: OpenStreetMap (ODbL) über Overpass, Kurzbeschreibungen aus Wikipedia (CC BY-SA), Bekanntheit aus Wikidata
+const PAKET_DIR = path.join(DIR, "pakete");
+// nach einem Neustart des Heimservers: abgebrochene Pakete als Fehler markieren
+const ASSIST_GELADEN = Date.now();
+// geplante Pakete (nachts) starten – immer nur eines gleichzeitig
+setInterval(() => { try { const l = paketList(); if (l.some(m => m.status === "laeuft")) return; const m = l.filter(m => m.status === "geplant" && m.startAt <= Date.now()).sort((a, b) => a.startAt - b.startAt)[0]; if (!m) return; paketSet(m.id, { status: "laeuft", phase: "wird gestartet …", at: Date.now() }); log("Reisepaket (nachts) startet", m.name); paketBauen(m.id, m.job).catch(e => { log("Reisepaket Fehler", e.message); paketSet(m.id, { status: "fehler", phase: e.message }); }); } catch (e) {} }, 5 * 60e3);
+setTimeout(() => { try { for (const f of fs.readdirSync(PAKET_DIR).filter(f => f.endsWith(".meta.json"))) { const m = readJsonFile(path.join(PAKET_DIR, f), null); if (m && m.status === "laeuft" && m.at < ASSIST_GELADEN) writeJson(path.join(PAKET_DIR, f), { ...m, status: "fehler", phase: "Abgebrochen (Heimserver wurde neu gestartet) – bitte nochmal starten." }); } } catch (e) {} }, 100);
+const paketMeta = id => path.join(PAKET_DIR, id + ".meta.json"), paketFile = id => path.join(PAKET_DIR, id + ".json");
+function paketList() { try { return fs.readdirSync(PAKET_DIR).filter(f => f.endsWith(".meta.json")).map(f => readJsonFile(path.join(PAKET_DIR, f), null)).filter(Boolean).sort((a, b) => b.at - a.at); } catch (e) { return []; } }
+function paketSet(id, patch) { const m = Object.assign(readJsonFile(paketMeta(id), {}), patch); writeJson(paketMeta(id), m); return m; }
+// Overpass für große Gebiete: lange Zeitgrenze, geduldig wiederholen (läuft im Hintergrund)
+// Bei Überlast bittet Overpass um Wiederholung mit wachsenden Pausen (1, 2, 4, 8, 15 Min …) – insgesamt bis zu 3 Stunden
+async function overpassBig(q, step, maxMin = 180) {
+  const t0 = Date.now(); let wait = 60;
+  for (let round = 1; ; round++) {
+    for (const ep of OVERPASS) {
+      try {
+        const r = await fetch(ep, { method: "POST", headers: { "User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded" }, body: "data=" + encodeURIComponent(q), signal: AbortSignal.timeout(240000) });
+        if (r.ok) { const j = await r.json(); if (j.remark && /runtime error|timed out|out of memory/i.test(j.remark)) throw new Error(j.remark.slice(0, 120)); return j.elements || []; }
+        log("overpass gross", ep, r.status);
+      } catch (e) { log("overpass gross", ep, e.message); }
+    }
+    if (Date.now() - t0 + wait * 1000 > maxMin * 60e3) break;
+    step && step(`OpenStreetMap ist ausgelastet – neuer Versuch in ${Math.round(wait / 60)} Min (Versuch ${round}) …`);
+    await new Promise(r => setTimeout(r, wait * 1000)); wait = Math.min(wait * 2, 900);
+  }
+  throw new Error("OpenStreetMap war zu lange ausgelastet – bitte später (am besten nachts) nochmal starten.");
+}
+const pause = ms => new Promise(r => setTimeout(r, ms));
+async function wmFetch(u) { const r = await fetch(u, { headers: { "User-Agent": UA + " (privat, Reisetagebuch)" }, signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error("Wikimedia " + r.status); return r.json(); }
+async function paketBauen(id, b) {
+  const step = t => paketSet(id, { phase: t });
+  const sel = b.area ? `(area.a)` : `(around:${Math.round(b.radius)},${(+b.center.lat).toFixed(5)},${(+b.center.lon).toFixed(5)})`;
+  const head = `[out:json][timeout:300][maxsize:1073741824];${b.area ? `area(id:${3600000000 + Math.round(b.area)})->.a;` : ""}`;
+  step("Sehenswürdigkeiten werden bei OpenStreetMap geholt …");
+  const sights = await overpassBig(`${head}(
+nwr${sel}["tourism"~"^(attraction|museum|viewpoint|gallery|zoo|aquarium|theme_park)$"]["name"];
+nwr${sel}["historic"~"^(castle|palace|manor|fort|ruins|monastery|abbey|archaeological_site)$"]["name"];
+nwr${sel}["historic"~"^(monument|memorial|church|tower)$"]["name"]["wikidata"];
+nwr${sel}["leisure"~"^(park|garden|nature_reserve)$"]["name"]["wikidata"];
+nwr${sel}["amenity"="place_of_worship"]["name"]["wikidata"];
+nwr${sel}["natural"~"^(peak|waterfall|beach|cave_entrance|cliff|bay|arch)$"]["name"]["wikidata"];
+node${sel}["place"~"^(town|village)$"]["name"]["wikidata"];
+);out center tags;`, step);
+  // Supermärkte und Werkstätten sind Zugabe: klappt das nicht, wird das Paket trotzdem mit den Sehenswürdigkeiten gespeichert
+  const fehlt = [];
+  step(`${sights.length} Sehenswürdigkeiten gefunden – Supermärkte werden geholt …`);
+  let markt = []; try { markt = await overpassBig(`${head}(nwr${sel}["shop"="supermarket"]["name"];);out center tags;`, step, 45); } catch (e) { fehlt.push("Supermärkte"); }
+  step("Werkstätten werden geholt …");
+  let werk = []; try { werk = await overpassBig(`${head}(nwr${sel}["shop"="car_repair"];nwr${sel}["craft"="car_repair"];nwr${sel}["shop"="truck_repair"];);out center tags;`, step, 45); } catch (e) { fehlt.push("Werkstätten"); }
+  // Sehenswürdigkeiten aufbereiten (doppelte Namen am selben Ort zusammenfassen)
+  const seen = new Set(), items = [];
+  for (const e of sights) {
+    const t = e.tags || {}, p = elPos(e); if (!p || !t.name) continue;
+    const key = normName(t.name) + Math.round(p.lat * 200) + Math.round(p.lon * 200); if (seen.has(key)) continue; seen.add(key);
+    items.push({ i: "osm:" + e.type[0] + e.id, n: t["name:de"] || t.name, no: t.name, k: katOf(t), la: +p.lat.toFixed(5), lo: +p.lon.toFixed(5), w: webOf(t) || undefined, oh: t.opening_hours || undefined, fee: t.fee || undefined, wd: t.wikidata || undefined, wp: t.wikipedia || undefined, ort: t["addr:city"] || t["addr:place"] || undefined, p: 0 });
+  }
+  // Wikidata: Bekanntheit (Zahl der Wikipedia-Sprachen) und deutscher/englischer Artikel
+  const wds = [...new Set(items.map(x => x.wd).filter(q => /^Q\d+$/.test(q || "")))].slice(0, 6000), wdInfo = {};
+  for (let i = 0; i < wds.length; i += 50) {
+    step(`Wikidata: ${Math.min(i + 50, wds.length)} von ${wds.length} …`);
+    try { const j = await wmFetch(`https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=sitelinks&ids=${wds.slice(i, i + 50).join("|")}`);
+      for (const [q, e] of Object.entries(j.entities || {})) { const sl = e.sitelinks || {}; wdInfo[q] = { p: Object.keys(sl).length, de: sl.dewiki && sl.dewiki.title, en: sl.enwiki && sl.enwiki.title }; } } catch (e) { log("paket wikidata", e.message); }
+    await pause(150);
+  }
+  for (const x of items) { const w = wdInfo[x.wd]; if (w) { x.p = w.p; if (w.de) x.wp = "de:" + w.de; else if (w.en && !x.wp) x.wp = "en:" + w.en; } }
+  // Wikipedia-Kurzbeschreibung (erste Sätze), deutsch bevorzugt – die bekanntesten zuerst
+  for (const lang of ["de", "en"]) {
+    const list = items.filter(x => x.wp && x.wp.startsWith(lang + ":") && !x.tx).sort((a, b) => b.p - a.p).slice(0, 3000);
+    for (let i = 0; i < list.length; i += 20) {
+      step(`Wikipedia (${lang}): ${Math.min(i + 20, list.length)} von ${list.length} Kurzbeschreibungen …`);
+      const part = list.slice(i, i + 20), byTitle = new Map(part.map(x => [x.wp.slice(3), x]));
+      try {
+        const j = await wmFetch(`https://${lang}.wikipedia.org/w/api.php?action=query&format=json&prop=extracts&exintro=1&explaintext=1&exsentences=3&exlimit=20&redirects=1&titles=${encodeURIComponent(part.map(x => x.wp.slice(3)).join("|"))}`);
+        const map = {}; for (const r of (j.query && j.query.redirects) || []) map[r.to] = r.from; for (const r of (j.query && j.query.normalized) || []) map[r.to] = r.from;
+        for (const pg of Object.values((j.query && j.query.pages) || {})) { const x = byTitle.get(pg.title) || byTitle.get(map[pg.title]) || byTitle.get(map[map[pg.title]]); if (x && pg.extract) { x.tx = str(pg.extract.replace(/\s+/g, " ").trim(), 600); x.txl = lang; } }
+      } catch (e) { log("paket wikipedia", e.message); }
+      await pause(150);
+    }
+  }
+  const pt = e => { const p = elPos(e); return p ? { la: +p.lat.toFixed(5), lo: +p.lon.toFixed(5) } : null; };
+  const markts = markt.map(e => { const t = e.tags || {}, p = pt(e); return p && { n: t.name, m: t.brand || undefined, oh: t.opening_hours || undefined, ...p }; }).filter(Boolean);
+  const werks = werk.map(e => { const t = e.tags || {}, p = pt(e); if (!p) return null; const text = [t.name, t.brand, t.operator, Object.keys(t).filter(k => /^service:vehicle:/.test(k) && t[k] === "yes").join(" ")].join(" ");
+    return { n: t.name || "Werkstatt ohne Namen", oh: t.opening_hours || undefined, tel: t.phone || t["contact:phone"] || undefined, w: webOf(t) || undefined, ford: /ford|transit/i.test(text) || undefined, lkw: (t.shop === "truck_repair" || /truck|lkw|transporter|van/i.test(text)) || undefined, ...p }; }).filter(Boolean);
+  const la = items.map(x => x.la).concat(markts.map(x => x.la)), lo = items.map(x => x.lo).concat(markts.map(x => x.lo));
+  const data = { id, name: b.name, at: Date.now(), abruf: ymd(), bbox: la.length ? [Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)] : null, quelle: "OpenStreetMap-Mitwirkende (ODbL), Wikipedia (CC BY-SA), Wikidata", items, markt: markts, werk: werks };
+  writeJson(paketFile(id), data);
+  const size = fs.statSync(paketFile(id)).size;
+  paketSet(id, { status: "fertig", phase: fehlt.length ? `${fehlt.join(" und ")} nicht geholt (OpenStreetMap ausgelastet) – mit „Neu holen“ nachholen.` : "", fehlt, fertig: Date.now(), abruf: data.abruf, bbox: data.bbox, counts: { sights: items.length, texte: items.filter(x => x.tx).length, markt: markts.length, werk: werks.length }, size });
+  log("Reisepaket fertig", b.name, items.length, "Ziele", Math.round(size / 1024) + " KB");
+}
+
 // generischer Auftrag (Job) mit Doppel-Schutz, wie bei den Vorschlägen
 function startJob(tid, jid, fn) {
   let j = JOBS.get(jid);
@@ -920,6 +1013,32 @@ async function handle(req, res, url, p, h) {
       if (!cacheGet(key) && ST.cfg.test && !b.ok && kiReady() && dayRec().n < ST.cfg.limit) return h.json(res, 200, { confirm: true, est: estimate("bewertung"), n: dayRec().n, limit: ST.cfg.limit });
       const jid = tid + "_" + key; startJob(tid, jid, jj => { b._job = jj; return bewertung(b, tid); });
       return h.json(res, 200, { job: jid });
+    }
+    // Reisepakete (für alle Reisen gemeinsam, keine KI-Kosten)
+    if (p[0] === "pakete" && M === "GET") return h.json(res, 200, paketList());
+    if (p[0] === "paket") {
+      const id = q.get("id") || "";
+      if (M === "POST") {
+        const b = await h.readJson(req) || {}, name = str(b.name, 80);
+        if (!name || (!b.area && !(b.center && isFinite(+b.center.lat) && isFinite(+b.center.lon)))) return h.json(res, 400, { error: "Region fehlt" });
+        if (!b.area) b.radius = Math.max(5000, Math.min(200000, +b.radius || 50000));
+        if (!b.nachts && paketList().some(m => m.status === "laeuft")) return h.json(res, 409, { error: "Es wird gerade schon ein Reisepaket gebaut – bitte warten, bis es fertig ist." });
+        const nid = (b.id && /^[a-z0-9]{6,20}$/.test(b.id)) ? b.id : crypto.randomBytes(5).toString("hex"); // gleiche Kennung = Paket aktualisieren
+        fs.mkdirSync(PAKET_DIR, { recursive: true });
+        const region = { area: b.area ? Math.round(b.area) : null, center: b.center || null, radius: b.area ? null : b.radius };
+        if (b.nachts) { // um 02:30 starten, wenn OpenStreetMap weniger ausgelastet ist
+          const [hh, mm] = /^\d{1,2}:\d\d$/.test(b.uhrzeit || "") ? b.uhrzeit.split(":").map(Number) : [2, 30];
+          const t = new Date(); t.setHours(Math.min(23, hh), Math.min(59, mm), 0, 0); if (t <= new Date()) t.setDate(t.getDate() + 1);
+          paketSet(nid, { id: nid, name, at: Date.now(), status: "geplant", startAt: t.getTime(), phase: `startet ${t.toLocaleString("de-AT", { weekday: "short", hour: "2-digit", minute: "2-digit" })}`, region, job: { name, area: region.area, center: region.center, radius: region.radius } });
+          return h.json(res, 200, { id: nid, geplant: t.getTime() });
+        }
+        paketSet(nid, { id: nid, name, at: Date.now(), status: "laeuft", phase: "wird gestartet …", region });
+        paketBauen(nid, b).catch(e => { log("Reisepaket Fehler", e.message); paketSet(nid, { status: "fehler", phase: e.message }); });
+        return h.json(res, 200, { id: nid });
+      }
+      if (!/^[a-z0-9]{6,20}$/.test(id)) return h.json(res, 400, { error: "Paket fehlt" });
+      if (M === "GET") { const f = paketFile(id); if (!fs.existsSync(f)) return h.json(res, 404, { error: "Paket nicht gefunden" }); res.writeHead(200, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Content-Length": fs.statSync(f).size }); return fs.createReadStream(f).pipe(res); }
+      if (M === "DELETE") { for (const f of [paketFile(id), paketMeta(id)]) try { fs.unlinkSync(f); } catch (e) {} return h.json(res, 200, { ok: true }); }
     }
     if (p[0] === "laender") {
       if (M === "GET") return h.json(res, 200, landAll());
@@ -1017,4 +1136,4 @@ async function handle(req, res, url, p, h) {
   }
 }
 
-module.exports = { handle, flush, _test: { korridor, routeCheck, landBuild, fzGet, belegLesen, entwurf, BELEG_DIR } };
+module.exports = { handle, flush, _test: { korridor, routeCheck, landBuild, fzGet, belegLesen, entwurf, BELEG_DIR, paketBauen, paketSet, PAKET_DIR } };
