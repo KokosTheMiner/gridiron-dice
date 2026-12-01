@@ -627,7 +627,7 @@ async function routeCheck(b) {
   try {
     let els = null;
     try { els = await engstellenLokal(line); if (els) out.osmLokal = els.quelle; } catch (e) { log("Engstellen lokal", e.message); }
-    if (!els) els = await overpass(`[out:json][timeout:40];(way(around:12,${thin})["maxheight"];node(around:12,${thin})["maxheight"];way(around:12,${thin})["maxwidth"];way(around:12,${thin})["maxweight"];node(around:12,${thin})["highway"="passing_place"];way(around:8,${thin})["lanes"="1"]["highway"~"^(primary|secondary|tertiary|unclassified)$"];);out center tags 400;`);
+    if (!els) els = await overpass(`[out:json][timeout:40];(way(around:12,${thin})["maxheight"];node(around:12,${thin})["maxheight"];way(around:12,${thin})["maxwidth"];way(around:12,${thin})["maxweight"];node(around:12,${thin})["highway"="passing_place"];way(around:8,${thin})["lanes"="1"]["highway"~"^(primary|secondary|tertiary|unclassified)$"]["oneway"!~"^(yes|-1|1)$"]["junction"!="roundabout"];);out center tags 400;`);
     const fz = b.fz || {}, limits = [];
     for (const e of els) {
       const t = e.tags || {}, p = elPos(e);
@@ -640,7 +640,7 @@ async function routeCheck(b) {
     const rank = { "passt nicht": 0, knapp: 1, unbekannt: 2, passt: 3 };
     out.grenzen = limits.sort((a, b) => rank[a.status] - rank[b.status]).slice(0, 12);
     out.ausweichstellen = els.filter(e => e.tags && e.tags.highway === "passing_place").length;
-    out.einspurig = els.filter(e => e.tags && e.tags.lanes === "1").length;
+    out.einspurig = els.filter(e => e.tags && e.tags.lanes === "1" && !/^(yes|-1|1|true)$/.test(e.tags.oneway || "") && /^(primary|secondary|tertiary|unclassified)$/.test(e.tags.highway || "")).length;
     out.osmOk = true;
   } catch (e) { out.osmOk = false; }
   return out;
@@ -971,12 +971,12 @@ async function engstellenListe(pbf) {
   try {
     await sh("osmium", ["tags-filter", pbf, "nw/maxheight", "w/maxwidth", "w/maxweight", "n/highway=passing_place", "w/lanes=1", "-o", path.join(w, "f.pbf"), "--overwrite"]);
     await sh("osmium", ["export", path.join(w, "f.pbf"), "-f", "geojsonseq", "-a", "type", "-x", "print_record_separator=false", "-o", path.join(w, "f.geojsonseq"), "--overwrite"]);
-    const l = [], KEEP = ["maxheight", "maxwidth", "maxweight", "highway", "lanes", "name", "ref"];
+    const l = [], KEEP = ["maxheight", "maxwidth", "maxweight", "highway", "lanes", "name", "ref", "oneway"];
     const rl = require("readline").createInterface({ input: fs.createReadStream(path.join(w, "f.geojsonseq")), crlfDelay: Infinity });
     for await (const line of rl) {
       if (!line.trim()) continue; let ft; try { ft = JSON.parse(line); } catch (e) { continue; }
       const pr = ft.properties || {}, g = ft.geometry; if (!g) continue;
-      if (pr.lanes === "1" && !pr.maxheight && !pr.maxwidth && !pr.maxweight && !/^(primary|secondary|tertiary|unclassified)$/.test(pr.highway || "")) continue;
+      if (pr.lanes === "1" && !pr.maxheight && !pr.maxwidth && !pr.maxweight && (/^(yes|-1|1|true)$/.test(pr.oneway || "") || pr.junction === "roundabout" || !/^(primary|secondary|tertiary|unclassified)$/.test(pr.highway || ""))) continue; // Einbahnstraßen haben natürlich nur eine Spur
       const t = {}; for (const k of KEEP) if (pr[k] != null) t[k] = pr[k];
       const c = g.type === "Point" ? [g.coordinates] : g.type === "LineString" ? g.coordinates : g.type === "Polygon" ? g.coordinates[0] : g.type === "MultiLineString" ? g.coordinates.flat() : g.type === "MultiPolygon" ? g.coordinates.flatMap(p => p[0]) : [];
       if (c.length) l.push({ y: pr["@type"] || (g.type === "Point" ? "node" : "way"), t, c: c.map(([lo, la]) => [+lo.toFixed(5), +la.toFixed(5)]) });
