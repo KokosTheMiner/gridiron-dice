@@ -433,7 +433,9 @@ const ASSIST = (() => {
       <div class="row" style="margin-top:8px"><div class="grow"><label style="margin:0 0 4px">Ankunftstag</label><select id="asTD">${dayOptions(p.d)}</select></div><div><label style="margin:0 0 4px">Nächte</label><input id="asTN" type="number" min="1" max="30" value="${p.nights || 1}" style="width:80px"></div></div>
       <div class="row"><div class="grow"><label style="margin:8px 0 4px">Ankunft ca.</label><input id="asTU" type="time" style="width:150px;min-height:46px" value="${esc((bt && bt.uhrzeit) || est || "")}"></div><div><label style="margin:8px 0 4px">Personen</label><input id="asTP" type="number" min="1" max="9" value="${f.personen}" style="width:80px"></div></div>
       <div class="mut small" style="margin-top:6px">Fahrzeug: ${esc(f.art)}${f.laenge ? ", " + m2(f.laenge) + " m lang" : ""}${f.hoehe ? ", " + m2(f.hoehe) + " m hoch" : ""}${f.kennzeichen ? ", " + esc(f.kennzeichen) : ""} – ändern unter Mehr → Reiseassistent → Fahrzeugprofil.</div>
-      <button class="btn big" style="margin-top:12px" data-act="asTextGo" data-a="${p.id}">✍️ ${bt ? "Neu erstellen" : "Text erstellen"} (KI)</button>
+      <button class="btn big" style="margin-top:12px" data-act="asTextGo" data-a="${p.id}">✍️ ${bt && !bt.vorlage ? "Neu erstellen" : "Text erstellen"} (KI, Landessprache)</button>
+      <div class="row" style="margin-top:8px"><button class="btn sec grow" data-act="asTextDe" data-a="${p.id}">📝 Standardtext Deutsch</button><button class="btn sec grow" data-act="asTextEn" data-a="${p.id}">📝 Standardtext Englisch</button></div>
+      <div class="mut small" style="margin-top:4px">Standardtext: fester Text mit deinen Angaben – sofort, kostenlos, auch ohne Netz.</div>
       <div class="mut small" style="margin-top:6px">Die App schickt nichts selbst ab. Du kopierst den Text oder öffnest E-Mail/WhatsApp/SMS und sendest ihn selbst.</div></div>
       ${tab === "spaet" ? variant("spaet", "🌙 Späte Ankunft") + variant("normal", "Normale Anfrage") : variant("normal", "Normale Anfrage") + variant("spaet", "🌙 Späte Ankunft")}
       ${bt && bt.ausnahme ? `<div class="card note small">⚠️ Die Vorlaufzeit ist länger als die Zeit bis zur Ankunft – der Text fragt deshalb ausdrücklich nach einer Ausnahme.</div>` : ""}`);
@@ -451,6 +453,40 @@ const ASSIST = (() => {
     } catch (e) { toast(e.message, 6000); if (btn) { btn.disabled = false; btn.textContent = "✍️ Text erstellen (KI)"; } }
   }
 
+  // Standardtext ohne KI (sofort, kostenlos, auch offline): Deutsch oder Englisch, nur mit deinen Angaben gefüllt
+  async function textVorlage(planId, lang) {
+    const p = S.plan.find(x => x.id === planId); if (!p) return;
+    const f = fz(), d = $("#asTD").value, n = Math.max(1, +$("#asTN").value || 1), u = $("#asTU").value, pers = Math.max(1, +$("#asTP").value || +f.personen || 2), allein = pers === 1;
+    const sur = String(f.namen || "").trim().split(/\s+/).pop() || "", namen = allein && me && me.name ? [me.name, sur].filter((x, i, a) => x && (i === 0 || !a[0].includes(x))).join(" ") : (f.namen || (me && me.name) || "");
+    const strom = f.strom !== "nein", dt = dayDate(d), m = x => x ? String(Math.round(+x * 100) / 100).replace(".", lang === "de" ? "," : ".") : "";
+    const datum = lang === "de" ? dt.toLocaleDateString("de-AT", { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : dt.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    const fzg = lang === "de" ? [`einem ${f.art || "Campervan"}`, f.laenge && `${m(f.laenge)} m lang`, f.hoehe && `${m(f.hoehe)} m hoch`, f.kennzeichen && `Kennzeichen ${f.kennzeichen}`].filter(Boolean).join(", ")
+      : [`a ${f.art || "campervan"}`, f.laenge && `${m(f.laenge)} m long`, f.hoehe && `${m(f.hoehe)} m high`, f.kennzeichen && `registration ${f.kennzeichen}`].filter(Boolean).join(", ");
+    const T = lang === "de" ? {
+      betreff: `Anfrage Stellplatz ${dt.toLocaleDateString("de-AT")}${n > 1 ? ` (${n} Nächte)` : ""}`,
+      anrede: "Guten Tag,", gruss: "Mit freundlichen Grüßen",
+      satz: allein ? `ich möchte gerne anfragen, ob für ${datum} ${n > 1 ? `für ${n} Nächte` : "für eine Nacht"} ein Stellplatz frei ist. Ich reise allein mit ${fzg}.` : `wir möchten gerne anfragen, ob für ${datum} ${n > 1 ? `für ${n} Nächte` : "für eine Nacht"} ein Stellplatz frei ist. Wir sind ${pers} Personen mit ${fzg}.`,
+      strom: strom ? (allein ? " Ich hätte gerne einen Platz mit Stromanschluss." : " Wir hätten gerne einen Platz mit Stromanschluss.") : "",
+      zeit: u ? (allein ? ` Ich komme voraussichtlich gegen ${u} Uhr an.` : ` Wir kommen voraussichtlich gegen ${u} Uhr an.`) : "",
+      frage: allein ? "Könnten Sie mir bitte mitteilen, ob ein Platz frei ist und wie ich buchen kann?" : "Könnten Sie uns bitte mitteilen, ob ein Platz frei ist und wie wir buchen können?",
+      spaet: allein ? "Da ich erst spät am Abend ankomme: Gibt es einen Self-Check-in oder eine Möglichkeit für eine späte Anreise?" : "Da wir erst spät am Abend ankommen: Gibt es einen Self-Check-in oder eine Möglichkeit für eine späte Anreise?",
+      danke: allein ? "Vielen Dank, ich freue mich auf Ihre Antwort." : "Vielen Dank, wir freuen uns auf Ihre Antwort." }
+    : {
+      betreff: `Pitch enquiry ${dt.toLocaleDateString("en-GB")}${n > 1 ? ` (${n} nights)` : ""}`,
+      anrede: "Dear Sir or Madam,", gruss: "Kind regards",
+      satz: allein ? `I would like to enquire whether you have a pitch available on ${datum} for ${n > 1 ? `${n} nights` : "one night"}. I am travelling alone in ${fzg}.` : `We would like to enquire whether you have a pitch available on ${datum} for ${n > 1 ? `${n} nights` : "one night"}. We are ${pers} people travelling in ${fzg}.`,
+      strom: strom ? (allein ? " I would like a pitch with electric hook-up." : " We would like a pitch with electric hook-up.") : "",
+      zeit: u ? (allein ? ` I expect to arrive at around ${u}.` : ` We expect to arrive at around ${u}.`) : "",
+      frage: allein ? "Could you please let me know whether a pitch is available and how I can book?" : "Could you please let us know whether a pitch is available and how we can book?",
+      spaet: allein ? "As I will arrive late in the evening: is self check-in or a late arrival possible?" : "As we will arrive late in the evening: is self check-in or a late arrival possible?",
+      danke: allein ? "Thank you very much, I look forward to hearing from you." : "Thank you very much, we look forward to hearing from you." };
+    const brief = extra => `${T.anrede}\n\n${T.satz}${T.strom}${T.zeit}\n\n${extra ? extra + "\n\n" : ""}${T.frage}\n\n${T.danke}\n\n${T.gruss}\n${namen}`.trim();
+    const normal = { betreff: T.betreff, text: brief(""), deutsch: "" }, spaet = { betreff: T.betreff + (lang === "de" ? " – späte Anreise" : " – late arrival"), text: brief(T.spaet), deutsch: "" };
+    if (lang !== "de") { normal.deutsch = "Standardtext auf Englisch: Anfrage, ob ein Stellplatz frei ist (Datum, Nächte, Personen, Fahrzeug" + (strom ? ", Stromanschluss" : "") + (u ? ", Ankunftszeit" : "") + ") und wie man bucht."; spaet.deutsch = normal.deutsch + " Zusätzlich: Frage nach Self-Check-in bzw. später Anreise."; }
+    else { normal.deutsch = normal.text; spaet.deutsch = spaet.text; }
+    p.d = d; p.nights = n; p.bt = { normal, spaet, sprache: lang, vorlage: true, at: Date.now(), uhrzeit: u };
+    await put("plan", p); toast(lang === "de" ? "📝 Standardtext auf Deutsch erstellt" : "📝 Standardtext auf Englisch erstellt"); textSheet(p.id);
+  }
   /* ---------- Funktion 4: Ankunftswarnung ---------- */
   A.arr = {};
   function lastPos() { const tp = S.track.filter(p => !p.stop && Date.now() - p.t < 3 * 3600e3); return tp.length ? tp[tp.length - 1] : null; }
@@ -1766,7 +1802,7 @@ const ASSIST = (() => {
     asPickGo: (a, b) => pickGo(a, b),
     asText: a => textSheet(a),
     asLate: a => textSheet(a, "spaet"),
-    asTextGo: a => textGo(a),
+    asTextGo: a => textGo(a), asTextDe: a => textVorlage(a, "de"), asTextEn: a => textVorlage(a, "en"),
     async asCopy(a) { const t = $("#asT_" + a); try { await navigator.clipboard.writeText(t.value); toast("📋 Kopiert"); } catch (e) { t.select(); toast("Text markiert – jetzt kopieren"); } },
     asFrei: () => freiSheet(),
     // Stufe 2
