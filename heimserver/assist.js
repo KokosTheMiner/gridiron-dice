@@ -1139,6 +1139,34 @@ node${sel}["place"~"^(town|village)$"]["name"]["wikidata"];
   const size = fs.statSync(paketFile(id)).size;
   paketSet(id, { status: "fertig", phase: fehlt.length ? `${fehlt.join(" und ")} nicht geholt (OpenStreetMap ausgelastet) – mit „Neu holen“ nachholen.` : "", fehlt, fertig: Date.now(), abruf: data.abruf, bbox: data.bbox, counts: { sights: items.length, texte: items.filter(x => x.tx).length, markt: markts.length, werk: werks.length }, size });
   log("Reisepaket fertig", b.name, items.length, "Ziele", Math.round(size / 1024) + " KB");
+  try { paketSet(id, { grenze: await grenzeVon(b) }); } catch (e) { log("Paket-Grenze", e.message); }
+}
+// Umriss eines Pakets für die Übersichtskarte (vereinfacht, Leaflet-Reihenfolge [lat, lon], nur äußere Ringe)
+async function grenzeVon(reg) {
+  const kurz = ring => { const st = Math.max(1, Math.ceil(ring.length / 250)); return ring.filter((_, i) => i % st === 0 || i === ring.length - 1).map(([lo, la]) => [+la.toFixed(3), +lo.toFixed(3)]); };
+  if (reg.area) {
+    const wait = lastNomi + 1100 - Date.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait)); lastNomi = Date.now();
+    const r = await fetch(`https://nominatim.openstreetmap.org/lookup?osm_ids=R${Math.round(reg.area)}&format=json&polygon_geojson=1&polygon_threshold=0.01`, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(60000) });
+    const g = ((await r.json())[0] || {}).geojson; if (!g || !/Polygon/.test(g.type)) return null;
+    return (g.type === "Polygon" ? [g.coordinates] : g.coordinates).map(p => kurz(p[0])).filter(r => r.length > 3);
+  }
+  if (reg.center && reg.radius) { const c = reg.center, ring = [];
+    for (let i = 0; i <= 48; i++) { const a = i / 48 * 2 * Math.PI; ring.push([+(+c.lat + reg.radius * Math.cos(a) / 110540).toFixed(3), +(+c.lon + reg.radius * Math.sin(a) / (111320 * Math.cos(c.lat * Math.PI / 180))).toFixed(3)]); }
+    return [ring]; }
+  return null;
+}
+// Übersicht: alle Pakete mit Umriss und Stand + die Kartendateien am Heimserver
+async function paketKarte() {
+  const pakete = [];
+  for (const m of paketList()) {
+    if (m.grenze === undefined && m.region) { try { m.grenze = await grenzeVon(m.region); paketSet(m.id, { grenze: m.grenze }); } catch (e) { m.grenze = null; } }
+    pakete.push({ id: m.id, name: m.name, status: m.status, abruf: m.abruf, fertig: m.fertig, counts: m.counts, bbox: m.bbox, grenze: m.grenze || null, phase: m.status === "geplant" ? m.phase : undefined });
+  }
+  let dateien = [];
+  try { const idx = await geofabrikIndex().catch(() => ({ features: [] }));
+    dateien = fs.readdirSync(OSM_DIR).filter(n => n.endsWith(".osm.pbf")).map(n => { const s = fs.statSync(path.join(OSM_DIR, n)), id = n.replace(/\.osm\.pbf$/, ""), ft = (idx.features || []).find(f => f.properties && f.properties.id.replace(/[^a-z0-9-]/gi, "_") === id);
+      return { name: ft ? ft.properties.name : id, datum: s.mtimeMs, mb: Math.round(s.size / 1048576) }; }); } catch (e) {}
+  return { pakete, dateien };
 }
 
 // generischer Auftrag (Job) mit Doppel-Schutz, wie bei den Vorschlägen
@@ -1220,7 +1248,8 @@ async function handle(req, res, url, p, h) {
       return h.json(res, 200, { job: jid });
     }
     // Reisepakete (für alle Reisen gemeinsam, keine KI-Kosten)
-    if (p[0] === "pakete" && M === "GET") return h.json(res, 200, paketList());
+    if (p[0] === "pakete" && M === "GET") return h.json(res, 200, paketList().map(({ grenze, ...m }) => m));
+    if (p[0] === "paketkarte" && M === "GET") return h.json(res, 200, await paketKarte());
     if (p[0] === "paket") {
       const id = q.get("id") || "";
       if (M === "POST" && q.get("nur") === "texte") { // nur Wikipedia-Texte nachholen

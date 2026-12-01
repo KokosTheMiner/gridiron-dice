@@ -1614,13 +1614,39 @@ const ASSIST = (() => {
         <div class="row" style="margin-top:8px">${m.status === "fertig" && list ? `<button class="btn sm ${h && aktuell ? "sec" : ""}" data-act="asPaketLaden" data-a="${m.id}">${h && aktuell ? "⬇️ Nochmal laden" : "⬇️ Aufs Handy laden"}</button>` : ""}${list && m.status === "fertig" && m.counts && m.counts.texte < m.counts.sights * 0.25 ? `<button class="btn sm sec" data-act="asPkTexte" data-a="${m.id}">📝 Texte nachholen</button>` : ""}${list && m.region && m.status !== "laeuft" ? `<button class="btn sm sec" data-act="asPaketNeu" data-a="${m.id}">🔄 Neu holen</button>` : ""}${h ? `<button class="btn sm sec" data-act="asPaketWeg" data-a="${m.id}">Vom Handy</button>` : ""}${list ? `<button class="x" data-act="asPaketDel" data-a="${m.id}">✕</button>` : ""}</div></div>`;
     }).join("");
     openSheet("📦 Reisepakete (offline)", `<div class="card note small">Ein Reisepaket holt für eine Region alle Sehenswürdigkeiten (mit Wikipedia-Kurzinfo), Supermärkte und Werkstätten aus OpenStreetMap – <b>ohne KI, kostenlos</b>. Danach liefern „Vorschläge“ sofort Ergebnisse, auch ohne Netz. Am besten etwa eine Woche vor der Reise holen (Öffnungszeiten ändern sich).</div>
-      ${list === null ? '<div class="card note small">⚠️ Heimserver nicht erreichbar – du siehst die Pakete am Handy.</div>' : ""}
+      ${list === null ? '<div class="card note small">⚠️ Heimserver nicht erreichbar – du siehst die Pakete am Handy.</div>' : list.length ? `<button class="btn big sec" style="margin-bottom:10px" data-act="asPkKarte">🗺️ Übersichtskarte: welche Gebiete, wie alt</button>` : ""}
       ${rows || '<div class="card mut">Noch kein Reisepaket.</div>'}
       ${list ? `<div class="card"><h3 style="font-size:16px">＋ Neues Reisepaket</h3><div class="mut small">Region, Bundesland, Land (z. B. „Schottland“, „Rheinland-Pfalz“) – oder ein Ort mit Umkreis (z. B. „Bernkastel-Kues“).</div>
         <div class="row" style="margin-top:8px"><input class="grow" id="asPkQ" placeholder="z. B. Schottland"><button class="btn sm" data-act="asPkFind">Suchen</button></div>
         <div class="row" style="align-items:center;margin-top:8px"><label class="ck grow" style="margin:0"><input type="checkbox" class="check" id="asPkNacht" checked> 🌙 Nachts holen um</label><input type="time" id="asPkZeit" value="${esc(LS.get("rt_as_pkzeit", "02:30"))}" style="width:120px;min-height:46px"></div>
         <div class="mut small">Nachts ist OpenStreetMap weniger ausgelastet (empfohlen). Ist die Uhrzeit heute schon vorbei, startet es morgen um diese Zeit.</div><div id="asPkR" class="list"></div></div>` : ""}
       <div class="mut small">Daten: © OpenStreetMap-Mitwirkende (ODbL), Wikipedia (CC BY-SA), Wikidata.</div>`);
+  }
+  // Übersichtskarte aller Pakete: Umriss eingefärbt nach Alter + Liste mit Datum + Kartendateien am Heimserver
+  async function paketKarteSheet() {
+    let r; try { r = await withProg("🗺️ Übersichtskarte", "Gebiete werden vom Heimserver geladen …", () => call("paketkarte"), 20, "beim ersten Mal ein paar Sekunden"); } catch (e) { toast(e.message, 5000); return; }
+    const handy = await paketeHandy(), tage = m => { const t = m.fertig || (m.abruf ? new Date(m.abruf + "T12:00").getTime() : null); return t ? Math.floor((Date.now() - t) / 864e5) : null; };
+    const farbe = n => n == null ? "#888" : n <= 30 ? "#2e8b57" : n <= 180 ? "#d4a017" : "#c0392b";
+    const alt = n => n == null ? "" : n === 0 ? "heute" : n === 1 ? "gestern" : n < 60 ? `vor ${n} Tagen` : n < 730 ? `vor ${Math.round(n / 30)} Monaten` : `vor ${Math.round(n / 365)} Jahren`;
+    const ps = r.pakete.slice().sort((a, b) => a.name.localeCompare(b.name, "de"));
+    openSheet("🗺️ Reisepakete – Übersicht", `<div id="asPkMap" style="height:380px;border-radius:12px"></div>
+      <div class="row small" style="gap:12px;margin:8px 0 12px;flex-wrap:wrap"><span><b style="color:#2e8b57">■</b> bis 1 Monat alt</span><span><b style="color:#d4a017">■</b> bis 6 Monate</span><span><b style="color:#c0392b">■</b> älter – vor der Reise „Neu holen“</span><span><b style="color:#888">■</b> noch nicht gebaut</span></div>
+      <div class="list">${ps.map(m => { const n = m.status === "fertig" ? tage(m) : null, h = handy.find(p => p.id === m.id);
+        return `<div class="it"><b style="color:${farbe(n)};font-size:20px">■</b><div class="grow"><b>${esc(m.name)}</b><div class="mut small">${m.status === "fertig" ? `Stand ${fmtDate(m.abruf)} · ${alt(n)} · ${num((m.counts || {}).sights || 0)} Ziele${h ? (h.abruf === m.abruf ? " · ✓ am Handy" : " · am Handy älterer Stand") : " · nicht am Handy"}` : m.status === "geplant" ? "🌙 " + esc(m.phase || "wird nachts geholt") : m.status === "laeuft" ? "⏳ wird gerade gebaut" : "⚠️ Fehler beim Bauen"}</div></div></div>`; }).join("")}</div>
+      ${r.dateien && r.dateien.length ? `<div class="card small" style="margin-top:12px"><b>Kartendateien am Heimserver</b> (Geofabrik, für Pakete und Routenprüfung)${r.dateien.map(f => `<div>🗂️ ${esc(f.name)} · ${num(f.mb)} MB · geladen ${fmtDate(ymd(new Date(f.datum)))} (${alt(Math.floor((Date.now() - f.datum) / 864e5))})</div>`).join("")}<div class="mut">Ist eine Datei älter als 7 Tage, holt der Server beim nächsten Paket automatisch eine neue.</div></div>` : ""}
+      <div class="mut small">Karte: © OpenStreetMap-Mitwirkende. Gebiete ohne Umriss sind als Rechteck gezeichnet.</div>`);
+    setTimeout(() => { try {
+      const map = L.map("asPkMap", { scrollWheelZoom: false }); L.tileLayer(TILE, { maxZoom: 19, attribution: OSM_ATTR }).addTo(map);
+      const b = [];
+      for (const m of ps) {
+        const n = m.status === "fertig" ? tage(m) : null, c = farbe(n), tip = `<b>${esc(m.name)}</b><br>${m.status === "fertig" ? `Stand ${fmtDate(m.abruf)} (${alt(n)})<br>${num((m.counts || {}).sights || 0)} Ziele` : m.status === "geplant" ? "wird nachts geholt" : m.status === "laeuft" ? "wird gerade gebaut" : "Fehler"}`;
+        let lay = null;
+        if (m.grenze && m.grenze.length) lay = L.polygon(m.grenze, { color: c, weight: 2, fillColor: c, fillOpacity: 0.25 });
+        else if (m.bbox) lay = L.rectangle([[m.bbox[0], m.bbox[1]], [m.bbox[2], m.bbox[3]]], { color: c, weight: 2, dashArray: "6 4", fillColor: c, fillOpacity: 0.15 });
+        if (lay) { lay.addTo(map).bindPopup(tip); const bb = lay.getBounds(); b.push(bb.getSouthWest(), bb.getNorthEast()); }
+      }
+      if (b.length) map.fitBounds(L.latLngBounds(b), { padding: [20, 20] }); else map.setView([48, 12], 4);
+    } catch (e) {} }, 50);
   }
   async function paketFind() {
     const q = $("#asPkQ").value.trim(); if (!q) return; const box = $("#asPkR"); box.innerHTML = '<div class="mut small">Suche …</div>';
@@ -1893,7 +1919,7 @@ const ASSIST = (() => {
     async asTpKm(a) { A._tp.km = +a; LS.set("rt_as_korridor", +a); await tpKandidaten(); if (A._tp.map) A._tp.map.closePopup(); tpDraw(false); },
     asTpF: a => { A._tp.filt = a || ""; LS.set("rt_as_tpfilt", A._tp.filt); tpDraw(false); },
     asGoCard: a => { const el = document.getElementById("asC_" + a); if (!el) return; el.scrollIntoView({ behavior: "smooth", block: "start" }); el.style.outline = "3px solid var(--acc)"; setTimeout(() => { el.style.outline = ""; }, 2500); },
-    async asPkTexte(a) { try { await call("paket?id=" + a + "&nur=texte", {}); toast("📝 Wikipedia-Texte werden am Heimserver nachgeholt – dauert ein paar Minuten, danach nochmal „Aufs Handy laden“.", 7000); paketSheet(); } catch (e) { toast(e.message, 6000); } }, asPkFind: () => paketFind(), asPaketLaden: a => paketLaden(a), asPaketVor: () => paketVorschlaege(),
+    async asPkTexte(a) { try { await call("paket?id=" + a + "&nur=texte", {}); toast("📝 Wikipedia-Texte werden am Heimserver nachgeholt – dauert ein paar Minuten, danach nochmal „Aufs Handy laden“.", 7000); paketSheet(); } catch (e) { toast(e.message, 6000); } }, asPkFind: () => paketFind(), asPkKarte: () => paketKarteSheet(), asPaketLaden: a => paketLaden(a), asPaketVor: () => paketVorschlaege(),
     asPkGo(a) { const [i, um] = a.split("|"), x = A._pk[+i]; const name = x.name || x.display_name.split(",")[0];
       if (um === "0") paketStart({ name, area: +x.osm_id }); else { const km = +$("#asPkRad_" + i).value || 50; paketStart({ name: `${name} (${km} km)`, center: { lat: +x.lat, lon: +x.lon }, radius: km * 1000 }); } },
     async asPaketNeu(a) { try { const l = await call("pakete"), m = l.find(x => x.id === a); if (!m || !m.region) return; if (!confirm(`„${m.name}“ neu holen? (Kostenlos, dauert ein paar Minuten.)`)) return; paketStart({ id: a, name: m.name, area: m.region.area, center: m.region.center, radius: m.region.radius }); } catch (e) { toast(e.message); } },
