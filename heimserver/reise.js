@@ -335,6 +335,7 @@ async function handle(req, res, url) {
   const tid = p[1], k = q.get("k");
   let t = loadTrip(tid);
   if (p[2] === "create" && M === "POST") {
+    if (!t && G.geloescht && G.geloescht[tid]) return json(res, 410, { error: "Diese Reise wurde gelöscht", geloescht: G.geloescht[tid] });
     const b = await readJson(req) || {};
     if (t) return keyOk(t, k) ? json(res, 200, { ok: true, existed: true }) : json(res, 403, { error: "Schlüssel falsch" });
     if (!k || k.length < 16) return json(res, 400, { error: "Schlüssel zu kurz" });
@@ -344,6 +345,7 @@ async function handle(req, res, url) {
     ensureFolders(t); touch(t); log("neue Reise", tid, folder);
     return json(res, 200, { ok: true });
   }
+  if (!t && G.geloescht && G.geloescht[tid]) return json(res, 410, { error: "Diese Reise wurde gelöscht", geloescht: G.geloescht[tid] });
   if (!t) return json(res, 404, { error: "Reise gibt es am Heimserver nicht" });
   if (!keyOk(t, k)) return json(res, 403, { error: "Schlüssel falsch" });
 
@@ -406,8 +408,15 @@ async function handle(req, res, url) {
   }
   if (p[2] === "scan" && M === "POST") { scanTrip(t); return json(res, 200, { ok: true, seq: t.seq }); }
   if (p[2] === "delete" && M === "POST") { // Reise am Server löschen (Fotos-Ordner bleibt!)
-    fs.renameSync(tripFile(t.id), path.join(BK, `${t.id}-geloescht-${Date.now()}.json`)); delete trips[t.id];
+    // aktuellen Stand als Notfall-Kopie ablegen (die Datei selbst ist bei ganz neuen Reisen evtl. noch nicht geschrieben)
+    fs.mkdirSync(BK, { recursive: true }); writeJson(path.join(BK, `${t.id}-geloescht-${Date.now()}.json`), t);
+    try { fs.unlinkSync(tripFile(t.id)); } catch (e) {} delete trips[t.id]; dirty.delete(t.id);
     for (const [key, s] of Object.entries(G.subs)) if (s.trip === t.id) delete G.subs[key];
+    // Merker, damit die anderen Handys beim nächsten Abgleich erfahren, dass die Reise gelöscht wurde
+    G.geloescht = G.geloescht || {}; G.geloescht[t.id] = Date.now();
+    try { fs.rmSync(path.join(APPDIR, t.id), { recursive: true, force: true }); } catch (e) {}
+    if (assist && assist.loescheReise) try { assist.loescheReise(t.id); } catch (e) { log("Reiseassistent-Daten löschen:", e.message); }
+    log("Reise gelöscht", t.id, t.folder);
     touch(); return json(res, 200, { ok: true });
   }
   return json(res, 404, { error: "Nicht gefunden" });

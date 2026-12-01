@@ -299,12 +299,14 @@ function authors(){ const m={}; for (const s of [S.texts,S.photos,S.track]) for 
 function colorOf(au){ const ks=Object.keys(authors()).sort(); const i=ks.indexOf(au); return COLORS[(i<0?0:i)%COLORS.length]; }
 const initials = n => (n||"?").split(/\s+/).map(w=>w[0]).join("").slice(0,2).toUpperCase();
 
-async function loadTrips(){ S.trips = (await DB.all("trips")).filter(t=>!t.del).sort((a,b)=>(b.start||"").localeCompare(a.start||"")); }
+async function loadTrips(){ const all=(await DB.all("trips")).filter(t=>!t.del).sort((a,b)=>(b.start||"").localeCompare(a.start||"")); S.trips=all.filter(t=>!t.abgesagt); S.korb=all.filter(t=>t.abgesagt); }
 async function loadTrip(id){
   const same = S.trip && S.trip.id===id;
   S.trip = S.trips.find(t=>t.id===id) || null; if (!same){ S.mapImg=null; S.comments={}; S.likes={}; S.files={}; }
   if (!S.trip) { localStorage.removeItem("rt_trip"); return; }
   localStorage.rt_trip = id;
+  // Probe-Reise wandert mit: immer ab heute 14 Tage, damit man jederzeit ausprobieren kann
+  if (S.trip.probe && (today()<S.trip.start || today()>S.trip.end)){ S.trip.start=today(); S.trip.end=ymd(Date.now()+13*864e5); put("trips",S.trip); }
   [S.entries,S.texts,S.photos,S.plan,S.money,S.track] = (await Promise.all(["entries","texts","photos","plan","money","track"].map(s=>DB.byTrip(s,id)))).map(a=>a.filter(x=>!x.del));
   S.track.sort((a,b)=>a.t-b.t);
 }
@@ -317,10 +319,10 @@ function tripDays(){ const t=S.trip; const set=new Set(daysBetween(t.start, t.en
 function phase(){ const t=S.trip, d=today(); return d<t.start ? "vor" : d>t.end ? "nach" : "waehrend"; }
 
 /* ================= Abgleich mit dem Heimserver ================= */
-const api = (path, opt={}) => fetch(`${SRV}/reise-api/t/${S.trip.id}/${path}${path.includes("?")?"&":"?"}k=${encodeURIComponent(S.trip.key)}`, opt).then(async r=>{ if (!r.ok) throw new Error((await r.json().catch(()=>({}))).error||("Fehler "+r.status)); return r; });
+const api = (path, opt={}) => fetch(`${SRV}/reise-api/t/${S.trip.id}/${path}${path.includes("?")?"&":"?"}k=${encodeURIComponent(S.trip.key)}`, opt).then(async r=>{ if (!r.ok){ const e=new Error((await r.json().catch(()=>({}))).error||("Fehler "+r.status)); e.status=r.status; throw e; } return r; });
 const fileUrl = (id,v="view") => `${SRV}/reise-api/t/${S.trip.id}/file/${id}?k=${encodeURIComponent(S.trip.key)}&v=${v}`;
 let syncing=false, srvOk=null, needRender=false, needReload=false;
-async function refreshIfNeeded(){ if (busy()) return; if (needReload&&S.trip){ needReload=false; await loadTrips(); await loadTrip(S.trip.id); return render(); } if (needRender) render(); }
+async function refreshIfNeeded(){ if (busy()) return; if (needReload&&S.trip){ needReload=false; const id=S.trip.id; await loadTrips(); await loadTrip(S.trips.some(x=>x.id===id)?id:(S.trips[0]&&S.trips[0].id)); return render(); } if (needRender) render(); }
 const syncSoon = debounce(()=>sync(), 2500);
 const busy = () => $("#sheet").classList.contains("open")||$("#pv").classList.contains("open")||$("#print").classList.contains("open")||$("#show").classList.contains("open");
 async function sync(){
@@ -343,9 +345,12 @@ async function sync(){
       since=res.seq; more=res.more; localStorage["rt_seq_"+t.id]=since; }
     S.files=res.files||{}; if (res.folder) localStorage["rt_folder_"+t.id]=res.folder; S.members=res.members||{};
     srvOk=true; setSync(out.length||changed?"✓ abgeglichen":"✓");
-    if (changed){ S.mapImg=null; if (busy()) needReload=true; else { await loadTrips(); await loadTrip(t.id); render(); } }
+    if (changed){ S.mapImg=null; if (busy()) needReload=true; else { await loadTrips(); await loadTrip(S.trips.some(x=>x.id===t.id)?t.id:(S.trips[0]&&S.trips[0].id)); render(); } }
     fileJobs().catch(e=>console.warn(e));
-  }catch(e){ srvOk=false; setSync("⚠ Heimserver nicht erreichbar"); console.warn(e); }
+  }catch(e){
+    if (e.status===410){ syncing=false; // auf einem anderen Handy endgültig gelöscht → hier auch wegräumen
+      await wipeLocal(t.id); await loadTrips(); await loadTrip(S.trips[0]&&S.trips[0].id); closeSheet(true); render(); toast(`🗑️ „${t.title}“ wurde gelöscht (auf einem anderen Handy) – hier auch entfernt.`, 6000); return; }
+    srvOk=false; setSync("⚠ Heimserver nicht erreichbar"); console.warn(e); }
   syncing=false;
 }
 const onWifi = () => !navigator.connection || navigator.connection.type!=="cellular";
@@ -786,7 +791,7 @@ function rPlan(v){
     body=`<div class="card"><div class="row"><input class="grow" id="pq" placeholder="Ort, Sehenswürdigkeit, Restaurant suchen …"><button class="btn" data-act="pSearch">Suchen</button></div><div id="pRes" class="list"></div>${AS?`<button class="btn sec" style="margin-top:8px" data-act="asMerkHier">📌 Hier merken (Standort)</button>`:""}</div>
     <div class="card"><h3>Ideen &amp; Ziele (${items.length})</h3><div class="list">${items.map(planRow).join("")||'<div class="mut">Noch nichts gemerkt. Such oben nach Orten, die ihr sehen wollt.</div>'}</div>${items.some(p=>p.lat!=null)?'<div id="pmap" class="minimap"></div>':""}</div>`;
   } else if (seg==="tag"){
-    body=(AS&&SRV?AS.routeHTML():"")+daysBetween(S.trip.start,S.trip.end).map(d=>{ const its=S.plan.filter(p=>p.d===d); return `<div class="card"><h3>${fmtDay(d)}</h3><div class="list">${its.map(planRow).join("")||'<div class="mut small">Noch nichts geplant.</div>'}</div><div class="row" style="margin-top:6px"><input class="grow" placeholder="Programmpunkt hinzufügen …" data-add-day="${d}"><button class="btn sm" data-act="addDayItem" data-a="${d}">＋</button></div>${AS&&SRV?AS.dayHTML(d):""}</div>`; }).join("")
+    body=(AS&&SRV?AS.routeHTML():"")+daysBetween(S.trip.start,S.trip.end).map(d=>{ const its=S.plan.filter(p=>p.d===d); return `<div class="card"><div class="row"><h3 class="grow" style="margin:0">${fmtDay(d)}</h3>${its.length?`<button class="btn sm sec" data-act="dayMove" data-a="${d}" title="Tag verschieben oder tauschen">↔️ Tag verschieben</button>`:""}</div><div class="list">${its.map(planRow).join("")||'<div class="mut small">Noch nichts geplant.</div>'}</div><div class="row" style="margin-top:6px"><input class="grow" placeholder="Programmpunkt hinzufügen …" data-add-day="${d}"><button class="btn sm" data-act="addDayItem" data-a="${d}">＋</button></div>${AS&&SRV?AS.dayHTML(d):""}</div>`; }).join("")
       + `<div class="mut small">Tipp: Bei „Orte“ kannst du jedem Ziel einen Tag zuweisen.</div>`;
   } else {
     const ph={pack:"Was muss mit? z. B. Taucherbrille",todo:"z. B. Katze zur Nachbarin bringen",buch:"z. B. Hotel Bella Vista, Check-in 15 Uhr"}[seg];
@@ -807,7 +812,7 @@ function rPlan(v){
 }
 function planRow(p){
   const dayOpts=`<option value="">kein Tag</option>`+daysBetween(S.trip.start,S.trip.end).map(d=>`<option value="${d}" ${p.d===d?"selected":""}>${fmtShort(d)}</option>`).join("");
-  return `<div class="it ${p.done?"done":""}"><input type="checkbox" class="check" data-act="pDone" data-a="${p.id}" ${p.done?"checked":""}><div class="grow"><div>${p.k==="ort"?(p.src==="unterwegs"?"📌 ":"📍 "):""}${esc(p.ti)}${p.src==="unterwegs"?` <span class="mut small">· unterwegs entdeckt${p.am?" am "+fmtShort(p.am):""}</span>`:""}</div>${p.note?`<div class="mut small">${esc(p.note)}</div>`:""}${p.ph?`<img src="${p.ph}" alt="" style="max-width:120px;border-radius:6px;margin-top:4px">`:""}</div>
+  return `<div class="it ${p.done?"done":""}"><input type="checkbox" class="check" data-act="pDone" data-a="${p.id}" ${p.done?"checked":""}><div class="grow"><div>${p.k==="ort"?(p.src==="unterwegs"?"📌 ":"📍 "):""}${esc(p.ti)}${p.src==="unterwegs"?` <span class="mut small">· unterwegs entdeckt${p.am?" am "+fmtShort(p.am):""}</span>`:""}</div>${p.note?`<div class="mut small">${esc(p.note)}</div>`:""}${p.pruefen?`<div class="small aswarn" style="color:#b9770e">⚠️ Datum geändert – Buchung prüfen/umbuchen <button class="btn sm sec" data-act="pOk" data-a="${p.id}">✓ erledigt</button></div>`:""}${p.ph?`<img src="${p.ph}" alt="" style="max-width:120px;border-radius:6px;margin-top:4px">`:""}</div>
   ${p.k==="ort"||p.k==="buch"?`<select style="width:auto;padding:4px 6px;font-size:13px" data-pday="${p.id}">${dayOpts}</select>`:""}${AS&&p.spot?`<button class="btn sm sec" data-act="asText" data-a="${p.id}" title="Buchungstext">✉️</button>`:""}${AS&&SRV&&p.k==="buch"?`<button class="btn sm sec" data-act="${p.typ==="faehre"?"asFerry":"asTk"}" data-a="${p.id}" title="Tickets">📎${(p.tk||[]).length?p.tk.length:""}</button>`:""}<button class="x" data-act="pDel2" data-a="${p.id}">✕</button></div>`;
 }
 async function addPlan(o){ const p={id:uid(),trip:S.trip.id,done:false,...o}; S.plan.push(p); await put("plan",p); return p; }
@@ -850,7 +855,9 @@ function rMehr(v){
   <div class="card"><h3>💶 Ausgaben</h3><div class="row"><div class="grow"><b style="font:600 22px Georgia,serif">${num(spent,2)} €</b>${t.budget?` <span class="mut">von ${num(t.budget)} € Budget</span>`:""}</div><button class="btn" data-act="money">Öffnen</button></div>${t.budget?`<div class="bar2" style="margin-top:8px"><i style="width:${Math.min(100,spent/t.budget*100)}%;${spent>t.budget?"background:var(--acc2)":""}"></i></div>`:""}</div>
   ${AS?AS.mehrHTML():""}
   <div class="card"><h3>📊 Statistik</h3>${statsHTML()}</div>
-  <div class="card"><h3>🧳 Reisen</h3><div class="list">${S.trips.map(x=>`<div class="it"><div class="grow" data-act="openTrip" data-a="${x.id}" style="cursor:pointer"><b>${x.id===t.id?"▸ ":""}${esc(x.title)}</b><div class="mut small">${fmtShort(x.start)} – ${fmtShort(x.end)}</div></div>${x.id===t.id?`<button class="btn sm sec" data-act="tripForm" data-a="${x.id}">Bearbeiten</button>`:""}</div>`).join("")}</div><button class="btn sec" style="margin-top:8px" data-act="tripForm">＋ Neue Reise</button></div>
+  <div class="card"><h3>🧳 Reisen</h3><div class="list">${S.trips.map(x=>{ const [ic,st]=tripStatus(x); return `<div class="it"><div class="grow" data-act="openTrip" data-a="${x.id}" style="cursor:pointer"><b>${x.id===t.id?"▸ ":""}${esc(x.title)}</b><div class="mut small">${ic} ${st} · ${fmtShort(x.start)} – ${fmtShort(x.end)} (${diffDays(x.start,x.end)+1} Tage)</div></div>${x.id===t.id?`<button class="btn sm sec" data-act="tripForm" data-a="${x.id}">Bearbeiten</button>`:""}</div>`; }).join("")}</div>
+   <div class="row" style="margin-top:8px"><button class="btn sec" data-act="tripForm">＋ Neue Reise</button>${S.trips.some(x=>x.probe)?"":`<button class="btn sec" data-act="tripProbe">🧪 Probe-Reise anlegen</button>`}</div>
+   ${S.korb&&S.korb.length?`<h3 style="font-size:16px;margin-top:16px">🗑️ Papierkorb (abgesagte Reisen)</h3><div class="list">${S.korb.map(x=>`<div class="it"><div class="grow"><b>${esc(x.title)}</b><div class="mut small">abgesagt am ${fmtShort(ymd(x.abgesagt))} · wird am ${fmtShort(ymd(x.abgesagt+30*864e5))} endgültig gelöscht</div></div><button class="btn sm" data-act="tripRestore" data-a="${x.id}">↩️ Zurückholen</button><button class="btn sm warn" data-act="tripPurgeAsk" data-a="${x.id}">🗑️</button></div>`).join("")}</div>`:""}</div>
   <div class="card"><h3>💾 Sicherung</h3><div class="mut small">${SRV?"Alles wird automatisch am Heimserver gesichert (Texte, Route, Fotos in voller Größe) und von dort täglich auf den PC kopiert.":"Alles liegt nur auf diesem Handy – mach ab und zu eine Sicherung."} Zusätzlich kannst du eine Sicherungsdatei speichern:</div>
    <div class="row" style="margin-top:8px"><button class="btn sec" data-act="backup">⬇ Sicherung speichern</button><button class="btn sec" data-act="restore">⬆ Sicherung laden</button></div><div class="mut small" id="storeInfo" style="margin-top:6px"></div>
    ${SRV?`<label class="ck"><input type="checkbox" class="check" id="setOrigM" ${localStorage.rt_origMobile==="1"?"checked":""}> Original-Fotos auch über mobile Daten hochladen (sonst nur im WLAN)</label>`:""}</div>`;
@@ -890,11 +897,80 @@ function tripForm(id){
   if (!me) return askName(()=>tripForm(id));
   const t=id?S.trips.find(x=>x.id===id):null, d=today();
   openSheet(t?"Reise bearbeiten":"Neue Reise",`
-   <label>Name der Reise</label><input id="tTi" value="${esc(t?t.title:"")}" placeholder="z. B. Sommer in Kroatien 2027">
-   <div class="row"><div class="grow"><label>Von</label><input type="date" id="tA" value="${t?t.start:d}"></div><div class="grow"><label>Bis</label><input type="date" id="tB" value="${t?t.end:ymd(Date.now()+6*864e5)}"></div></div>
+   <label>Name der Reise</label><input id="tTi" value="${esc(t?t.title:"")}" placeholder="z. B. Reise an die Mosel 2027">
+   <div class="row"><div class="grow"><label>Von</label><input type="date" id="tA" value="${t?t.start:d}"></div><div class="grow"><label>Bis</label><input type="date" id="tB" value="${t?t.end:ymd(Date.now()+13*864e5)}"></div></div>
+   <div class="mut small">Geplant werden kann nur an diesen Tagen. Fahrt ihr früher los oder später heim, einfach hier ändern – Einträge bleiben auf ihrem Tag.</div>
    <label>Budget in € (optional)</label><input type="number" inputmode="decimal" id="tBud" value="${t&&t.budget||""}">
+   <label class="ck"><input type="checkbox" class="check" id="tProbe" ${t&&t.probe?"checked":""}> 🧪 Probe-Reise (zum Ausprobieren, kann jederzeit geleert werden)</label>
    <button class="btn big" style="margin-top:18px" data-act="tripSave" data-a="${id||""}">Speichern</button>
-   ${t?`<button class="btn warn" style="margin-top:30px" data-act="tripDel" data-a="${id}">Reise von diesem Handy entfernen</button>`:""}`);
+   ${t?`<div class="card" style="margin-top:22px"><h3 style="font-size:16px">📅 Ganze Reise verschieben</h3><div class="mut small">Alle Tage rücken mit – Orte, Plätze, Buchungen, Abfahrtszeiten und Notizen. Die Reise bleibt ${diffDays(t.start,t.end)+1} Tage lang. Gebuchte Plätze werden als „Buchung prüfen“ markiert, umbuchen musst du selbst.</div>
+     <div class="row" style="margin-top:8px;align-items:flex-end"><div class="grow"><label>Neuer erster Tag</label><input type="date" id="tShift" value="${t.start}"></div><button class="btn sec" data-act="tripShift" data-a="${id}">Verschieben</button></div></div>
+     ${t.probe?`<button class="btn sec" style="margin-top:12px" data-act="tripLeeren" data-a="${id}">🧹 Probe leeren (alle Einträge weg, Reise bleibt)</button>`:""}
+     <div class="card" style="margin-top:12px"><h3 style="font-size:16px">Reise absagen oder löschen</h3>
+     <button class="btn sec" data-act="tripAbsagen" data-a="${id}">🚫 Reise absagen</button><div class="mut small" style="margin:4px 0 12px">Kommt in den Papierkorb (unter Mehr → Reisen) und kann 30 Tage lang mit einem Klick zurückgeholt werden. Danach wird sie endgültig gelöscht.</div>
+     <button class="btn warn" data-act="tripPurgeAsk" data-a="${id}">🗑️ Endgültig löschen …</button><div class="mut small" style="margin-top:4px">Sofort und überall: dieses Handy, Heimserver, das Handy der anderen und die Freunde-Seite.</div></div>
+     <button class="btn sm sec" style="margin-top:16px" data-act="tripDel" data-a="${id}">Nur von diesem Handy entfernen</button>`:""}`);
+}
+function tripStatus(x){ const d=today();
+  if (x.probe) return ["🧪","Probe-Reise"];
+  if (d<x.start){ const n=diffDays(d,x.start); return ["🗓️", n===1?"geplant, morgen geht's los":`geplant, in ${n} Tagen`]; }
+  if (d>x.end) return ["✓","vorbei"];
+  return ["🚐",`läuft – Tag ${diffDays(x.start,d)+1}`]; }
+// was zu einer Reise gehört – für die Anzeige vor dem Löschen
+async function tripCounts(id){
+  const c={}; for (const s of ["entries","texts","photos","plan","money","track"]) c[s]=(await DB.byTrip(s,id)).filter(x=>!x.del).length;
+  const plan=(await DB.byTrip("plan",id)).filter(x=>!x.del);
+  const n=(k,w)=>k?`${num(k)} ${w}`:null;
+  return [n(plan.filter(p=>p.k==="ort").length,"Orte/Ziele"),n(plan.filter(p=>p.k==="buch").length,"Buchungen/Plätze"),n(plan.filter(p=>p.k==="tag").length,"Programmpunkte"),n(plan.filter(p=>["pack","todo"].includes(p.k)).length,"Pack-/To-do-Punkte"),
+    n(c.entries,"Tagebuch-Tage"),n(c.texts,"Tagebuch-Texte"),n(c.photos,"Fotos"),n(c.money,"Ausgaben"),n(c.track,"Routenpunkte")].filter(Boolean);
+}
+// alles von diesem Handy wegräumen, was zur Reise gehört (Tagebuch-Datenbank, Assistent, Einstellungen)
+async function wipeLocal(id){
+  for (const s of ["entries","texts","photos","plan","money","track"]) for (const x of await DB.byTrip(s,id)){ await DB.del(s,x.id); if (s==="photos"){ await DB.del("blobs",x.id); await DB.del("orig",x.id); } }
+  await DB.del("trips",id);
+  for (const k of Object.keys(localStorage)) if (k.includes(id)) localStorage.removeItem(k);
+  if (AS&&AS.wipeTrip) try{ await AS.wipeTrip(id); }catch(e){}
+}
+// endgültig: Freunde-Seite, Heimserver (samt Tickets, Belegen, Entwürfen), dieses Handy; die anderen Handys räumen beim nächsten Abgleich auf
+async function purgeTrip(t){
+  if (t.share&&t.share.code) try{ await fb(t.share.code,"DELETE"); }catch(e){ console.warn(e); }
+  if (SRV&&t.key){ const r=await fetch(`${SRV}/reise-api/t/${t.id}/delete?k=${encodeURIComponent(t.key)}`,{method:"POST"}).catch(()=>null);
+    if (!r) throw new Error("Heimserver nicht erreichbar – Löschen braucht Netz, damit nichts übrig bleibt.");
+    if (!r.ok&&r.status!==404&&r.status!==410) throw new Error("Heimserver: Fehler "+r.status); }
+  await wipeLocal(t.id);
+}
+// Tage umlegen: map(altesDatum) → neues Datum. Plan immer, Tagebuch-Notizen nur bei ganzer Reise (mitTagebuch)
+async function moveDays(map, mitTagebuch){
+  let n=0;
+  for (const p of S.plan){ let ch=false;
+    if (p.d){ const x=map(p.d); if (x!==p.d){ p.d=x; ch=true; } }
+    if (p.ankunftD){ const x=map(p.ankunftD); if (x!==p.ankunftD){ p.ankunftD=x; ch=true; } }
+    if (ch){ if (p.k==="buch") p.pruefen=1; await put("plan",p); n++; } }
+  // Abfahrtszeiten des Assistenten wandern mit
+  const ab={}; for (const k of Object.keys(localStorage)){ const m=k.match(new RegExp("^rt_as_abf_"+S.trip.id+"_(\\d{4}-\\d\\d-\\d\\d)$")); if (m){ ab[m[1]]=localStorage[k]; localStorage.removeItem(k); } }
+  const neu={}; for (const [d,v] of Object.entries(ab)) if (map(d)===d) neu[d]=v; // zuerst die, die bleiben (beim Dazulegen gewinnt der Zieltag)
+  for (const [d,v] of Object.entries(ab)) if (map(d)!==d && !(map(d) in neu)) neu[map(d)]=v;
+  for (const [d,v] of Object.entries(neu)) localStorage["rt_as_abf_"+S.trip.id+"_"+d]=v;
+  if (mitTagebuch){
+    const neuE=[], neuT=[];
+    for (const e of S.entries){ const x=map(e.d); if (x!==e.d) neuE.push([e,{...e,id:S.trip.id+"_"+x,d:x}]); }
+    for (const t of S.texts){ const x=map(t.d); if (x!==t.d) neuT.push([t,{...t,id:`${S.trip.id}_${x}_${t.au}`,d:x}]); }
+    const neueIds=new Set([...neuE,...neuT].map(([,b])=>b.id));
+    for (const [a] of neuE) if (!neueIds.has(a.id)) await remove("entries",a.id);
+    for (const [a] of neuT) if (!neueIds.has(a.id)) await remove("texts",a.id);
+    for (const [,b] of neuE){ delete b.sy; await put("entries",b); n++; }
+    for (const [,b] of neuT){ delete b.sy; await put("texts",b); n++; }
+  }
+  return n;
+}
+function dayMoveSheet(d){
+  const days=daysBetween(S.trip.start,S.trip.end), n=S.plan.filter(p=>p.d===d).length;
+  openSheet("↔️ Tag verschieben",`<div class="card"><b>${fmtDay(d)}</b><div class="mut small">${n} Einträge (Orte, Plätze, Programmpunkte) und die Abfahrtszeit</div>
+    <label>Auf welchen Tag?</label><select id="dmZiel">${days.filter(x=>x!==d).map(x=>`<option value="${x}">${fmtDay(x)}${S.plan.some(p=>p.d===x)?" · schon belegt":""}</option>`).join("")}</select>
+    <label class="ck"><input type="radio" name="dmArt" value="tausch" checked> Tage tauschen (der andere Tag kommt hierher)</label>
+    <label class="ck"><input type="radio" name="dmArt" value="dazu"> Dazulegen (der andere Tag bleibt, beides am Zieltag)</label>
+    <button class="btn big" style="margin-top:12px" data-act="dayMoveGo" data-a="${d}">↔️ Verschieben</button>
+    <div class="mut small" style="margin-top:8px">Gebuchte Plätze werden als „Buchung prüfen“ markiert – umbuchen musst du selbst.</div></div>`);
 }
 
 function moneySheet(){
@@ -1199,10 +1275,68 @@ const ACT={
   async tripSave(a){
     const ti=$("#tTi").value.trim(), s=$("#tA").value, e=$("#tB").value, bud=+$("#tBud").value||0;
     if (!ti||!s||!e) return toast("Bitte Name und beide Daten ausfüllen"); if (e<s) return toast("„Bis“ liegt vor „Von“");
-    let t=a?S.trips.find(x=>x.id===a):null;
-    if (t) Object.assign(t,{title:ti,start:s,end:e,budget:bud}); else t={id:uid(),key:uid(24),title:ti,start:s,end:e,budget:bud,created:Date.now()};
-    await put("trips",t); await loadTrips(); await loadTrip(t.id); closeSheet(); toast("✅ Gespeichert"); markDirty(); sync();
+    const probe=!!($("#tProbe")&&$("#tProbe").checked);
+    let t=a?S.trips.find(x=>x.id===a):null, moved=0;
+    if (t&&(s!==t.start||e!==t.end)&&S.trip&&S.trip.id===t.id){
+      // Einträge, die außerhalb des neuen Zeitraums lägen, auf den ersten bzw. letzten Tag legen
+      const raus=S.plan.filter(p=>p.d&&(p.d<s||p.d>e));
+      if (raus.length){ if (!confirm(`${raus.length} Einträge liegen dann außerhalb der Reise (${raus.slice(0,3).map(p=>p.ti).join(", ")}${raus.length>3?" …":""}).\n\nOK = auf den ersten bzw. letzten Reisetag legen (Buchungen werden als „prüfen“ markiert)\nAbbrechen = Zeitraum nicht ändern`)) return;
+        moved=await moveDays(d=>d<s?s:d>e?e:d, false); }
+    }
+    if (t) Object.assign(t,{title:ti,start:s,end:e,budget:bud,probe}); else t={id:uid(),key:uid(24),title:ti,start:s,end:e,budget:bud,probe,created:Date.now()};
+    await put("trips",t); await loadTrips(); await loadTrip(t.id); closeSheet(); toast(moved?`✅ Gespeichert – ${moved} Einträge auf den Rand der Reise gelegt`:"✅ Gespeichert", 5000); markDirty(); sync();
   },
+  async tripShift(a){
+    const t=S.trips.find(x=>x.id===a), s=$("#tShift").value; if (!t||!s) return; const off=diffDays(t.start,s); if (!off) return toast("Das ist schon der erste Tag");
+    const e=ymd(new Date(t.end+"T12:00").getTime()+off*864e5);
+    if (!confirm(`„${t.title}“ um ${Math.abs(off)} ${Math.abs(off)===1?"Tag":"Tage"} ${off>0?"später":"früher"} legen?\nNeu: ${fmtDay(s)} – ${fmtDay(e)}\n\nAlle Orte, Plätze, Programmpunkte und Notizen rücken mit. Fotos und Ausgaben behalten ihr echtes Datum.`)) return;
+    const shift=d=>ymd(new Date(d+"T12:00").getTime()+off*864e5);
+    const n=await moveDays(shift, true); Object.assign(t,{start:s,end:e}); await put("trips",t);
+    await loadTrips(); await loadTrip(t.id); closeSheet(); render(); toast(`📅 Reise verschoben: ${fmtShort(s)} – ${fmtShort(e)} (${n} Einträge mitgerückt)${S.plan.some(p=>p.pruefen)?" · gebuchte Plätze prüfen!":""}`, 7000); markDirty(); sync();
+  },
+  async tripLeeren(a){
+    const t=S.trips.find(x=>x.id===a); if (!t||!t.probe) return; const l=await tripCounts(a);
+    if (!confirm(`Probe „${t.title}“ leeren?\n\nWeg sind: ${l.join(", ")||"nichts"}, dazu Tickets, Belege und Vorschläge.\nDie Reise selbst bleibt.`)) return;
+    for (const s of ["entries","texts","photos","plan","money","track"]) for (const x of await DB.byTrip(s,a)){ if (x.del) continue; await remove(s,x.id); if (s==="photos"){ await DB.del("blobs",x.id); await DB.del("orig",x.id); } }
+    if (AS&&AS.wipeTrip) try{ await AS.wipeTrip(a, true); }catch(e){}
+    await loadTrip(a); closeSheet(); render(); toast("🧹 Probe ist leer", 4000); markDirty(); sync();
+  },
+  async tripAbsagen(a){
+    const t=S.trips.find(x=>x.id===a); if (!t) return;
+    if (!confirm(`„${t.title}“ absagen?\n\nDie Reise kommt in den Papierkorb (Mehr → Reisen) und kann 30 Tage lang zurückgeholt werden. Danach wird sie mit allem endgültig gelöscht.`)) return;
+    t.abgesagt=Date.now(); await put("trips",t); await sync().catch(()=>{});
+    await loadTrips(); await loadTrip(S.trips[0]&&S.trips[0].id); closeSheet(); S.tab="mehr"; render(); toast(`🚫 „${t.title}“ abgesagt – im Papierkorb bis ${fmtShort(ymd(t.abgesagt+30*864e5))}`, 6000);
+  },
+  async tripRestore(a){
+    const t=S.korb.find(x=>x.id===a); if (!t) return; t.abgesagt=null; await put("trips",t);
+    await loadTrips(); await loadTrip(t.id); render(); sync(); toast(`↩️ „${t.title}“ ist wieder da`, 4000);
+  },
+  async tripPurgeAsk(a){
+    const t=S.trips.concat(S.korb).find(x=>x.id===a); if (!t) return; const l=await tripCounts(a);
+    openSheet("🗑️ Endgültig löschen",`<div class="card note"><b>„${esc(t.title)}“</b> (${fmtShort(t.start)} – ${fmtShort(t.end)}) wird überall gelöscht:<ul style="margin:8px 0 0 18px;padding:0">${(l.length?l:["keine Einträge"]).map(x=>`<li>${esc(x)}</li>`).join("")}<li>Tickets, Belege, Tagebuch-Entwürfe und Vorschläge</li>${t.share&&t.share.on?"<li>die Freunde-Seite (Link geht nicht mehr)</li>":""}</ul>
+      <div class="small" style="margin-top:8px">Bleibt erhalten: Fahrzeug, Vignetten, Tankbuch, Reisepakete, Länder-Infos${SRV?" und der Fotos-Ordner am Heimserver":""}.</div></div>
+      <label>Zur Sicherheit den Namen der Reise eintippen:</label><input id="pgName" placeholder="${esc(t.title)}" autocomplete="off">
+      <button class="btn big warn" style="margin-top:12px" data-act="tripPurgeGo" data-a="${a}">🗑️ Endgültig löschen – kann nicht rückgängig gemacht werden</button>`);
+  },
+  async tripPurgeGo(a){
+    const t=S.trips.concat(S.korb).find(x=>x.id===a); if (!t) return;
+    if (($("#pgName").value||"").trim().toLowerCase()!==t.title.trim().toLowerCase()) return toast("Der Name stimmt nicht – nichts gelöscht", 4000);
+    const b=document.querySelector('[data-act="tripPurgeGo"]'); if (b){ b.disabled=true; b.textContent="⏳ Wird gelöscht …"; }
+    try{ await purgeTrip(t); }catch(e){ if (b){ b.disabled=false; b.textContent="🗑️ Nochmal versuchen"; } return toast(e.message, 6000); }
+    await loadTrips(); await loadTrip((S.trip&&S.trip.id!==a&&S.trip.id)||(S.trips[0]&&S.trips[0].id)); closeSheet(); render(); toast(`🗑️ „${t.title}“ ist gelöscht`, 5000);
+  },
+  dayMove:a=>dayMoveSheet(a),
+  async tripProbe(){
+    if (!me) return askName(()=>ACT.tripProbe());
+    const t={id:uid(),key:uid(24),title:"🧪 Probe",start:today(),end:ymd(Date.now()+13*864e5),budget:0,probe:true,created:Date.now()};
+    await put("trips",t); await loadTrips(); await loadTrip(t.id); S.tab="plan"; render(); sync(); toast("🧪 Probe-Reise angelegt – hier kannst du alles ausprobieren und später mit „Probe leeren“ wegräumen.", 6000);
+  },
+  async dayMoveGo(a){
+    const z=$("#dmZiel").value, art=(document.querySelector('input[name="dmArt"]:checked')||{}).value; if (!z) return;
+    const n=await moveDays(d=>d===a?z:(art==="tausch"&&d===z?a:d), false);
+    await loadTrip(S.trip.id); closeSheet(); render(); toast(`↔️ ${n} Einträge verschoben`, 4000); markDirty(); sync();
+  },
+  async pOk(a){ const p=S.plan.find(x=>x.id===a); if (!p) return; delete p.pruefen; await put("plan",p); render(); },
   async tripDel(a){ const t=S.trips.find(x=>x.id===a); if (!confirm(`„${t.title}“ von diesem Handy entfernen?${SRV?" Am Heimserver und bei den anderen bleibt sie erhalten.":" Alle Einträge und Fotos dieser Reise gehen verloren."}`)) return;
     for (const s of ["entries","texts","photos","plan","money","track"]) for (const x of await DB.byTrip(s,a)){ await DB.del(s,x.id); if (s==="photos"){ await DB.del("blobs",x.id); await DB.del("orig",x.id); } }
     await DB.del("trips",a); localStorage.removeItem("rt_seq_"+a); localStorage.removeItem("rt_srvtrip_"+a); await loadTrips(); await loadTrip(S.trips[0]&&S.trips[0].id); closeSheet(); render(); },
@@ -1394,6 +1528,8 @@ function handleShare(){
   render(); updBadge(); handleHash(); handleShare();
   if (S.trip && localStorage.rt_tracking===S.trip.id && phase()!=="nach" && !bgGps()) startTracking(true); else autoTrack();
   sync(); pullComments();
+  // abgesagte Reisen nach 30 Tagen im Papierkorb endgültig löschen (nur mit Heimserver, damit nichts übrig bleibt)
+  setTimeout(async()=>{ for (const t of (S.korb||[]).filter(x=>Date.now()-x.abgesagt>30*864e5)){ try{ await purgeTrip(t); toast(`🗑️ „${t.title}“ war 30 Tage im Papierkorb und ist jetzt gelöscht`, 5000); }catch(e){} } await loadTrips(); if (S.tab==="mehr"&&!busy()) render(); }, 8000);
   setInterval(()=>{ if (document.visibilityState==="visible"){ sync(); pullComments(); } }, 45000);
   navigator.serviceWorker && navigator.serviceWorker.addEventListener("message",ev=>{ if (ev.data&&ev.data.url){ location.hash=ev.data.url.split("#")[1]||""; handleHash(); } });
   window.addEventListener("hashchange",handleHash);

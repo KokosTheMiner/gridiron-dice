@@ -2005,5 +2005,12 @@ textarea.astext{min-height:160px;font:15px/1.5 system-ui;margin-top:8px}
 
   window.addEventListener("online", () => setTimeout(() => { belegQueue(); tbFlush(); }, 3000)); // Belege auslesen und Tankungen nachschicken, sobald wieder Netz da ist
   setTimeout(() => { if (S.trip && navigator.onLine) { belegQueue(); if (SRV) tbFlush(); } }, 8000);
-  return { shareIn: t => handSheet(t), kasseHTML, mountKasse, entwurfHTML, mountEntwurf, withProg, planHTML, mountPlan, dayHTML, fillArrivals, tageHTML, mountTage, mehrHTML, mountMehr, buchHTML, mountBuch, routeHTML, mountRoute, ACT: ACTS };
+  // alles, was der Assistent am Handy zu einer Reise gespeichert hat (Vorschläge, Tickets, Belege, Entwürfe); mitServer: auch am Heimserver (Probe leeren)
+  async function wipeTrip(id, mitServer) {
+    for (const s of ["sets", "tickets", "belege"]) { try { for (const x of await ADB.byTrip(s, id)) await ADB.del(s, x.id); } catch (e) {} }
+    try { const all = await ADB.tx("kv", "readonly", o => o.getAllKeys()); for (const k of all) if (String(k).startsWith("ew_" + id + "_")) await ADB.del("kv", k); } catch (e) {}
+    if (S.trip && S.trip.id === id) { SETS = []; A.center = null; }
+    if (mitServer && SRV && S.trip && S.trip.id === id) await fetch(aurl("reisedaten"), { method: "DELETE" }).catch(() => {});
+  }
+  return { wipeTrip, shareIn: t => handSheet(t), kasseHTML, mountKasse, entwurfHTML, mountEntwurf, withProg, planHTML, mountPlan, dayHTML, fillArrivals, tageHTML, mountTage, mehrHTML, mountMehr, buchHTML, mountBuch, routeHTML, mountRoute, ACT: ACTS };
 })();

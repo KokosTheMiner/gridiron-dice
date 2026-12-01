@@ -1317,6 +1317,7 @@ async function handle(req, res, url, p, h) {
         return h.json(res, 200, { ok: true });
       }
     }
+    if (p[0] === "reisedaten" && M === "DELETE") { loescheReise(tid); return h.json(res, 200, { ok: true }); } // Probe-Reise leeren
     if (p[0] === "verlauf" && M === "GET") return h.json(res, 200, histGet(tid));
     if (p[0] === "verlauf" && M === "DELETE" && q.get("id")) { writeJson(histFile(tid), histGet(tid).filter(s => s.id !== q.get("id"))); return h.json(res, 200, { ok: true }); }
     if (p[0] === "job" && M === "GET") {
@@ -1377,4 +1378,11 @@ async function handle(req, res, url, p, h) {
   }
 }
 
-module.exports = { handle, flush, _test: { korridor, routeCheck, landBuild, fzGet, belegLesen, entwurf, BELEG_DIR, paketBauen, paketSet, PAKET_DIR } };
+// alles, was der Assistent zu einer Reise gespeichert hat (Tickets, Belege, Entwürfe, Verlauf)
+function loescheReise(tid) {
+  if (!/^[a-z0-9]{4,40}$/i.test(tid || "")) return;
+  for (const d of [path.join(TK, tid), path.join(BELEG_DIR, tid), path.join(ENTW_DIR, tid)]) try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) {}
+  try { fs.rmSync(histFile(tid), { force: true }); } catch (e) {}
+  log("Reisedaten gelöscht", tid);
+}
+module.exports = { handle, flush, loescheReise, _test: { korridor, routeCheck, landBuild, fzGet, belegLesen, entwurf, BELEG_DIR, paketBauen, paketSet, PAKET_DIR } };
