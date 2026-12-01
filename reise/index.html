@@ -625,7 +625,13 @@ function welcomeHTML(){
   ${!SRV?`<div class="card note small">💡 Für das <b>gemeinsame Tagebuch</b> mit Abgleich, Erinnerungen und Foto-Ordner am PC öffne die App über den Heimserver: <a href="${HS_URL}">${HS_URL}</a></div>`:""}
   ${S.trips.length?`<div class="card"><h3>Eure Reisen</h3><div class="list">${S.trips.map(t=>`<div class="it" data-act="openTrip" data-a="${t.id}" style="cursor:pointer"><div class="grow"><b>${esc(t.title)}</b><div class="mut">${fmtShort(t.start)} – ${fmtShort(t.end)}</div></div>›</div>`).join("")}</div></div>`:""}
   <button class="btn big" data-act="tripForm">＋ Neue Reise anlegen</button>
+  ${S.korb&&S.korb.length?`<div class="card" style="margin-top:14px">${korbHTML()}</div>`:""}
   ${SRV?`<div class="mut small" style="margin-top:12px;text-align:center">Deine Frau/dein Mann hat schon eine Reise angelegt? Dann einfach den Einladungs-Link öffnen.</div>`:""}`;
+}
+// abgesagte Reisen: zurückholen oder endgültig löschen (unter Mehr → Reisen und auf der Startseite, wenn keine Reise mehr offen ist)
+function korbHTML(){
+  if (!S.korb||!S.korb.length) return "";
+  return `<h3 style="font-size:16px;margin-top:16px">🗑️ Papierkorb (abgesagte Reisen)</h3><div class="list">${S.korb.map(x=>`<div class="it"><div class="grow"><b>${esc(x.title)}</b><div class="mut small">abgesagt am ${fmtShort(ymd(x.abgesagt))} · wird am ${fmtShort(ymd(x.abgesagt+30*864e5))} endgültig gelöscht</div></div><button class="btn sm" data-act="tripRestore" data-a="${x.id}">↩️ Zurückholen</button><button class="btn sm warn" data-act="tripPurgeAsk" data-a="${x.id}">🗑️</button></div>`).join("")}</div>`;
 }
 
 /* ---- Tab: Tagebuch ---- */
@@ -857,7 +863,7 @@ function rMehr(v){
   <div class="card"><h3>📊 Statistik</h3>${statsHTML()}</div>
   <div class="card"><h3>🧳 Reisen</h3><div class="list">${S.trips.map(x=>{ const [ic,st]=tripStatus(x); return `<div class="it"><div class="grow" data-act="openTrip" data-a="${x.id}" style="cursor:pointer"><b>${x.id===t.id?"▸ ":""}${esc(x.title)}</b><div class="mut small">${ic} ${st} · ${fmtShort(x.start)} – ${fmtShort(x.end)} (${diffDays(x.start,x.end)+1} Tage)</div></div>${x.id===t.id?`<button class="btn sm sec" data-act="tripForm" data-a="${x.id}">Bearbeiten</button>`:""}</div>`; }).join("")}</div>
    <div class="row" style="margin-top:8px"><button class="btn sec" data-act="tripForm">＋ Neue Reise</button>${S.trips.some(x=>x.probe)?"":`<button class="btn sec" data-act="tripProbe">🧪 Probe-Reise anlegen</button>`}</div>
-   ${S.korb&&S.korb.length?`<h3 style="font-size:16px;margin-top:16px">🗑️ Papierkorb (abgesagte Reisen)</h3><div class="list">${S.korb.map(x=>`<div class="it"><div class="grow"><b>${esc(x.title)}</b><div class="mut small">abgesagt am ${fmtShort(ymd(x.abgesagt))} · wird am ${fmtShort(ymd(x.abgesagt+30*864e5))} endgültig gelöscht</div></div><button class="btn sm" data-act="tripRestore" data-a="${x.id}">↩️ Zurückholen</button><button class="btn sm warn" data-act="tripPurgeAsk" data-a="${x.id}">🗑️</button></div>`).join("")}</div>`:""}</div>
+   ${korbHTML()}</div>
   <div class="card"><h3>💾 Sicherung</h3><div class="mut small">${SRV?"Alles wird automatisch am Heimserver gesichert (Texte, Route, Fotos in voller Größe) und von dort täglich auf den PC kopiert.":"Alles liegt nur auf diesem Handy – mach ab und zu eine Sicherung."} Zusätzlich kannst du eine Sicherungsdatei speichern:</div>
    <div class="row" style="margin-top:8px"><button class="btn sec" data-act="backup">⬇ Sicherung speichern</button><button class="btn sec" data-act="restore">⬆ Sicherung laden</button></div><div class="mut small" id="storeInfo" style="margin-top:6px"></div>
    ${SRV?`<label class="ck"><input type="checkbox" class="check" id="setOrigM" ${localStorage.rt_origMobile==="1"?"checked":""}> Original-Fotos auch über mobile Daten hochladen (sonst nur im WLAN)</label>`:""}</div>`;
