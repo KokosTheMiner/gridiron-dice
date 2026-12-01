@@ -625,7 +625,9 @@ async function routeCheck(b) {
   const step = Math.max(1, Math.ceil(line.length / 140));
   const thin = line.filter((_, i) => i % step === 0 || i === line.length - 1).map(([lo, la]) => `${la.toFixed(5)},${lo.toFixed(5)}`).join(",");
   try {
-    const els = await overpass(`[out:json][timeout:40];(way(around:12,${thin})["maxheight"];node(around:12,${thin})["maxheight"];way(around:12,${thin})["maxwidth"];way(around:12,${thin})["maxweight"];node(around:12,${thin})["highway"="passing_place"];way(around:8,${thin})["lanes"="1"]["highway"~"^(primary|secondary|tertiary|unclassified)$"];);out center tags 400;`);
+    let els = null;
+    try { els = await engstellenLokal(line); if (els) out.osmLokal = els.quelle; } catch (e) { log("Engstellen lokal", e.message); }
+    if (!els) els = await overpass(`[out:json][timeout:40];(way(around:12,${thin})["maxheight"];node(around:12,${thin})["maxheight"];way(around:12,${thin})["maxwidth"];way(around:12,${thin})["maxweight"];node(around:12,${thin})["highway"="passing_place"];way(around:8,${thin})["lanes"="1"]["highway"~"^(primary|secondary|tertiary|unclassified)$"];);out center tags 400;`);
     const fz = b.fz || {}, limits = [];
     for (const e of els) {
       const t = e.tags || {}, p = elPos(e);
@@ -958,6 +960,76 @@ async function geofabrikLaden(wahl, step, neu) {
   for await (const chunk of r.body) { n += chunk.length; if (!out.write(chunk)) await new Promise(res => out.once("drain", res)); if (Date.now() - last > 3000) { last = Date.now(); step(`Kartendaten „${wahl.name}“ werden geladen: ${Math.round(n / 1048576)}${total ? " von " + Math.round(total / 1048576) : ""} MB …`); } }
   await new Promise((res, rej) => out.end(e => e ? rej(e) : res())); fs.renameSync(tmp, f); return f;
 }
+/* Engstellen (Höhe/Breite/Gewicht, Ausweichstellen, einspurig) aus einer schon geladenen Geofabrik-Datei statt Overpass.
+   Pro Datei wird einmal eine kleine Liste gebaut (osm/<datei>.grenzen.json), danach ist die Prüfung sofort fertig. */
+const ENG_MEM = {};
+async function engstellenListe(pbf) {
+  const f = pbf.replace(/\.osm\.pbf$/, ".grenzen.json");
+  if (ENG_MEM[f] && ENG_MEM[f].t >= fs.statSync(pbf).mtimeMs) return ENG_MEM[f].l;
+  try { if (fs.statSync(f).mtimeMs >= fs.statSync(pbf).mtimeMs) { const l = readJsonFile(f, null); if (l) { ENG_MEM[f] = { t: fs.statSync(f).mtimeMs, l }; return l; } } } catch (e) {}
+  const w = f + ".arbeit"; fs.mkdirSync(w, { recursive: true });
+  try {
+    await sh("osmium", ["tags-filter", pbf, "nw/maxheight", "w/maxwidth", "w/maxweight", "n/highway=passing_place", "w/lanes=1", "-o", path.join(w, "f.pbf"), "--overwrite"]);
+    await sh("osmium", ["export", path.join(w, "f.pbf"), "-f", "geojsonseq", "-a", "type", "-x", "print_record_separator=false", "-o", path.join(w, "f.geojsonseq"), "--overwrite"]);
+    const l = [], KEEP = ["maxheight", "maxwidth", "maxweight", "highway", "lanes", "name", "ref"];
+    const rl = require("readline").createInterface({ input: fs.createReadStream(path.join(w, "f.geojsonseq")), crlfDelay: Infinity });
+    for await (const line of rl) {
+      if (!line.trim()) continue; let ft; try { ft = JSON.parse(line); } catch (e) { continue; }
+      const pr = ft.properties || {}, g = ft.geometry; if (!g) continue;
+      if (pr.lanes === "1" && !pr.maxheight && !pr.maxwidth && !pr.maxweight && !/^(primary|secondary|tertiary|unclassified)$/.test(pr.highway || "")) continue;
+      const t = {}; for (const k of KEEP) if (pr[k] != null) t[k] = pr[k];
+      const c = g.type === "Point" ? [g.coordinates] : g.type === "LineString" ? g.coordinates : g.type === "Polygon" ? g.coordinates[0] : g.type === "MultiLineString" ? g.coordinates.flat() : g.type === "MultiPolygon" ? g.coordinates.flatMap(p => p[0]) : [];
+      if (c.length) l.push({ y: pr["@type"] || (g.type === "Point" ? "node" : "way"), t, c: c.map(([lo, la]) => [+lo.toFixed(5), +la.toFixed(5)]) });
+    }
+    writeJson(f, l); ENG_MEM[f] = { t: Date.now(), l }; return l;
+  } finally { try { fs.rmSync(w, { recursive: true, force: true }); } catch (e) {} }
+}
+async function engstellenLokal(line) {
+  if (!line || line.length < 2 || !(await hatOsmium())) return null;
+  let dateien; try { dateien = fs.readdirSync(OSM_DIR).filter(n => n.endsWith(".osm.pbf")); } catch (e) { return null; }
+  if (!dateien.length) return null;
+  const idx = await geofabrikIndex(), st = Math.max(1, Math.ceil(line.length / 60)), pr = line.filter((_, i) => i % st === 0).concat([line[line.length - 1]]);
+  let best = null;
+  for (const ft of idx.features || []) {
+    const id = ft.properties && ft.properties.id, g = ft.geometry; if (!id || !g) continue;
+    const name = id.replace(/[^a-z0-9-]/gi, "_") + ".osm.pbf"; if (!dateien.includes(name)) continue;
+    if (!pr.every(([lo, la]) => inPoly(lo, la, g))) continue;
+    const ring = g.type === "Polygon" ? g.coordinates[0] : g.coordinates.flatMap(p => p[0]), lo = ring.map(c => c[0]), la = ring.map(c => c[1]);
+    const fl = (Math.max(...lo) - Math.min(...lo)) * (Math.max(...la) - Math.min(...la));
+    if (!best || fl < best.fl) best = { file: path.join(OSM_DIR, name), name: ft.properties.name, fl };
+  }
+  if (!best) return null;
+  const liste = await engstellenListe(best.file);
+  // Strecke in ein Raster aus ~200-m-Feldern legen, dann jeden Punkt nur gegen die Abschnitte in der Nähe prüfen
+  const lat0 = line[0][1] * Math.PI / 180, kx = 111320 * Math.cos(lat0), ky = 110540, Z = 200;
+  const P = line.map(([lo, la]) => [lo * kx, la * ky]), grid = new Map(), key = (x, y) => Math.floor(x / Z) + ":" + Math.floor(y / Z);
+  for (let i = 1; i < P.length; i++) {
+    const [ax, ay] = P[i - 1], [bx, by] = P[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / Z));
+    for (let s = 0; s <= n; s++) { const k = key(ax + (bx - ax) * s / n, ay + (by - ay) * s / n); if (!grid.has(k)) grid.set(k, new Set()); grid.get(k).add(i); }
+  }
+  const nah = (x, y, max) => { const gx = Math.floor(x / Z), gy = Math.floor(y / Z);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) { const s = grid.get((gx + dx) + ":" + (gy + dy)); if (!s) continue;
+      for (const i of s) { const [ax, ay] = P[i - 1], [bx, by] = P[i], vx = bx - ax, vy = by - ay, L2 = vx * vx + vy * vy, u = L2 ? Math.max(0, Math.min(1, ((x - ax) * vx + (y - ay) * vy) / L2)) : 0;
+        if (Math.hypot(x - ax - u * vx, y - ay - u * vy) <= max) return true; } }
+    return false; };
+  const els = [];
+  for (const e of liste) {
+    const max = e.t.lanes === "1" && !e.t.maxheight && !e.t.maxwidth && !e.t.maxweight ? 8 : 12;
+    // Punkte (Durchfahrten, Ausweichstellen): Abstand zum Punkt. Straßen: die Route muss ein Stück AUF ihr fahren
+    // (Mitte und beide Enden eines Abschnitts nahe der Route) – Querstraßen, die nur an einer Kreuzung berühren, zählen nicht.
+    let hit = null;
+    if (e.c.length === 1) { const [lo, la] = e.c[0]; if (nah(lo * kx, la * ky, max)) hit = e.c[0]; }
+    else { let gesamt = 0, drauf = 0, mp = null;
+      for (let i = 1; i < e.c.length; i++) {
+        const [a, b] = [e.c[i - 1], e.c[i]], m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], len = Math.hypot((b[0] - a[0]) * kx, (b[1] - a[1]) * ky); gesamt += len;
+        if (nah(m[0] * kx, m[1] * ky, max) && nah(a[0] * kx, a[1] * ky, max) && nah(b[0] * kx, b[1] * ky, max)) { drauf += len; mp = mp || m; }
+      }
+      if (mp && drauf >= Math.min(20, gesamt * 0.8)) hit = mp; }
+    if (hit) els.push({ type: e.y, tags: e.t, center: { lat: hit[1], lon: hit[0] } });
+    if (els.length >= 400) break;
+  }
+  els.quelle = best.name; return els;
+}
 const istSight = (t, typ) => t.name && (/^(attraction|museum|viewpoint|gallery|zoo|aquarium|theme_park)$/.test(t.tourism || "") || /^(castle|palace|manor|fort|ruins|monastery|abbey|archaeological_site)$/.test(t.historic || "")
   || (t.wikidata && (/^(monument|memorial|church|tower)$/.test(t.historic || "") || /^(park|garden|nature_reserve)$/.test(t.leisure || "") || t.amenity === "place_of_worship" || /^(peak|waterfall|beach|cave_entrance|cliff|bay|arch)$/.test(t.natural || "") || (typ === "node" && /^(town|village)$/.test(t.place || "")))));
 const istMarkt = t => t.shop === "supermarket" && t.name;
@@ -1008,6 +1080,7 @@ async function osmLokal(id, b, step) {
       else { const pts = g.type === "LineString" ? g.coordinates : g.type === "Polygon" ? g.coordinates[0] : g.type === "MultiPolygon" ? g.coordinates[0][0] : g.type === "MultiLineString" ? g.coordinates[0] : []; if (!pts.length) continue; lon = pts.reduce((s, c) => s + c[0], 0) / pts.length; lat = pts.reduce((s, c) => s + c[1], 0) / pts.length; }
       els.push({ type: typ, id: oid, tags, center: { lat, lon } });
     }
+    engstellenListe(pbf).catch(e => log("Engstellen-Liste", e.message)); // für die Routenprüfung schon mal vorbereiten
     return { sights: els.filter(e => istSight(e.tags, e.type)), markt: els.filter(e => istMarkt(e.tags)), werk: els.filter(e => istWerk(e.tags)), quelle: wahl.name };
   } finally { try { fs.rmSync(w, { recursive: true, force: true }); } catch (e) {} }
 }

@@ -613,7 +613,7 @@ const ASSIST = (() => {
         const km = dist(pos, t) / 1000;
         if (km < 20 && km > 0.5) {
           m.warned.push(i); LS.set("rt_as_maut_heute", m);
-          toast(`🛣️ In ca. ${Math.round(km)} km beginnt eine Mautstrecke (${num(t.km, 1)} km, ${flag(t.cc)}). ${paid ? "Deine Vignette gilt – außer bei eigener Maut: " + sonder : c && c.maut_art && c.maut_art.wert ? "Bezahlung: " + c.maut_art.wert : "Wie bezahlt wird: siehe Länder-Info"}`, 12000);
+          toast(`🛣️ In ca. ${Math.round(km)} km beginnt eine Mautstrecke (${num(t.km, 1)} km, ${flag(t.cc)}). ${paid ? "Deine Vignette gilt – außer auf Strecken mit eigener Maut (meist Tunnel, Liste in der Länder-Info)." : c && c.maut_art && c.maut_art.wert ? "Bezahlung: " + c.maut_art.wert : "Wie bezahlt wird: siehe Länder-Info"}`, 12000);
           try { navigator.vibrate && navigator.vibrate([300, 150, 300]); } catch (e) {}
           break;
         }
