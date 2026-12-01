@@ -416,6 +416,7 @@ const ASSIST = (() => {
   /* ---------- Funktion 3: Buchungstext ---------- */
   function textSheet(planId, tab) {
     const p = S.plan.find(x => x.id === planId); if (!p || !p.spot) return;
+    if (p.spot.art === "frei") return openSheet("✉️ Buchungstext", `<div class="card"><h3>${esc(p.spot.name)}</h3><div class="small">🌄 Für einen Freisteh-Platz gibt es keinen Buchungstext – dort wird nicht gebucht. Bitte vor Ort die Schilder und die Regeln in deiner Freisteh-Tabelle beachten (Mehr → Reiseassistent → Freisteh-Regeln).</div></div>`);
     const f = fz(), bt = p.bt, s = p.spot;
     const est = A.arr[p.d] && A.arr[p.d].at != null ? hm(A.arr[p.d].at) : "";
     const variant = (k, title) => { const x = bt && bt[k]; if (!x) return "";
@@ -480,6 +481,18 @@ const ASSIST = (() => {
       frage: allein ? "Could you please let me know whether a pitch is available and how I can book?" : "Could you please let us know whether a pitch is available and how we can book?",
       spaet: allein ? "As I will arrive late in the evening: is self check-in or a late arrival possible?" : "As we will arrive late in the evening: is self check-in or a late arrival possible?",
       danke: allein ? "Thank you very much, I look forward to hearing from you." : "Thank you very much, we look forward to hearing from you." };
+    // Wohnmobilstellplatz: meist von der Gemeinde verwaltet, wechselnde Ansprechpartner → genau sagen, um welchen Platz es geht und was wir wissen wollen
+    if (p.spot.art === "stellplatz") {
+      const ort = (p.spot.osm && (p.spot.osm["addr:city"] || p.spot.osm["addr:place"])) || "", platz = `„${p.spot.name}“${ort && !p.spot.name.toLowerCase().includes(ort.toLowerCase()) ? (lang === "de" ? ` in ${ort}` : ` in ${ort}`) : ""}`;
+      if (lang === "de") Object.assign(T, {
+        betreff: `Anfrage Wohnmobilstellplatz ${p.spot.name}${ort && !p.spot.name.includes(ort) ? ", " + ort : ""} – ${dt.toLocaleDateString("de-AT")}`,
+        satz: `${allein ? "ich wende mich" : "wir wenden uns"} an Sie wegen des Wohnmobilstellplatzes ${platz}. ${allein ? "Ich möchte" : "Wir möchten"} dort am ${datum} ${n > 1 ? `für ${n} Nächte` : "eine Nacht"} mit ${allein ? "meinem" : "unserem"} Wohnmobil übernachten (${allein ? "1 Person" : pers + " Personen"}, ${fzg.replace(/^einem /, "")}).`,
+        frage: `${allein ? "Könnten Sie mir" : "Könnten Sie uns"} bitte kurz mitteilen:\n– ob man einen Platz vorab reservieren kann oder ob die Plätze bei Ankunft frei vergeben werden,\n– wie und wo die Gebühr bezahlt wird (z. B. Automat, App oder vor Ort)${strom ? ",\n– ob es Stromanschluss gibt" : ""}?`, strom: "" });
+      else Object.assign(T, {
+        betreff: `Enquiry motorhome parking area ${p.spot.name}${ort && !p.spot.name.includes(ort) ? ", " + ort : ""} – ${dt.toLocaleDateString("en-GB")}`,
+        satz: `I am writing to you about the motorhome parking area (aire) ${platz}. ${allein ? "I would" : "We would"} like to stay there overnight on ${datum} for ${n > 1 ? `${n} nights` : "one night"} with ${allein ? "my" : "our"} motorhome (${allein ? "1 person" : pers + " people"}, ${fzg.replace(/^a /, "")}).`,
+        frage: `Could you please let ${allein ? "me" : "us"} know:\n– whether a pitch can be reserved in advance or whether pitches are allocated on arrival,\n– how and where the fee is paid (e.g. machine, app or on site)${strom ? ",\n– whether electric hook-up is available" : ""}?`, strom: "" });
+    }
     const brief = extra => `${T.anrede}\n\n${T.satz}${T.strom}${T.zeit}\n\n${extra ? extra + "\n\n" : ""}${T.frage}\n\n${T.danke}\n\n${T.gruss}\n${namen}`.trim();
     const normal = { betreff: T.betreff, text: brief(""), deutsch: "" }, spaet = { betreff: T.betreff + (lang === "de" ? " – späte Anreise" : " – late arrival"), text: brief(T.spaet), deutsch: "" };
     if (lang !== "de") { normal.deutsch = "Standardtext auf Englisch: Anfrage, ob ein Stellplatz frei ist (Datum, Nächte, Personen, Fahrzeug" + (strom ? ", Stromanschluss" : "") + (u ? ", Ankunftszeit" : "") + ") und wie man bucht."; spaet.deutsch = normal.deutsch + " Zusätzlich: Frage nach Self-Check-in bzw. später Anreise."; }
