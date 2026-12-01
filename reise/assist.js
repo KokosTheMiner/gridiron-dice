@@ -177,12 +177,13 @@ const ASSIST = (() => {
     if (nass && A.sort !== "stars") items.sort((a, b) => (b.drinnen === true) - (a.drinnen === true));
     const names = sights ? KAT : ART;
     const chips = `<div class="chips" style="margin-bottom:8px"><button class="chip ${A.filt ? "" : "on"}" data-act="asFilt" data-a="">Alle (${set.items.length})</button>${kats.map(k => `<button class="chip ${A.filt === k ? "on" : ""}" data-act="asFilt" data-a="${k}">${names[k][0]} ${names[k][1]}</button>`).join("")}</div>
-      <div class="chips" style="margin-bottom:12px"><span class="mut small" style="align-self:center">Sortieren:</span><button class="chip ${A.sort === "dist" ? "on" : ""}" data-act="asSort" data-a="dist">nach Entfernung</button><button class="chip ${A.sort === "stars" ? "on" : ""}" data-act="asSort" data-a="stars">nach Bewertung</button></div>`;
+      <div class="chips" style="margin-bottom:12px"><span class="mut small" style="align-self:center">Sortieren:</span><button class="chip ${A.sort === "dist" ? "on" : ""}" data-act="asSort" data-a="dist">nach Entfernung</button>${set.offline ? "" : `<button class="chip ${A.sort === "stars" ? "on" : ""}" data-act="asSort" data-a="stars">nach Bewertung</button>`}<button class="chip ${A.sort === "karte" ? "on" : ""}" data-act="asSort" data-a="karte">🗺️ Karte</button></div>`;
+    A._mapItems = A.sort === "karte" ? items : null;
     return `<div class="mut small" style="margin-bottom:8px">📌 ${esc(set.center.name)}${set.day ? " · für " + fmtDay(set.day) : ""} · gesucht am ${fmtDT(set.at)}</div>
       ${set.hinweis ? `<div class="card note small">ℹ️ ${esc(set.hinweis)}</div>` : ""}
       ${nass ? `<div class="card note small">🌧️ Für ${fmtShort(set.day)} sind ${num(w.regen, 1)} mm Regen angesagt – Ziele drinnen oder geschützt stehen oben.</div>` : ""}
       ${uzHTML(uzCheck(set.center.name, set.center.cc), set.center.name)}
-      ${sights ? "" : marktHTML(set)}${chips}${items.map(it => sights ? sightCard(it, set) : spotCard(it, set)).join("") || '<div class="card mut">Keine Vorschläge in dieser Rubrik.</div>'}
+      ${sights ? "" : marktHTML(set)}${chips}${A.sort === "karte" ? `<div id="asSetMap" style="height:62vh;border-radius:14px;margin-bottom:10px"></div><div class="mut small" style="margin-bottom:12px">📌 = Suchort · Punkt antippen für Infos, Merken und Details. Darunter die Liste.</div>` : ""}${items.map(it => sights ? sightCard(it, set) : spotCard(it, set)).join("") || '<div class="card mut">Keine Vorschläge in dieser Rubrik.</div>'}
       ${set.offline ? `<button class="btn big sec" data-act="asPkKi" data-a="${set.id}" ${A.busy ? "disabled" : ""}>🤖 Eintritt, Parken &amp; Kurzinfo für die ersten 6${A.filt ? " dieser Rubrik" : ""} ergänzen (KI, ca. ${usd((A.status && A.status.est && A.status.est.sights) || 0.15)})</button><div class="mut small" style="text-align:center;margin:6px 0 10px">Die Ergebnisse kommen als eigener Vorschlag dazu.</div>` : ""}
       ${set.ende ? `<div class="mut small" style="text-align:center;margin:8px 0">${set.offline ? `${set.items.length} Ziele aus dem Reisepaket im Umkreis von ${Math.round((set.radius || 25000) / 1000)} km.` : "Keine weiteren passenden Vorschläge gefunden."}</div>` : `<button class="btn big sec" data-act="asMore" data-a="${set.id}" ${A.busy ? "disabled" : ""}>${A.busy ? "⏳ lädt …" : "＋ Weitere laden"}</button>`}
       <div class="mut small" style="margin-top:12px">Daten: © OpenStreetMap-Mitwirkende (ODbL), ersatzweise Wikipedia/Wikidata · Fahrzeiten: openrouteservice (wie für einen Pkw) · Sterne: Google Maps, nur mit Netz (dürfen nicht gespeichert werden) · Recherche: KI mit Websuche – jede Angabe mit Quelle und Abrufdatum.</div>`;
@@ -196,7 +197,7 @@ const ASSIST = (() => {
   function sightCard(it, set) {
     const [ic, lab] = KAT[it.kat] || KAT.sonst, have = inPlan(it.id), pk = it.park || {};
     const done = have.length ? `<span class="mut small">✓ ${have.map(p => p.d ? "am " + fmtShort(p.d) : "gemerkt").join(", ")}</span>` : "";
-    return `<div class="card ascard"><div class="row"><span class="akat">${ic} ${lab}</span><span class="grow"></span><span data-sk="${esc(it.id)}">${starHTML(it)}</span></div>
+    return `<div class="card ascard" id="asC_${cid(it.id)}"><div class="row"><span class="akat">${ic} ${lab}</span><span class="grow"></span><span data-sk="${esc(it.id)}">${starHTML(it)}</span></div>
       <h3 style="margin:8px 0 4px">${esc(it.name)}</h3>
       <div class="small">${it.kurz ? esc(it.kurz) + (it.kurzQ ? ` <span class="asrc">(${esc(it.kurzQ)})</span>` : "") : `<span class="mut">Kurzinfo: ${it.ki ? "nicht gefunden" : "nicht geprüft"}</span>`}</div>
       ${it.osm && it.osm.opening_hours ? `<div class="aline">🕐 Öffnungszeiten: ${esc(it.osm.opening_hours)} <span class="asrc">(OpenStreetMap, ${fmtDate(it.abruf)})</span></div>` : ""}
@@ -211,7 +212,7 @@ const ASSIST = (() => {
     const vor = it.vorlauf && it.vorlauf.wert ? val(it.vorlauf, it) : it.art === "frei" ? '<span class="mut">–</span>' : `<span class="mut">Vorlaufzeit unbekannt, bitte anfragen</span>`;
     const contact = [it.telefon && it.telefon.wert && `☎️ ${val(it.telefon, it)}`, it.email && it.email.wert && `✉️ ${val(it.email, it)}`].filter(Boolean).join(" · ");
     const rule = it.art === "frei" ? `<div class="card note small" style="margin:8px 0 0">🌄 Regel aus deiner Freisteh-Tabelle (${esc(it.regel ? it.regel.land : "?")}, ${esc(it.regel ? STATUS[it.regel.status] || it.regel.status : "?")}${it.regel && it.regel.geprueft ? ", geprüft am " + fmtDate(it.regel.geprueft) : ", noch nicht geprüft"}): ${esc(it.regel ? it.regel.text : "keine Regel")}${it.regel && it.regel.quelle ? ` <a href="${esc(it.regel.quelle)}" target="_blank" rel="noopener">Quelle</a>` : ""}<br>Grundlage: Parkplatz mit „Übernachten erlaubt“ laut OpenStreetMap – vor Ort Schilder beachten.</div>` : "";
-    return `<div class="card ascard ${it.spaet ? "aslate" : ""}"><div class="row"><span class="akat">${ic} ${lab}</span><span class="grow"></span><span data-sk="${esc(it.id)}">${starHTML(it)}</span></div>
+    return `<div class="card ascard ${it.spaet ? "aslate" : ""}" id="asC_${cid(it.id)}"><div class="row"><span class="akat">${ic} ${lab}</span><span class="grow"></span><span data-sk="${esc(it.id)}">${starHTML(it)}</span></div>
       <h3 style="margin:8px 0 4px">${esc(it.name)}</h3>
       <div class="aline">📏 ${distHTML(it, "vom Tagesziel")}</div>
       ${it.art === "frei" ? "" : `<div class="aline">💶 Preis pro Nacht: ${val(it.preis, it)}</div>
@@ -231,10 +232,25 @@ const ASSIST = (() => {
   async function openSet(id) {
     const set = SETS.find(s => s.id === id); if (!set) return;
     A.sheetSet = id; A.filt = ""; A.sort = "dist";
-    openSheet(set.kind === "sights" ? "🏰 Sehenswürdigkeiten" : "🏕️ Übernachtung", `<div id="asSet">${setHTML(set)}</div>`);
+    openSheet(set.kind === "sights" ? "🏰 Sehenswürdigkeiten" : "🏕️ Übernachtung", `<div id="asSet">${setHTML(set)}</div>`, () => mountSetMap(set));
     loadStars(set);
   }
-  function redrawSet() { const set = SETS.find(s => s.id === A.sheetSet), el = $("#asSet"); if (set && el) { const y = $("#sheet").scrollTop; el.innerHTML = setHTML(set); $("#sheet").scrollTop = y; } }
+  function redrawSet() { const set = SETS.find(s => s.id === A.sheetSet), el = $("#asSet"); if (set && el) { const y = $("#sheet").scrollTop; el.innerHTML = setHTML(set); $("#sheet").scrollTop = y; mountSetMap(set); } }
+  const cid = id => String(id).replace(/[^a-z0-9]/gi, "_");
+  // Karte der Vorschläge (Leaflet wie in der Tagebuch-Karte); Kacheln kommen aus dem Offline-Speicher, soweit schon geladen
+  function mountSetMap(set) {
+    const el = $("#asSetMap"); if (!el || typeof L === "undefined") return;
+    const items = A._mapItems || [], m = L.map(el, { zoomControl: true }); L.tileLayer(TILE, { maxZoom: 19, attribution: OSM_ATTR }).addTo(m);
+    const names = set.kind === "sights" ? KAT : ART, b = [[set.center.lat, set.center.lon]];
+    L.marker([set.center.lat, set.center.lon], { icon: L.divIcon({ className: "asmk", html: "📌", iconSize: [28, 28], iconAnchor: [14, 26] }) }).addTo(m).bindPopup(`<b>${esc(set.center.name)}</b><br>Suchort`);
+    for (const it of items) {
+      const [ic, lab] = names[set.kind === "sights" ? it.kat : it.art] || ["📍", ""]; b.push([it.lat, it.lon]);
+      const kurz = it.kurz ? esc(it.kurz.length > 160 ? it.kurz.slice(0, 157) + " …" : it.kurz) : "";
+      L.marker([it.lat, it.lon], { icon: L.divIcon({ className: "asmk", html: ic, iconSize: [30, 30], iconAnchor: [15, 15] }) }).addTo(m)
+        .bindPopup(`<b>${esc(it.name)}</b><div class="small">${esc(lab)} · ${num(it.luft, 1)} km</div>${kurz ? `<div class="small" style="margin-top:4px">${kurz}</div>` : ""}<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${set.kind === "sights" ? `<button class="btn sm" data-act="asMerk" data-a="${set.id}" data-b="${esc(it.id)}">⭐ Merken</button>` : ""}<button class="btn sm sec" data-act="asGoCard" data-a="${cid(it.id)}">Details ↓</button></div>`, { maxWidth: 260 });
+    }
+    m.fitBounds(b, { padding: [24, 24], maxZoom: 14 }); setTimeout(() => m.invalidateSize(), 150);
+  }
   async function loadStars(set) {
     if (!navigator.onLine || !SRV) return;
     if (!A.status) await refreshStatus();
@@ -1706,6 +1722,7 @@ const ASSIST = (() => {
     async asEwDel(a) { if (!confirm("Entwurf verwerfen?")) return; await ADB.del("kv", ewKey(a)); const el = $("#asEwBody"); if (el) { el.classList.add("mut"); el.textContent = "Entwurf verworfen."; } },
     asBew: a => bewRun(a),
     asPaket: () => paketSheet(),
+    asGoCard: a => { const el = document.getElementById("asC_" + a); if (!el) return; el.scrollIntoView({ behavior: "smooth", block: "start" }); el.style.outline = "3px solid var(--acc)"; setTimeout(() => { el.style.outline = ""; }, 2500); },
     async asPkTexte(a) { try { await call("paket?id=" + a + "&nur=texte", {}); toast("📝 Wikipedia-Texte werden am Heimserver nachgeholt – dauert ein paar Minuten, danach nochmal „Aufs Handy laden“.", 7000); paketSheet(); } catch (e) { toast(e.message, 6000); } }, asPkFind: () => paketFind(), asPaketLaden: a => paketLaden(a), asPaketVor: () => paketVorschlaege(),
     asPkGo(a) { const [i, um] = a.split("|"), x = A._pk[+i]; const name = x.name || x.display_name.split(",")[0];
       if (um === "0") paketStart({ name, area: +x.osm_id }); else { const km = +$("#asPkRad_" + i).value || 50; paketStart({ name: `${name} (${km} km)`, center: { lat: +x.lat, lon: +x.lon }, radius: km * 1000 }); } },
@@ -1778,6 +1795,8 @@ textarea.astext{min-height:160px;font:15px/1.5 system-ui;margin-top:8px}
 @keyframes asSpin{to{transform:rotate(360deg)}}
 .asbar{height:5px;background:#ffffff30;border-radius:9px;overflow:hidden;margin:6px 0 3px}.asbar i{display:block;height:100%;background:#ffd34d;transition:width 2.5s linear}
 .asbad{color:#b3261e;font-weight:700}.asok{color:#1e7b3a}
+.asmk{font-size:24px;line-height:30px;text-align:center;background:none;border:none;filter:drop-shadow(0 1px 2px #0007)}
+#asSetMap .leaflet-popup-content{margin:10px 12px;font:14px/1.4 system-ui}
 #asShow{position:fixed;inset:0;z-index:3000;background:#fff;overflow:auto;display:none}
 #asShow .asshowbar{position:sticky;top:0;display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;background:#fff;border-bottom:1px solid #ddd;font-size:15px}
 #asShow .asshowbody{padding:8px;display:flex;flex-direction:column;gap:12px;align-items:center}
