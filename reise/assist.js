@@ -242,6 +242,7 @@ const ASSIST = (() => {
   // Karte der Vorschläge (Leaflet wie in der Tagebuch-Karte); Kacheln kommen aus dem Offline-Speicher, soweit schon geladen
   function mountSetMap(set) {
     const el = $("#asSetMap"); if (!el || typeof L === "undefined") return;
+    L.Popup.prototype.options.autoPanPaddingTopLeft = L.point(60, 12); // Popup nicht unter den +/−-Knopf
     const items = A._mapItems || [], m = L.map(el, { zoomControl: true }); L.tileLayer(TILE, { maxZoom: 19, attribution: OSM_ATTR }).addTo(m);
     const names = set.kind === "sights" ? KAT : ART, b = [[set.center.lat, set.center.lon]];
     L.marker([set.center.lat, set.center.lon], { icon: L.divIcon({ className: "asmk", html: "📌", iconSize: [28, 28], iconAnchor: [14, 26] }) }).addTo(m).bindPopup(`<b>${esc(set.center.name)}</b><br>Suchort`);
@@ -1709,6 +1710,7 @@ const ASSIST = (() => {
     // Karte
     if (neu || !t.map) {
       if (t.map) t.map.remove();
+      L.Popup.prototype.options.autoPanPaddingTopLeft = L.point(60, 12);
       const m = t.map = L.map("asTpMap"); L.tileLayer(TILE, { maxZoom: 19, attribution: OSM_ATTR }).addTo(m);
       L.polyline(t.r.line, { color: "#0e7c7b", weight: 5, opacity: 0.85 }).addTo(m);
       m.fitBounds(L.latLngBounds(t.r.line), { padding: [20, 20] });
