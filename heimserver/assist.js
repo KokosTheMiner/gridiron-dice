@@ -939,11 +939,11 @@ async function geofabrikIndex() {
   const j = await r.json(); writeJson(f, j); return j;
 }
 // kleinster Geofabrik-Auszug, der alle Prüfpunkte der Region enthält
-async function geofabrikWahl(pruef) {
+async function geofabrikWahl(pruef, anteil = 1) {
   const idx = await geofabrikIndex(); let best = null;
   for (const ft of idx.features || []) {
     const g = ft.geometry, u = ft.properties && ft.properties.urls && ft.properties.urls.pbf; if (!g || !u) continue;
-    if (!pruef.every(([lon, lat]) => inPoly(lon, lat, g))) continue;
+    if (pruef.filter(([lon, lat]) => inPoly(lon, lat, g)).length < Math.ceil(pruef.length * anteil)) continue;
     const ring = (g.type === "Polygon" ? g.coordinates[0] : g.coordinates.flatMap(p => p[0])), lo = ring.map(c => c[0]), la = ring.map(c => c[1]);
     const flaeche = (Math.max(...lo) - Math.min(...lo)) * (Math.max(...la) - Math.min(...la));
     if (!best || flaeche < best.flaeche) best = { id: ft.properties.id, name: ft.properties.name, url: u, flaeche };
@@ -969,8 +969,10 @@ async function osmLokal(id, b, step) {
     step("Grenze der Region wird geholt …");
     const r = await fetch(`https://nominatim.openstreetmap.org/lookup?osm_ids=R${Math.round(b.area)}&format=json&polygon_geojson=1&polygon_threshold=0.003`, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(60000) });
     const j = (await r.json())[0]; if (!j || !j.geojson || !/Polygon/.test(j.geojson.type)) throw new Error("Grenze der Region nicht gefunden");
-    poly = j.geojson; const bb = j.boundingbox.map(Number); // [s, n, w, e]
-    pruef = [[bb[2], bb[0]], [bb[3], bb[0]], [bb[2], bb[1]], [bb[3], bb[1]], [+j.lon, +j.lat]];
+    poly = j.geojson;
+    // Prüfpunkte = Punkte der echten Grenze (nicht die Rechteck-Ecken, die liegen oft schon im Nachbarland) + Mittelpunkt
+    const rand = (poly.type === "Polygon" ? [poly.coordinates] : poly.coordinates).flatMap(p => p[0]), sch = Math.max(1, Math.floor(rand.length / 60));
+    pruef = rand.filter((_, i) => i % sch === 0).concat([[+j.lon, +j.lat]]);
   } else {
     const c = { lat: +b.center.lat, lon: +b.center.lon }, R = b.radius, ring = [];
     for (let i = 0; i <= 48; i++) { const a = i / 48 * 2 * Math.PI; ring.push([+(c.lon + R * Math.sin(a) / (111320 * Math.cos(c.lat * Math.PI / 180))).toFixed(5), +(c.lat + R * Math.cos(a) / 110540).toFixed(5)]); }
@@ -978,7 +980,10 @@ async function osmLokal(id, b, step) {
   }
   step("Passende Kartendatei wird gesucht (Geofabrik) …");
   // Inseln oder Küstenzipfel liegen manchmal knapp außerhalb – dann nur mit dem Mittelpunkt wählen
-  const wahl = await geofabrikWahl(pruef) || await geofabrikWahl([pruef[pruef.length - 1]]); if (!wahl) throw new Error("Keine passende Geofabrik-Kartendatei gefunden");
+  const wahl = await geofabrikWahl(pruef) || await geofabrikWahl(pruef, 0.9); if (!wahl) throw new Error("Keine passende Geofabrik-Kartendatei gefunden");
+  // nie riesige Dateien (ganz Europa o. Ä.) laden – dann lieber Overpass
+  try { const h = await fetch(wahl.url, { method: "HEAD", headers: { "User-Agent": UA }, signal: AbortSignal.timeout(30000) }), mb = (+h.headers.get("content-length") || 0) / 1048576;
+    if (mb > 3000) throw new Error(`Kartendatei „${wahl.name}“ wäre zu groß (${Math.round(mb)} MB)`); } catch (e) { if (/zu groß/.test(e.message)) throw e; }
   const pbf = await geofabrikLaden(wahl, step, b.neuLaden);
   const w = path.join(OSM_DIR, "arbeit-" + id); fs.mkdirSync(w, { recursive: true });
   try {
