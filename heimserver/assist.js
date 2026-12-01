@@ -882,7 +882,48 @@ async function overpassBig(q, step, maxMin = 180) {
   throw new Error("OpenStreetMap war zu lange ausgelastet – bitte später (am besten nachts) nochmal starten.");
 }
 const pause = ms => new Promise(r => setTimeout(r, ms));
-async function wmFetch(u) { const r = await fetch(u, { headers: { "User-Agent": UA + " (privat, Reisetagebuch)" }, signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error("Wikimedia " + r.status); return r.json(); }
+// Wikimedia bremst bei zu vielen Anfragen (429): dann warten (Retry-After bzw. 5, 10, 20, 40 s) und nochmal
+async function wmFetch(u) {
+  for (let i = 0; ; i++) {
+    const r = await fetch(u, { headers: { "User-Agent": UA + " (privat, Reisetagebuch)" }, signal: AbortSignal.timeout(30000) });
+    if (r.ok) return r.json();
+    if (![429, 503].includes(r.status) || i >= 5) throw new Error("Wikimedia " + r.status);
+    const ra = +r.headers.get("retry-after"); await pause((ra > 0 && ra < 300 ? ra : 5 * 2 ** i) * 1000);
+  }
+}
+// Bekanntheit (Wikidata) und Kurzbeschreibung (Wikipedia, deutsch bevorzugt) – gemächlich, etwa eine Anfrage pro Sekunde
+async function paketWiki(items, step) {
+  const wds = [...new Set(items.map(x => x.wd).filter(q => /^Q\d+$/.test(q || "")))].slice(0, 8000), wdInfo = {};
+  for (let i = 0; i < wds.length; i += 50) {
+    step(`Wikidata: ${Math.min(i + 50, wds.length)} von ${wds.length} …`);
+    try { const j = await wmFetch(`https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=sitelinks&ids=${wds.slice(i, i + 50).join("|")}`);
+      for (const [q, e] of Object.entries(j.entities || {})) { const sl = e.sitelinks || {}; wdInfo[q] = { p: Object.keys(sl).length, de: sl.dewiki && sl.dewiki.title, en: sl.enwiki && sl.enwiki.title }; } } catch (e) { log("paket wikidata", e.message); }
+    await pause(1000);
+  }
+  for (const x of items) { const w = wdInfo[x.wd]; if (w) { x.p = w.p; if (w.de) x.wp = "de:" + w.de; else if (w.en && (!x.wp || x.wp.startsWith("en:"))) x.wp = "en:" + w.en; } }
+  for (const lang of ["de", "en"]) {
+    const list = items.filter(x => x.wp && x.wp.startsWith(lang + ":") && !(x.tx && x.txl === lang)).sort((a, b) => b.p - a.p).slice(0, 4000);
+    for (let i = 0; i < list.length; i += 20) {
+      step(`Wikipedia (${lang}): ${Math.min(i + 20, list.length)} von ${list.length} Kurzbeschreibungen …`);
+      const part = list.slice(i, i + 20), byTitle = new Map(part.map(x => [x.wp.slice(3), x]));
+      try {
+        const j = await wmFetch(`https://${lang}.wikipedia.org/w/api.php?action=query&format=json&prop=extracts&exintro=1&explaintext=1&exsentences=3&exlimit=20&redirects=1&titles=${encodeURIComponent(part.map(x => x.wp.slice(3)).join("|"))}`);
+        const map = {}; for (const r of (j.query && j.query.redirects) || []) map[r.to] = r.from; for (const r of (j.query && j.query.normalized) || []) map[r.to] = r.from;
+        for (const pg of Object.values((j.query && j.query.pages) || {})) { const x = byTitle.get(pg.title) || byTitle.get(map[pg.title]) || byTitle.get(map[map[pg.title]]); if (x && pg.extract) { x.tx = str(pg.extract.replace(/\s+/g, " ").trim(), 600); x.txl = lang; } }
+      } catch (e) { log("paket wikipedia", e.message); }
+      await pause(1000);
+    }
+  }
+}
+// nur die Wikipedia-Texte eines fertigen Pakets nachholen (ohne OpenStreetMap)
+async function paketTexte(id) {
+  const d = readJsonFile(paketFile(id), null); if (!d) throw new Error("Paket nicht gefunden");
+  const step = t => paketSet(id, { phase: t });
+  await paketWiki(d.items, step);
+  d.textAbruf = ymd(); d.abruf = ymd(); writeJson(paketFile(id), d);
+  const m = readJsonFile(paketMeta(id), {});
+  paketSet(id, { status: "fertig", phase: m.fehlt && m.fehlt.length ? `${m.fehlt.join(" und ")} nicht geholt (OpenStreetMap ausgelastet) – mit „Neu holen“ nachholen.` : "", counts: { ...(m.counts || {}), texte: d.items.filter(x => x.tx).length }, size: fs.statSync(paketFile(id)).size, abruf: ymd() });
+}
 async function paketBauen(id, b) {
   const step = t => paketSet(id, { phase: t });
   const sel = b.area ? `(area.a)` : `(around:${Math.round(b.radius)},${(+b.center.lat).toFixed(5)},${(+b.center.lon).toFixed(5)})`;
@@ -910,29 +951,7 @@ node${sel}["place"~"^(town|village)$"]["name"]["wikidata"];
     const key = normName(t.name) + Math.round(p.lat * 200) + Math.round(p.lon * 200); if (seen.has(key)) continue; seen.add(key);
     items.push({ i: "osm:" + e.type[0] + e.id, n: t["name:de"] || t.name, no: t.name, k: katOf(t), la: +p.lat.toFixed(5), lo: +p.lon.toFixed(5), w: webOf(t) || undefined, oh: t.opening_hours || undefined, fee: t.fee || undefined, wd: t.wikidata || undefined, wp: t.wikipedia || undefined, ort: t["addr:city"] || t["addr:place"] || undefined, p: 0 });
   }
-  // Wikidata: Bekanntheit (Zahl der Wikipedia-Sprachen) und deutscher/englischer Artikel
-  const wds = [...new Set(items.map(x => x.wd).filter(q => /^Q\d+$/.test(q || "")))].slice(0, 6000), wdInfo = {};
-  for (let i = 0; i < wds.length; i += 50) {
-    step(`Wikidata: ${Math.min(i + 50, wds.length)} von ${wds.length} …`);
-    try { const j = await wmFetch(`https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=sitelinks&ids=${wds.slice(i, i + 50).join("|")}`);
-      for (const [q, e] of Object.entries(j.entities || {})) { const sl = e.sitelinks || {}; wdInfo[q] = { p: Object.keys(sl).length, de: sl.dewiki && sl.dewiki.title, en: sl.enwiki && sl.enwiki.title }; } } catch (e) { log("paket wikidata", e.message); }
-    await pause(150);
-  }
-  for (const x of items) { const w = wdInfo[x.wd]; if (w) { x.p = w.p; if (w.de) x.wp = "de:" + w.de; else if (w.en && !x.wp) x.wp = "en:" + w.en; } }
-  // Wikipedia-Kurzbeschreibung (erste Sätze), deutsch bevorzugt – die bekanntesten zuerst
-  for (const lang of ["de", "en"]) {
-    const list = items.filter(x => x.wp && x.wp.startsWith(lang + ":") && !x.tx).sort((a, b) => b.p - a.p).slice(0, 3000);
-    for (let i = 0; i < list.length; i += 20) {
-      step(`Wikipedia (${lang}): ${Math.min(i + 20, list.length)} von ${list.length} Kurzbeschreibungen …`);
-      const part = list.slice(i, i + 20), byTitle = new Map(part.map(x => [x.wp.slice(3), x]));
-      try {
-        const j = await wmFetch(`https://${lang}.wikipedia.org/w/api.php?action=query&format=json&prop=extracts&exintro=1&explaintext=1&exsentences=3&exlimit=20&redirects=1&titles=${encodeURIComponent(part.map(x => x.wp.slice(3)).join("|"))}`);
-        const map = {}; for (const r of (j.query && j.query.redirects) || []) map[r.to] = r.from; for (const r of (j.query && j.query.normalized) || []) map[r.to] = r.from;
-        for (const pg of Object.values((j.query && j.query.pages) || {})) { const x = byTitle.get(pg.title) || byTitle.get(map[pg.title]) || byTitle.get(map[map[pg.title]]); if (x && pg.extract) { x.tx = str(pg.extract.replace(/\s+/g, " ").trim(), 600); x.txl = lang; } }
-      } catch (e) { log("paket wikipedia", e.message); }
-      await pause(150);
-    }
-  }
+  await paketWiki(items, step);
   const pt = e => { const p = elPos(e); return p ? { la: +p.lat.toFixed(5), lo: +p.lon.toFixed(5) } : null; };
   const markts = markt.map(e => { const t = e.tags || {}, p = pt(e); return p && { n: t.name, m: t.brand || undefined, oh: t.opening_hours || undefined, ...p }; }).filter(Boolean);
   const werks = werk.map(e => { const t = e.tags || {}, p = pt(e); if (!p) return null; const text = [t.name, t.brand, t.operator, Object.keys(t).filter(k => /^service:vehicle:/.test(k) && t[k] === "yes").join(" ")].join(" ");
@@ -1018,6 +1037,13 @@ async function handle(req, res, url, p, h) {
     if (p[0] === "pakete" && M === "GET") return h.json(res, 200, paketList());
     if (p[0] === "paket") {
       const id = q.get("id") || "";
+      if (M === "POST" && q.get("nur") === "texte") { // nur Wikipedia-Texte nachholen
+        if (!/^[a-z0-9]{6,20}$/.test(id) || !fs.existsSync(paketFile(id))) return h.json(res, 404, { error: "Paket nicht gefunden" });
+        if (paketList().some(m => m.status === "laeuft")) return h.json(res, 409, { error: "Es wird gerade schon ein Reisepaket gebaut – bitte warten." });
+        paketSet(id, { status: "laeuft", phase: "Wikipedia-Texte werden nachgeholt …" });
+        paketTexte(id).catch(e => { log("Reisepaket Texte", e.message); paketSet(id, { status: "fertig", phase: "Texte nachholen fehlgeschlagen: " + e.message }); });
+        return h.json(res, 200, { id });
+      }
       if (M === "POST") {
         const b = await h.readJson(req) || {}, name = str(b.name, 80);
         if (!name || (!b.area && !(b.center && isFinite(+b.center.lat) && isFinite(+b.center.lon)))) return h.json(res, 400, { error: "Region fehlt" });
