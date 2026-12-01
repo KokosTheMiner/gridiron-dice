@@ -483,7 +483,8 @@ const ASSIST = (() => {
       danke: allein ? "Thank you very much, I look forward to hearing from you." : "Thank you very much, we look forward to hearing from you." };
     // Wohnmobilstellplatz: meist von der Gemeinde verwaltet, wechselnde Ansprechpartner → genau sagen, um welchen Platz es geht und was wir wissen wollen
     if (p.spot.art === "stellplatz") {
-      const ort = (p.spot.osm && (p.spot.osm["addr:city"] || p.spot.osm["addr:place"])) || "", platz = `„${p.spot.name}“${ort && !p.spot.name.toLowerCase().includes(ort.toLowerCase()) ? (lang === "de" ? ` in ${ort}` : ` in ${ort}`) : ""}`;
+      const ort = (p.spot.osm && (p.spot.osm["addr:city"] || p.spot.osm["addr:place"])) || "", adr = p.spot.adresse || "";
+      const platz = `„${p.spot.name}“${adr ? ` (${adr})` : ort && !p.spot.name.toLowerCase().includes(ort.toLowerCase()) ? ` in ${ort}` : ""}`;
       if (lang === "de") Object.assign(T, {
         betreff: `Anfrage Wohnmobilstellplatz ${p.spot.name}${ort && !p.spot.name.includes(ort) ? ", " + ort : ""} – ${dt.toLocaleDateString("de-AT")}`,
         satz: `${allein ? "ich wende mich" : "wir wenden uns"} an Sie wegen des Wohnmobilstellplatzes ${platz}. ${allein ? "Ich möchte" : "Wir möchten"} dort am ${datum} ${n > 1 ? `für ${n} Nächte` : "eine Nacht"} mit ${allein ? "meinem" : "unserem"} Wohnmobil übernachten (${allein ? "1 Person" : pers + " Personen"}, ${fzg.replace(/^einem /, "")}).`,
@@ -1765,6 +1766,7 @@ const ASSIST = (() => {
       <div class="card">
       <label>Link (aus „Teilen“)</label><div class="row"><input class="grow" id="asHL" value="${esc(li.url)}" placeholder="https://…"><button class="btn sm sec" data-act="asHPaste">📋 Einfügen</button></div>
       <label>Name des Platzes</label><input id="asHN" value="${esc(li.name)}">
+      <label>Adresse (wichtig bei Stellplätzen)</label><div class="row"><input class="grow" id="asHAd" placeholder="z. B. Hauptstraße 33a, 3741 Pulkau"><button class="btn sm sec" data-act="asHAdPaste" title="Adresse einfügen">📋</button></div>
       <label>Wo? (Ort, Adresse oder Koordinaten wie „57.09105, -2.23966“)</label><div class="row"><input class="grow" id="asHO" value="" placeholder="${esc([li.name, li.ort].filter(Boolean).join(", ") || "z. B. 57.09105, -2.23966")}"><button class="btn sm sec" data-act="asHOPaste" title="Koordinaten einfügen">📋</button><button class="btn sm" data-act="asHFind">Suchen</button></div><div id="asHOR" class="list"></div>
       <div class="row"><div class="grow"><label>Art</label><select id="asHA"><option value="camping">⛺ Campingplatz</option><option value="stellplatz">🚐 Stellplatz</option><option value="frei">🌄 Freisteh-Platz</option></select></div></div>
       <label>Preis pro Nacht</label><input id="asHP" placeholder="z. B. 35–50 € (2 Personen)">
@@ -1784,7 +1786,7 @@ const ASSIST = (() => {
     const web = /^https?:\/\//.test(g("asHWeb")) ? g("asHWeb") : null, tage = /(\d+)\s*tag/i.exec(g("asHV"));
     const spot = { id: "hand:" + uid(), name, art: g("asHA"), lat: pos ? pos.lat : null, lon: pos ? pos.lon : null, cc: pos ? pos.cc : (A._hand.li.cc || ""), hand: true, link, abruf: today(), ki: true,
       preis: v(g("asHP")), rezeption: v(g("asHR") ? "bis " + g("asHR") : ""), rezeption_bis: g("asHR") || null, vorlauf: v(g("asHV")), vorlauf_tage: tage ? +tage[1] : null,
-      dusche: ja("asHD"), frischwasser: ja("asHW"), grauwasser: ja("asHG"), strom: ja("asHS"), telefon: v(g("asHT")), email: v(g("asHE")), offiziell: web, osm: { "addr:city": A._hand.li.ort || "" } };
+      dusche: ja("asHD"), frischwasser: ja("asHW"), grauwasser: ja("asHG"), strom: ja("asHS"), telefon: v(g("asHT")), email: v(g("asHE")), offiziell: web, adresse: g("asHAd").replace(/\s*\n\s*/g, ", ") || null, osm: { "addr:city": A._hand.li.ort || (g("asHAd").match(/\d{4,5}\s*,?\s*([^,\d]+?)\s*(,|$)/) || [])[1] || "" } };
     const d = $("#asHDay").value, n = Math.max(1, Math.min(30, +g("asHNi") || 1));
     const note = [spot.preis.wert ? "Preis: " + spot.preis.wert : "", spot.rezeption_bis ? "Rezeption bis " + spot.rezeption_bis : "", n > 1 ? n + " Nächte" : "", link ? hostOf(link) : ""].filter(Boolean).join(" · ");
     const p = await addPlan({ k: "buch", ti: (spot.art === "stellplatz" ? "🚐 " : spot.art === "frei" ? "🌄 " : "🏕️ ") + name, d, note, t: Date.now(), src: "hand", nights: n, spot, url: link || web || null });
@@ -1883,7 +1885,7 @@ const ASSIST = (() => {
     asHand: () => handSheet(""), asHSave: () => handSave(),
     async asHPaste() { try { const t = await navigator.clipboard.readText(); const li = linkInfo(t); if (!li.url && !li.name) return toast("In der Zwischenablage ist kein Link"); A._hand.li = li; $("#asHL").value = li.url; if (li.name) $("#asHN").value = li.name; $("#asHO").placeholder = [li.name, li.ort].filter(Boolean).join(", ") || "z. B. 57.09105, -2.23966"; toast("📋 Eingefügt"); } catch (e) { toast("Einfügen ging nicht – bitte lange ins Feld tippen und „Einfügen“ wählen"); } },
     async asHFind(all) {
-      const q = $("#asHO").value.trim() || (/^z. B./.test($("#asHO").placeholder) ? "" : $("#asHO").placeholder); if (!q) return toast("Ort oder Koordinaten eingeben"); const box = $("#asHOR"); box.innerHTML = '<div class="mut small">Suche …</div>';
+      const q = $("#asHO").value.trim() || ($("#asHAd") && $("#asHAd").value.trim()) || (/^z. B./.test($("#asHO").placeholder) ? "" : $("#asHO").placeholder); if (!q) return toast("Ort oder Koordinaten eingeben"); const box = $("#asHOR"); box.innerHTML = '<div class="mut small">Suche …</div>';
       // Koordinaten direkt eingefügt (z. B. aus Campercontact „57.09105, -2.23966“): Position übernehmen, ohne zu suchen
       let k = q.match(/^\s*(-?\d{1,2}\.\d+)\s*[,; ]\s*(-?\d{1,3}\.\d+)\s*$/);
       // auch Grad/Minuten/Sekunden wie „56° 58' 16" N, 2° 12' 20" W“
@@ -1899,6 +1901,7 @@ const ASSIST = (() => {
       catch (e) { box.innerHTML = '<div class="mut small">Ortssuche braucht Netz.</div>'; }
     },
     asHAll: () => ACTS.asHFind(true),
+    async asHAdPaste() { try { const t = (await navigator.clipboard.readText() || "").trim(); if (!t) return toast("Zwischenablage ist leer"); $("#asHAd").value = t.replace(/\s*\n\s*/g, ", "); } catch (e) { toast("Einfügen ging nicht – bitte lange ins Feld tippen und „Einfügen“ wählen"); } },
     async asHOPaste() { try { const t = (await navigator.clipboard.readText() || "").trim(); if (!t) return toast("Zwischenablage ist leer"); $("#asHO").value = t.split("\n")[0].trim(); ACTS.asHFind(); } catch (e) { toast("Einfügen ging nicht – bitte lange ins Feld tippen und „Einfügen“ wählen"); } },
     async asHPick(a) { const x = A._hres2[+a]; const c = await withProg("📌 Ort übernehmen", "Land und Region werden ermittelt …", () => centerFrom(+x.lat, +x.lon, $("#asHN").value.trim(), A._hand.li.cc, true)); A._hand.pos = { lat: c.lat, lon: c.lon, cc: c.cc }; $("#asHOR").innerHTML = `<div class="mut small">✓ ${esc(x.display_name.split(",").slice(0, 3).join(","))} gewählt</div>`; },
     asLand: a => landMake(a),
