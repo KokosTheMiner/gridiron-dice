@@ -917,6 +917,96 @@ async function paketWiki(items, step) {
     }
   }
 }
+/* ---------- OpenStreetMap-Daten lokal: Geofabrik-Auszug + osmium (zuverlässig, ohne öffentlichen Overpass-Server) ---------- */
+const OSM_DIR = path.join(DIR, "osm");
+const { execFile } = require("child_process");
+const sh = (cmd, args, ms = 30 * 60e3) => new Promise((res, rej) => execFile(cmd, args, { timeout: ms, maxBuffer: 64 * 1024 * 1024 }, (e, so, se) => e ? rej(new Error((se || e.message).toString().slice(-300))) : res(so)));
+let osmiumOk = null;
+async function hatOsmium() { if (osmiumOk == null) { try { await sh("osmium", ["--version"], 10000); osmiumOk = true; } catch (e) { osmiumOk = false; } } return osmiumOk; }
+// Punkt in (Multi-)Polygon – nur äußere Ringe, reicht für die Auswahl der Geofabrik-Datei
+function inPoly(lon, lat, geom) {
+  const polys = geom.type === "Polygon" ? [geom.coordinates] : geom.type === "MultiPolygon" ? geom.coordinates : [];
+  for (const poly of polys) { const ring = poly[0]; let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if ((yi > lat) !== (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) inside = !inside; }
+    if (inside) return true; }
+  return false;
+}
+async function geofabrikIndex() {
+  fs.mkdirSync(OSM_DIR, { recursive: true });
+  const f = path.join(OSM_DIR, "geofabrik-index.json");
+  try { if (Date.now() - fs.statSync(f).mtimeMs < 30 * 864e5) return readJsonFile(f, null); } catch (e) {}
+  const r = await fetch("https://download.geofabrik.de/index-v1.json", { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(120000) }); if (!r.ok) throw new Error("Geofabrik-Verzeichnis " + r.status);
+  const j = await r.json(); writeJson(f, j); return j;
+}
+// kleinster Geofabrik-Auszug, der alle Prüfpunkte der Region enthält
+async function geofabrikWahl(pruef) {
+  const idx = await geofabrikIndex(); let best = null;
+  for (const ft of idx.features || []) {
+    const g = ft.geometry, u = ft.properties && ft.properties.urls && ft.properties.urls.pbf; if (!g || !u) continue;
+    if (!pruef.every(([lon, lat]) => inPoly(lon, lat, g))) continue;
+    const ring = (g.type === "Polygon" ? g.coordinates[0] : g.coordinates.flatMap(p => p[0])), lo = ring.map(c => c[0]), la = ring.map(c => c[1]);
+    const flaeche = (Math.max(...lo) - Math.min(...lo)) * (Math.max(...la) - Math.min(...la));
+    if (!best || flaeche < best.flaeche) best = { id: ft.properties.id, name: ft.properties.name, url: u, flaeche };
+  }
+  return best;
+}
+async function geofabrikLaden(wahl, step, neu) {
+  const f = path.join(OSM_DIR, wahl.id.replace(/[^a-z0-9-]/gi, "_") + ".osm.pbf");
+  try { if (!neu && Date.now() - fs.statSync(f).mtimeMs < 7 * 864e5) return f; } catch (e) {}
+  const r = await fetch(wahl.url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(60 * 60e3) }); if (!r.ok) throw new Error("Geofabrik-Download " + r.status);
+  const total = +r.headers.get("content-length") || 0, tmp = f + ".tmp", out = fs.createWriteStream(tmp); let n = 0, last = 0;
+  for await (const chunk of r.body) { n += chunk.length; if (!out.write(chunk)) await new Promise(res => out.once("drain", res)); if (Date.now() - last > 3000) { last = Date.now(); step(`Kartendaten „${wahl.name}“ werden geladen: ${Math.round(n / 1048576)}${total ? " von " + Math.round(total / 1048576) : ""} MB …`); } }
+  await new Promise((res, rej) => out.end(e => e ? rej(e) : res())); fs.renameSync(tmp, f); return f;
+}
+const istSight = (t, typ) => t.name && (/^(attraction|museum|viewpoint|gallery|zoo|aquarium|theme_park)$/.test(t.tourism || "") || /^(castle|palace|manor|fort|ruins|monastery|abbey|archaeological_site)$/.test(t.historic || "")
+  || (t.wikidata && (/^(monument|memorial|church|tower)$/.test(t.historic || "") || /^(park|garden|nature_reserve)$/.test(t.leisure || "") || t.amenity === "place_of_worship" || /^(peak|waterfall|beach|cave_entrance|cliff|bay|arch)$/.test(t.natural || "") || (typ === "node" && /^(town|village)$/.test(t.place || "")))));
+const istMarkt = t => t.shop === "supermarket" && t.name;
+const istWerk = t => /^(car_repair|truck_repair)$/.test(t.shop || "") || t.craft === "car_repair";
+// Region ausschneiden, filtern und als Elemente (wie von Overpass) zurückgeben
+async function osmLokal(id, b, step) {
+  let poly, pruef;
+  if (b.area) {
+    step("Grenze der Region wird geholt …");
+    const r = await fetch(`https://nominatim.openstreetmap.org/lookup?osm_ids=R${Math.round(b.area)}&format=json&polygon_geojson=1&polygon_threshold=0.003`, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(60000) });
+    const j = (await r.json())[0]; if (!j || !j.geojson || !/Polygon/.test(j.geojson.type)) throw new Error("Grenze der Region nicht gefunden");
+    poly = j.geojson; const bb = j.boundingbox.map(Number); // [s, n, w, e]
+    pruef = [[bb[2], bb[0]], [bb[3], bb[0]], [bb[2], bb[1]], [bb[3], bb[1]], [+j.lon, +j.lat]];
+  } else {
+    const c = { lat: +b.center.lat, lon: +b.center.lon }, R = b.radius, ring = [];
+    for (let i = 0; i <= 48; i++) { const a = i / 48 * 2 * Math.PI; ring.push([+(c.lon + R * Math.sin(a) / (111320 * Math.cos(c.lat * Math.PI / 180))).toFixed(5), +(c.lat + R * Math.cos(a) / 110540).toFixed(5)]); }
+    poly = { type: "Polygon", coordinates: [ring] }; pruef = [[c.lon, c.lat], ring[0], ring[12], ring[24], ring[36]];
+  }
+  step("Passende Kartendatei wird gesucht (Geofabrik) …");
+  // Inseln oder Küstenzipfel liegen manchmal knapp außerhalb – dann nur mit dem Mittelpunkt wählen
+  const wahl = await geofabrikWahl(pruef) || await geofabrikWahl([pruef[pruef.length - 1]]); if (!wahl) throw new Error("Keine passende Geofabrik-Kartendatei gefunden");
+  const pbf = await geofabrikLaden(wahl, step, b.neuLaden);
+  const w = path.join(OSM_DIR, "arbeit-" + id); fs.mkdirSync(w, { recursive: true });
+  try {
+    writeJson(path.join(w, "region.geojson"), { type: "Feature", properties: {}, geometry: poly });
+    step(`Region wird aus „${wahl.name}“ ausgeschnitten (osmium) …`);
+    await sh("osmium", ["extract", "-p", path.join(w, "region.geojson"), pbf, "-o", path.join(w, "region.pbf"), "--overwrite"]);
+    step("Sehenswürdigkeiten, Supermärkte und Werkstätten werden herausgesucht …");
+    await sh("osmium", ["tags-filter", path.join(w, "region.pbf"), "nwr/tourism=attraction,museum,viewpoint,gallery,zoo,aquarium,theme_park", "nwr/historic=castle,palace,manor,fort,ruins,monastery,abbey,archaeological_site,monument,memorial,church,tower",
+      "nwr/leisure=park,garden,nature_reserve", "nwr/amenity=place_of_worship", "nwr/natural=peak,waterfall,beach,cave_entrance,cliff,bay,arch", "n/place=town,village", "nwr/shop=supermarket,car_repair,truck_repair", "nwr/craft=car_repair", "-o", path.join(w, "filter.pbf"), "--overwrite"]);
+    await sh("osmium", ["export", path.join(w, "filter.pbf"), "-f", "geojsonseq", "-a", "type,id", "-x", "print_record_separator=false", "-o", path.join(w, "out.geojsonseq"), "--overwrite"]);
+    step("Ergebnis wird ausgewertet …");
+    const els = [], seen = new Set();
+    const rl = require("readline").createInterface({ input: fs.createReadStream(path.join(w, "out.geojsonseq")), crlfDelay: Infinity });
+    for await (const line of rl) {
+      if (!line.trim()) continue; let ft; try { ft = JSON.parse(line); } catch (e) { continue; }
+      const pr = ft.properties || {}, typ = pr["@type"], oid = pr["@id"]; if (!typ || oid == null) continue;
+      const tags = {}; for (const [k, v] of Object.entries(pr)) if (k[0] !== "@") tags[k] = v;
+      if (!(istSight(tags, typ) || istMarkt(tags) || istWerk(tags))) continue;
+      const key = typ + oid; if (seen.has(key)) continue; seen.add(key); // Flächen können als Weg und Relation auftauchen
+      const g = ft.geometry; let lat, lon;
+      if (g.type === "Point") [lon, lat] = g.coordinates;
+      else { const pts = g.type === "LineString" ? g.coordinates : g.type === "Polygon" ? g.coordinates[0] : g.type === "MultiPolygon" ? g.coordinates[0][0] : g.type === "MultiLineString" ? g.coordinates[0] : []; if (!pts.length) continue; lon = pts.reduce((s, c) => s + c[0], 0) / pts.length; lat = pts.reduce((s, c) => s + c[1], 0) / pts.length; }
+      els.push({ type: typ, id: oid, tags, center: { lat, lon } });
+    }
+    return { sights: els.filter(e => istSight(e.tags, e.type)), markt: els.filter(e => istMarkt(e.tags)), werk: els.filter(e => istWerk(e.tags)), quelle: wahl.name };
+  } finally { try { fs.rmSync(w, { recursive: true, force: true }); } catch (e) {} }
+}
+
 // nur die Wikipedia-Texte eines fertigen Pakets nachholen (ohne OpenStreetMap)
 async function paketTexte(id) {
   const d = readJsonFile(paketFile(id), null); if (!d) throw new Error("Paket nicht gefunden");
@@ -930,8 +1020,13 @@ async function paketBauen(id, b) {
   const step = t => paketSet(id, { phase: t });
   const sel = b.area ? `(area.a)` : `(around:${Math.round(b.radius)},${(+b.center.lat).toFixed(5)},${(+b.center.lon).toFixed(5)})`;
   const head = `[out:json][timeout:300][maxsize:1073741824];${b.area ? `area(id:${3600000000 + Math.round(b.area)})->.a;` : ""}`;
+  // zuerst lokal (Geofabrik + osmium), nur im Notfall über den öffentlichen Overpass-Server
+  let sights, markt = [], werk = [], osmQuelle = "OpenStreetMap (Overpass)", lokal = null; const fehlt = [];
+  if (await hatOsmium()) { try { lokal = await osmLokal(id, b, step); } catch (e) { log("Reisepaket lokal", e.message); step("Kartendatei ging nicht (" + e.message.slice(0, 80) + ") – OpenStreetMap-Server wird gefragt …"); } }
+  if (lokal) { sights = lokal.sights; markt = lokal.markt; werk = lokal.werk; osmQuelle = `OpenStreetMap über Geofabrik („${lokal.quelle}“)`; step(`${sights.length} Sehenswürdigkeiten, ${markt.length} Supermärkte, ${werk.length} Werkstätten gefunden …`); }
+  else {
   step("Sehenswürdigkeiten werden bei OpenStreetMap geholt …");
-  const sights = await overpassBig(`${head}(
+  sights = await overpassBig(`${head}(
 nwr${sel}["tourism"~"^(attraction|museum|viewpoint|gallery|zoo|aquarium|theme_park)$"]["name"];
 nwr${sel}["historic"~"^(castle|palace|manor|fort|ruins|monastery|abbey|archaeological_site)$"]["name"];
 nwr${sel}["historic"~"^(monument|memorial|church|tower)$"]["name"]["wikidata"];
@@ -941,11 +1036,11 @@ nwr${sel}["natural"~"^(peak|waterfall|beach|cave_entrance|cliff|bay|arch)$"]["na
 node${sel}["place"~"^(town|village)$"]["name"]["wikidata"];
 );out center tags;`, step);
   // Supermärkte und Werkstätten sind Zugabe: klappt das nicht, wird das Paket trotzdem mit den Sehenswürdigkeiten gespeichert
-  const fehlt = [];
   step(`${sights.length} Sehenswürdigkeiten gefunden – Supermärkte werden geholt …`);
-  let markt = []; try { markt = await overpassBig(`${head}(nwr${sel}["shop"="supermarket"]["name"];);out center tags;`, step, 45); } catch (e) { fehlt.push("Supermärkte"); }
+  try { markt = await overpassBig(`${head}(nwr${sel}["shop"="supermarket"]["name"];);out center tags;`, step, 45); } catch (e) { fehlt.push("Supermärkte"); }
   step("Werkstätten werden geholt …");
-  let werk = []; try { werk = await overpassBig(`${head}(nwr${sel}["shop"="car_repair"];nwr${sel}["craft"="car_repair"];nwr${sel}["shop"="truck_repair"];);out center tags;`, step, 45); } catch (e) { fehlt.push("Werkstätten"); }
+  try { werk = await overpassBig(`${head}(nwr${sel}["shop"="car_repair"];nwr${sel}["craft"="car_repair"];nwr${sel}["shop"="truck_repair"];);out center tags;`, step, 45); } catch (e) { fehlt.push("Werkstätten"); }
+  }
   // Sehenswürdigkeiten aufbereiten (doppelte Namen am selben Ort zusammenfassen)
   const seen = new Set(), items = [];
   for (const e of sights) {
@@ -959,7 +1054,7 @@ node${sel}["place"~"^(town|village)$"]["name"]["wikidata"];
   const werks = werk.map(e => { const t = e.tags || {}, p = pt(e); if (!p) return null; const text = [t.name, t.brand, t.operator, Object.keys(t).filter(k => /^service:vehicle:/.test(k) && t[k] === "yes").join(" ")].join(" ");
     return { n: t.name || "Werkstatt ohne Namen", oh: t.opening_hours || undefined, tel: t.phone || t["contact:phone"] || undefined, w: webOf(t) || undefined, ford: /ford|transit/i.test(text) || undefined, lkw: (t.shop === "truck_repair" || /truck|lkw|transporter|van/i.test(text)) || undefined, ...p }; }).filter(Boolean);
   const la = items.map(x => x.la).concat(markts.map(x => x.la)), lo = items.map(x => x.lo).concat(markts.map(x => x.lo));
-  const data = { id, name: b.name, at: Date.now(), abruf: ymd(), bbox: la.length ? [Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)] : null, quelle: "OpenStreetMap-Mitwirkende (ODbL), Wikipedia (CC BY-SA), Wikidata", items, markt: markts, werk: werks };
+  const data = { id, name: b.name, at: Date.now(), abruf: ymd(), bbox: la.length ? [Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)] : null, quelle: `OpenStreetMap-Mitwirkende (ODbL) – ${osmQuelle}, Wikipedia (CC BY-SA), Wikidata`, items, markt: markts, werk: werks };
   writeJson(paketFile(id), data);
   const size = fs.statSync(paketFile(id)).size;
   paketSet(id, { status: "fertig", phase: fehlt.length ? `${fehlt.join(" und ")} nicht geholt (OpenStreetMap ausgelastet) – mit „Neu holen“ nachholen.` : "", fehlt, fertig: Date.now(), abruf: data.abruf, bbox: data.bbox, counts: { sights: items.length, texte: items.filter(x => x.tx).length, markt: markts.length, werk: werks.length }, size });
