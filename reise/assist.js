@@ -249,6 +249,8 @@ const ASSIST = (() => {
       L.marker([it.lat, it.lon], { icon: L.divIcon({ className: "asmk", html: ic, iconSize: [30, 30], iconAnchor: [15, 15] }) }).addTo(m)
         .bindPopup(`<b>${esc(it.name)}</b><div class="small">${esc(lab)} · ${num(it.luft, 1)} km</div>${kurz ? `<div class="small" style="margin-top:4px">${kurz}</div>` : ""}<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${set.kind === "sights" ? `<button class="btn sm" data-act="asMerk" data-a="${set.id}" data-b="${esc(it.id)}">⭐ Merken</button>` : ""}<button class="btn sm sec" data-act="asGoCard" data-a="${cid(it.id)}">Details ↓</button></div>`, { maxWidth: 260 });
     }
+    // Leaflet hält Klicks im Kartenfenster zurück – Knöpfe darin direkt verbinden
+    m.on("popupopen", e => { const c = e.popup.getElement(); if (c) c.querySelectorAll("[data-act]").forEach(btn => { btn.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); const f = ACTS[btn.dataset.act]; if (f) f(btn.dataset.a, btn.dataset.b); if (btn.dataset.act === "asGoCard") m.closePopup(); }; }); });
     m.fitBounds(b, { padding: [24, 24], maxZoom: 14 }); setTimeout(() => m.invalidateSize(), 150);
   }
   async function loadStars(set) {
