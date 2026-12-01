@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b2027">
+<title>Zählerbuch</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root{--bg:#121519;--card:#1b2027;--card2:#252b34;--line:#323a45;--tx:#f0efec;--mut:#a9adb5;--dim:#7d828b;--acc:#f2b33d;--ok:#0ca30c;--okt:#5fd35f;--bad:#ec835a;--warn:#fab219;
+--alt:#d95926;--neu:#3987e5;--was:#199e70;--ges:#7f8794;--grid:#2c3139}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:110px}
+header{position:sticky;top:0;z-index:5;background:#1b2027;padding:10px 12px 0;box-shadow:0 2px 8px #0006}
+.top{display:flex;align-items:center;gap:10px}
+.top h1{font-size:20px;margin:0;flex:1}
+.top h1 span{color:var(--acc)}
+#sync{font-size:12px;color:var(--mut);white-space:nowrap}
+#sync.err{color:var(--warn)}
+.icbtn{background:var(--card2);border:0;color:var(--tx);border-radius:50%;width:40px;height:40px;font-size:19px;cursor:pointer}
+.tabs{display:flex;gap:4px;margin-top:8px}
+.tabs button{flex:1;background:none;border:0;border-bottom:3px solid transparent;color:var(--mut);padding:9px 2px;font-size:15px;cursor:pointer}
+.tabs button.on{color:var(--tx);border-bottom-color:var(--acc);font-weight:700}
+main{padding:12px;max-width:760px;margin:0 auto}
+.card{background:var(--card);border-radius:18px;padding:14px;margin-bottom:12px}
+.card h2{font-size:15px;margin:0 0 10px;color:var(--mut);font-weight:600}
+.card h2 b{color:var(--tx)}
+.due{background:#3a2f17;color:#ffe2a6;display:flex;gap:10px;align-items:center}
+.due div{flex:1}
+.due .btn{flex:0 0 auto;background:var(--acc);color:#1b2027}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.kpi{background:var(--card2);border-radius:12px;padding:10px 10px 9px;border-left:4px solid var(--c,var(--ges))}
+.kpi small{display:block;color:var(--mut);font-size:12px}
+.kpi b{font-size:23px}
+.kpi b i{font-style:normal;font-size:13px;color:var(--mut);font-weight:400}
+.kpi .cmp{font-size:12px;color:var(--mut);margin-top:3px;line-height:1.5}
+.up{color:var(--bad);font-weight:600}.dn{color:var(--okt);font-weight:600}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.chip{background:var(--card2);border:2px solid transparent;border-radius:12px;padding:6px 11px;color:var(--tx);font-size:14px;cursor:pointer}
+.chip.on{border-color:var(--acc)}
+.chip i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:0}
+.seg{display:flex;background:var(--card2);border-radius:10px;padding:3px;gap:3px;margin-left:auto}
+.seg button{background:none;border:0;color:var(--mut);padding:5px 10px;border-radius:8px;font-size:13px;cursor:pointer}
+.seg button.on{background:var(--bg);color:var(--tx)}
+.ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.chart{position:relative;user-select:none;-webkit-user-select:none;touch-action:pan-y}
+.chart svg{display:block;width:100%;height:auto;overflow:visible}
+.chart svg text{fill:var(--dim);font-size:11px;font-family:inherit}
+.tip{position:absolute;pointer-events:none;background:#0b0d10ee;border:1px solid var(--line);border-radius:10px;padding:7px 10px;font-size:13px;white-space:nowrap;z-index:3;display:none;box-shadow:0 4px 12px #0008}
+.tip b{display:block;margin-bottom:2px}
+.tip i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin-top:6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.legend .dash{width:14px;height:2px;border-radius:1px;vertical-align:3px;background:#e8e6df}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:6px 4px;text-align:right;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--mut);font-weight:600;font-size:12px}
+tfoot td{font-weight:700;border-bottom:0}
+td.est{color:var(--mut)}
+.tblwrap{overflow-x:auto}
+.hl{background:#f2b33d14}
+.grp{padding:10px 2px;border-bottom:1px solid var(--line);cursor:pointer}
+.grp:last-child{border-bottom:0}
+.grp .d{font-weight:700;margin-bottom:2px}
+.grp .it{display:flex;justify-content:space-between;font-size:14px;color:var(--mut);font-variant-numeric:tabular-nums}
+.grp .it b{color:var(--tx);font-weight:600}
+.note{font-size:12px;color:var(--warn);margin-top:2px}
+.fab{position:fixed;right:18px;bottom:22px;z-index:6;background:var(--acc);color:#1b2027;border:0;border-radius:20px;padding:16px 22px;font-size:18px;font-weight:700;box-shadow:0 4px 14px #0008;cursor:pointer}
+.empty{color:var(--mut);text-align:center;padding:24px 8px}
+.small{font-size:13px;color:var(--mut)}
+/* Dialog */
+.ov{position:fixed;inset:0;background:#000a;z-index:10;display:flex;align-items:flex-end;justify-content:center}
+.dlg{background:var(--card);width:100%;max-width:560px;max-height:94vh;overflow:auto;border-radius:22px 22px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom))}
+@media(min-width:600px){.ov{align-items:center}.dlg{border-radius:22px}}
+.dlg h3{margin:0 0 12px;font-size:19px}
+label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+input,select{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--tx);border-radius:12px;padding:12px;font-size:18px;font-family:inherit}
+input.sm{font-size:14px;padding:8px 10px;margin-top:6px}
+input:focus,select:focus{outline:2px solid var(--acc);border-color:transparent}
+.mz{background:var(--card2);border-radius:14px;padding:10px 12px 12px;margin-top:12px;border-left:4px solid var(--c,var(--ges))}
+.mz .h{display:flex;justify-content:space-between;font-size:15px;font-weight:600}
+.mz .h small{color:var(--mut);font-weight:400;font-size:12px;text-align:right}
+.hint{font-size:13px;color:var(--mut);margin-top:5px;min-height:18px}
+.hint.w{color:var(--warn)}
+.btns{display:flex;gap:10px;margin-top:18px}
+.btn{flex:1;border:0;border-radius:14px;padding:14px;font-size:16px;font-weight:700;cursor:pointer;background:var(--card2);color:var(--tx);font-family:inherit}
+.btn.p{background:var(--acc);color:#1b2027}
+.btn.del{background:#5a2730;color:#ffc4c4;flex:0 0 auto}
+.btn.sm{padding:9px 12px;font-size:14px;flex:0 0 auto}
+.zrow{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.zrow>div{flex:1;min-width:0}
+.zrow small{display:block;color:var(--mut);font-size:12px}
+a{color:var(--acc)}
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>⚡ <span>Zählerbuch</span></h1>
+    <span id="sync">…</span>
+    <button class="icbtn" onclick="openSettings()" title="Zähler und Einstellungen">⚙</button>
+  </div>
+  <div class="tabs" id="tabs"></div>
+</header>
+<main id="main"></main>
+<button class="fab" onclick="openEntry()">＋ Ablesen</button>
+
+<script>
+"use strict";
+// ---------- Speicher: offline zuerst (localStorage), Abgleich mit dem Heimserver ----------
+const ON_HEIMSERVER = /^(192\.168\.133\.167|heimserver(\.fritz\.box|\.tail3903ae\.ts\.net)?)$/.test(location.hostname);
+const DB_BASE = (localStorage.getItem("zb-db") || (ON_HEIMSERVER ? location.origin + "/db" : "https://heimserver.tail3903ae.ts.net/db")) + "/zaehler/" + (localStorage.getItem("zb-pfad") || "daten");
+const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
+const lsSet = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+
+const S = {
+  z: lsGet("zb-z", {}),               // Zähler: id -> {name, k:'strom'|'altbau'|'wasser', von, bis?, ord}
+  r: lsGet("zb-r", {}),               // Ablesungen: id -> {z, d:'JJJJ-MM-TT', st, note?}
+  pending: lsGet("zb-pending", {}),   // "z/id" | "r/id" -> Wert oder null (= löschen)
+  tab: localStorage.getItem("zb-tab") || "start",
+  dk: localStorage.getItem("zb-dk") || "strom",   // Diagramm: Kanal
+  dr: localStorage.getItem("zb-dr") || "24",      // Diagramm: Zeitraum
+  jk: localStorage.getItem("zb-jk") || "strom",   // Jahresvergleich: Kanal
+};
+const save = () => { lsSet("zb-z", S.z); lsSet("zb-r", S.r); lsSet("zb-pending", S.pending); };
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function putMany(list) { // [[kind, id, val|null], …]
+  for (const [kind, id, val] of list) { if (val === null) delete S[kind][id]; else S[kind][id] = val; S.pending[kind + "/" + id] = val; }
+  save(); render(); sync();
+}
+let syncing = false;
+const fetch = (url, opt = {}) => { const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 8000); return window.fetch(url, { ...opt, signal: ac.signal }).finally(() => clearTimeout(t)); };
+async function sync() {
+  if (syncing) return; syncing = true;
+  try {
+    for (const [k, val] of Object.entries({ ...S.pending })) {
+      const r = await fetch(`${DB_BASE}/${k}.json`, val === null ? { method: "DELETE" } : { method: "PUT", body: JSON.stringify(val) });
+      if (!r.ok) throw new Error(r.status);
+      if (S.pending[k] === val) delete S.pending[k];
+    }
+    save();
+    const r = await fetch(DB_BASE + ".json", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    const d = (await r.json()) || {};
+    S.z = d.z || {}; S.r = d.r || {};
+    for (const [k, val] of Object.entries(S.pending)) { const [kind, id] = k.split("/"); if (val === null) delete S[kind][id]; else S[kind][id] = val; }
+    save(); setSync("ok");
+  } catch (err) { setSync("err"); }
+  syncing = false; render();
+}
+function setSync(st) {
+  const n = Object.keys(S.pending).length, el = document.getElementById("sync");
+  el.className = st === "err" ? "err" : "";
+  el.textContent = st === "err" ? (n ? `📴 ${n} am Handy` : "📴 offline") : "✓ gespeichert";
+  el.title = st === "err" ? "Heimserver nicht erreichbar. Ablesungen bleiben am Handy und werden automatisch übertragen, sobald wieder Verbindung da ist." : "";
+}
+
+// ---------- Zahlen & Datum ----------
+// "21.232,77" und "21232,77" und "21232.77" werden alle verstanden
+const num = s => { if (s === "" || s == null) return NaN; s = String(s).replace(/\s/g, ""); if (s.includes(",")) s = s.replace(/\./g, "").replace(",", "."); return parseFloat(s); };
+const f = (x, d = 0, dmin) => isFinite(x) ? x.toLocaleString("de-AT", { minimumFractionDigits: dmin ?? d, maximumFractionDigits: d }) : "–";
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const MON = ["Jän", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+const MONL = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+const dn = s => { const [y, m, d] = s.split("-").map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
+const dTxt = s => { const [y, m, d] = s.split("-"); return `${+d}. ${MON[m - 1]} ${y}`; };
+const today = () => { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
+const mKey = (y, m) => `${y}-${String(m).padStart(2, "0")}`;           // m = 1…12
+const mAdd = (key, n) => { let [y, m] = key.split("-").map(Number); m += n; while (m > 12) { m -= 12; y++; } while (m < 1) { m += 12; y--; } return mKey(y, m); };
+const mStart = key => dn(key + "-01");
+const mTxt = (key, long) => { const [y, m] = key.split("-"); return (long ? MONL : MON)[m - 1] + " " + y; };
+
+// ---------- Kanäle ----------
+// Hauptzähler misst das ganze Haus, der Subzähler nur den Altbau → Neubau = Gesamt − Altbau
+const K = {
+  strom:  { n: "Strom gesamt", kurz: "Strom", e: "kWh", c: "#7f8794", ic: "⚡", d: 0 },
+  altbau: { n: "Altbau", kurz: "Altbau", e: "kWh", c: "#d95926", ic: "🏚", d: 0 },
+  neubau: { n: "Neubau", kurz: "Neubau", e: "kWh", c: "#3987e5", ic: "🏠", d: 0, calc: true },
+  wasser: { n: "Wasser", kurz: "Wasser", e: "m³", c: "#199e70", ic: "💧", d: 1 },
+};
+const KANAL_ZAEHLER = { strom: "Strom gesamt (Hauptzähler)", altbau: "Strom Altbau (Subzähler)", wasser: "Wasser" };
+const fv = (k, v, plus) => isFinite(v) ? (plus && v > 0 ? "+" : "") + f(v, K[k].d, 0) + " " + K[k].e : "–";
+const zSorted = () => Object.entries(S.z).sort((a, b) => (a[1].ord ?? 99) - (b[1].ord ?? 99) || a[1].von.localeCompare(b[1].von));
+const activeOn = (z, d) => z.von <= d && (!z.bis || d <= z.bis);
+const readingsOf = zid => Object.values(S.r).filter(r => r.z === zid).sort((a, b) => a.d.localeCompare(b.d));
+
+// Fortlaufende Summe je Kanal über alle (getauschten) Zähler: Punkte {t, c}
+function curve(k) {
+  const pts = []; let off = null, lastC = 0;
+  const zs = zSorted().filter(([, z]) => z.k === k).sort((a, b) => a[1].von.localeCompare(b[1].von));
+  for (const [id] of zs) {
+    const rs = readingsOf(id); if (!rs.length) continue;
+    off = off === null ? -rs[0].st : lastC - rs[0].st;
+    for (const r of rs) pts.push({ t: dn(r.d), c: r.st + off });
+    lastC = pts[pts.length - 1].c;
+  }
+  pts.sort((a, b) => a.t - b.t);
+  return pts;
+}
+function cumAt(pts, t) {
+  if (!pts.length || t < pts[0].t || t > pts[pts.length - 1].t) return null;
+  let i = 0; while (i < pts.length - 1 && pts[i + 1].t <= t) i++;
+  const a = pts[i], b = pts[i + 1];
+  const c = !b || b.t === a.t || a.t === t ? a.c : a.c + (b.c - a.c) * (t - a.t) / (b.t - a.t);
+  let near = Infinity; for (const p of pts) near = Math.min(near, Math.abs(p.t - t));
+  return { c, est: near > 4 };
+}
+// Monatsverbrauch: Stand am 1. des Folgemonats − Stand am 1. (bei Ablesung am 2./3. wird umgerechnet)
+function compute() {
+  const M = {}, all = new Set();
+  for (const k of ["strom", "altbau", "wasser"]) {
+    M[k] = {}; const pts = curve(k); if (pts.length < 2) continue;
+    const d0 = new Date(pts[0].t * 864e5), d1 = new Date(pts[pts.length - 1].t * 864e5);
+    let key = mKey(d0.getUTCFullYear(), d0.getUTCMonth() + 1); const end = mKey(d1.getUTCFullYear(), d1.getUTCMonth() + 1);
+    for (; key <= end; key = mAdd(key, 1)) {
+      const a = cumAt(pts, mStart(key)), b = cumAt(pts, mStart(mAdd(key, 1)));
+      if (a && b) { M[k][key] = { v: Math.max(0, b.c - a.c), est: a.est || b.est }; all.add(key); }
+    }
+  }
+  M.neubau = {};
+  for (const key in M.altbau) if (M.strom[key]) M.neubau[key] = { v: Math.max(0, M.strom[key].v - M.altbau[key].v), est: M.strom[key].est || M.altbau[key].est };
+  const keys = [...all].sort();
+  return { M, keys, first: keys[0], last: keys[keys.length - 1] };
+}
+let C = compute();
+
+// ---------- Oberfläche ----------
+const TABS = [["start", "Übersicht"], ["diag", "Monate"], ["jahre", "Jahre"], ["liste", "Ablesungen"]];
+function setTab(t) { S.tab = t; localStorage.setItem("zb-tab", t); render(); scrollTo(0, 0); }
+function render() {
+  C = compute();
+  document.getElementById("tabs").innerHTML = TABS.map(([id, n]) => `<button class="${S.tab === id ? "on" : ""}" onclick="setTab('${id}')">${n}</button>`).join("");
+  const m = document.getElementById("main");
+  if (!C.keys.length && !Object.keys(S.r).length) { m.innerHTML = `<div class="card empty">Noch keine Daten. ${Object.keys(S.pending).length ? "" : "Verbindung zum Heimserver wird aufgebaut …"}</div>`; return; }
+  m.innerHTML = { start: viewStart, diag: viewDiag, jahre: viewJahre, liste: viewListe }[S.tab]();
+  bindCharts();
+}
+const W = () => Math.max(280, Math.min(document.getElementById("main").clientWidth, 760) - 52);
+const pct = (a, b) => isFinite(a) && b > 0 ? (a - b) / b * 100 : NaN;
+const cmp = (a, b, label) => { const p = pct(a, b); if (!isFinite(p)) return ""; const cls = Math.abs(p) < 3 ? "" : p > 0 ? "up" : "dn"; return `<div><span class="${cls}">${p > 0 ? "▲" : p < 0 ? "▼" : "="} ${f(Math.abs(p), 0)} %</span> ${label}</div>`; };
+
+// Fällige Ablesung: am/nach dem 1. noch kein Wert für einen aktiven Zähler
+function dueList() {
+  const t = today(), first = t.slice(0, 8) + "01", limit = dn(first) - 3, out = [];
+  for (const [id, z] of zSorted()) {
+    if (z.bis) continue;
+    const rs = readingsOf(id), last = rs[rs.length - 1];
+    if (!last || dn(last.d) < limit) out.push(z.name);
+  }
+  return out;
+}
+
+function viewStart() {
+  const { M, last } = C; let h = "";
+  const due = dueList();
+  if (due.length) {
+    const mon = MONL[new Date().getMonth()];
+    h += `<div class="card due"><div><b>📅 Ablesung für den 1. ${mon}</b><div class="small" style="color:#ffe2a6cc">Fehlt noch: ${esc(due.join(", "))}</div></div><button class="btn" onclick="openEntry()">Ablesen</button></div>`;
+  }
+  if (!last) return h + `<div class="card empty">Für eine Auswertung braucht es mindestens zwei Ablesungen.</div>`;
+  const vm = mAdd(last, -1), vj = mAdd(last, -12);
+  const tage = mStart(mAdd(last, 1)) - mStart(last);
+  h += `<div class="card"><h2>Verbrauch im <b>${mTxt(last, true)}</b></h2><div class="kpis">`;
+  for (const k of ["strom", "wasser", "altbau", "neubau"]) {
+    const x = M[k][last]; if (!x) continue;
+    h += `<div class="kpi" style="--c:${K[k].c}"><small>${K[k].ic} ${K[k].n}</small><b>${f(x.v, K[k].d, 0)} <i>${K[k].e}</i></b>
+      <div class="cmp">${cmp(x.v, M[k][vj]?.v, "zum " + MON[+vj.slice(5) - 1] + " " + vj.slice(0, 4))}${cmp(x.v, M[k][vm]?.v, "zum Vormonat")}<div>${f(x.v / tage, k === "wasser" ? 2 : 1)} ${K[k].e} pro Tag${x.est ? " · ≈ geschätzt" : ""}</div></div></div>`;
+  }
+  h += `</div></div>`;
+  // Letzte 13 Monate Strom
+  const keys = []; for (let i = 12; i >= 0; i--) { const k = mAdd(last, -i); if (k >= C.first) keys.push(k); }
+  h += `<div class="card"><h2>Strom – letzte ${keys.length} Monate</h2>${barChart("strom", keys)}</div>`;
+  // Jahr bisher
+  const y = +last.slice(0, 4), mm = +last.slice(5);
+  const sum = (k, yy) => { let s = 0, n = 0; for (let m = 1; m <= mm; m++) { const x = M[k][mKey(yy, m)]; if (x) { s += x.v; n++; } } return n === mm ? s : NaN; };
+  h += `<div class="card"><h2>${mm === 12 ? "Ganzes Jahr" : "Jänner bis " + MONL[mm - 1]} – <b>${y}</b> gegen ${y - 1}</h2><table><tr><th></th><th>${y}</th><th>${y - 1}</th><th>Unterschied</th></tr>`;
+  for (const k of ["strom", "altbau", "neubau", "wasser"]) {
+    const a = sum(k, y), b = sum(k, y - 1); if (!isFinite(a)) continue;
+    const p = pct(a, b);
+    h += `<tr><td>${K[k].ic} ${K[k].kurz}</td><td>${fv(k, a)}</td><td>${fv(k, b)}</td><td>${isFinite(p) ? `<span class="${Math.abs(p) < 3 ? "" : p > 0 ? "up" : "dn"}">${p > 0 ? "+" : ""}${f(p, 0)} %</span>` : "–"}</td></tr>`;
+  }
+  h += `</table></div>`;
+  return h;
+}
+
+function chipsK(cur, fn, list = ["strom", "altbau", "neubau", "wasser"]) {
+  return list.map(k => `<button class="chip ${cur === k ? "on" : ""}" onclick="${fn}('${k}')"><i style="background:${k === "strom" ? "linear-gradient(90deg,#d95926 50%,#3987e5 50%)" : K[k].c}"></i>${K[k].kurz}</button>`).join("");
+}
+function setDK(k) { S.dk = k; localStorage.setItem("zb-dk", k); render(); }
+function setDR(r) { S.dr = r; localStorage.setItem("zb-dr", r); render(); }
+function setJK(k) { S.jk = k; localStorage.setItem("zb-jk", k); render(); }
+
+function viewDiag() {
+  const k = S.dk, all = C.keys.filter(x => C.M[k][x]);
+  const n = S.dr === "alle" ? all.length : +S.dr;
+  const keys = all.slice(-n);
+  let h = `<div class="card"><div class="chips">${chipsK(k, "setDK")}</div>
+    <div class="ctl"><span class="small">Verbrauch je Monat · antippen für Werte</span><div class="seg">${[["12", "12 M"], ["24", "24 M"], ["alle", "Alle"]].map(([v, n]) => `<button class="${S.dr === v ? "on" : ""}" onclick="setDR('${v}')">${n}</button>`).join("")}</div></div>
+    ${barChart(k, keys)}</div>`;
+  // Tabelle
+  h += `<div class="card"><h2>Monate als Tabelle</h2><div class="tblwrap"><table><tr><th>Monat</th>${["strom", "altbau", "neubau", "wasser"].map(x => `<th>${K[x].kurz}<br>${K[x].e}</th>`).join("")}</tr>`;
+  for (const key of [...C.keys].reverse()) {
+    h += `<tr><td>${mTxt(key)}</td>${["strom", "altbau", "neubau", "wasser"].map(x => { const v = C.M[x][key]; return v ? `<td class="${v.est ? "est" : ""}">${v.est ? "≈ " : ""}${f(v.v, K[x].d, 0)}</td>` : "<td class=est>–</td>"; }).join("")}</tr>`;
+  }
+  h += `</table></div><div class="small" style="margin-top:8px">≈ = keine Ablesung genau am 1., Wert aus den Ablesungen davor und danach anteilig berechnet.</div></div>`;
+  return h;
+}
+
+function viewJahre() {
+  const k = S.jk, M = C.M[k];
+  const years = [...new Set(Object.keys(M).map(x => +x.slice(0, 4)))].sort();
+  let h = `<div class="card"><div class="chips">${chipsK(k, "setJK")}</div><span class="small">Jeder Monat im Vergleich der Jahre · antippen für Werte</span>${lineChart(k, years)}</div>`;
+  // Monate × Jahre
+  h += `<div class="card"><h2>${K[k].ic} ${K[k].n} in ${K[k].e}</h2><div class="tblwrap"><table><tr><th>Monat</th>${years.map(y => `<th>${y}</th>`).join("")}</tr>`;
+  for (let m = 1; m <= 12; m++) {
+    const vals = years.map(y => M[mKey(y, m)]?.v).filter(isFinite), mx = Math.max(...vals), mn = Math.min(...vals);
+    h += `<tr><td>${MON[m - 1]}</td>${years.map(y => { const x = M[mKey(y, m)]; if (!x) return "<td class=est>–</td>"; const st = vals.length > 2 && x.v === mx ? ` style="color:var(--bad)"` : vals.length > 2 && x.v === mn ? ` style="color:var(--okt)"` : ""; return `<td class="${x.est ? "est" : ""}"${st}>${x.est ? "≈" : ""}${f(x.v, K[k].d, 0)}</td>`; }).join("")}</tr>`;
+  }
+  h += `<tfoot><tr><td>Summe</td>${years.map(y => { let s = 0, n = 0; for (let m = 1; m <= 12; m++) { const x = M[mKey(y, m)]; if (x) { s += x.v; n++; } } return `<td>${f(s, 0)}${n < 12 ? `<br><span class="small" style="font-weight:400">${n} Mon.</span>` : ""}</td>`; }).join("")}</tr></tfoot></table></div>
+    <div class="small" style="margin-top:8px"><span style="color:var(--bad)">Rot</span> = höchster, <span style="color:var(--okt)">grün</span> = niedrigster Wert dieses Monats.</div></div>`;
+  // Jahressummen alle Kanäle
+  const ys = [...new Set(C.keys.map(x => +x.slice(0, 4)))].sort().reverse();
+  h += `<div class="card"><h2>Jahressummen</h2><div class="tblwrap"><table><tr><th>Jahr</th>${["strom", "altbau", "neubau", "wasser"].map(x => `<th>${K[x].kurz}<br>${K[x].e}</th>`).join("")}<th>Monate</th></tr>`;
+  for (const y of ys) {
+    let nmax = 0;
+    const cells = ["strom", "altbau", "neubau", "wasser"].map(x => { let s = 0, n = 0; for (let m = 1; m <= 12; m++) { const v = C.M[x][mKey(y, m)]; if (v) { s += v.v; n++; } } nmax = Math.max(nmax, n); return n ? `<td>${f(s, 0)}</td>` : "<td class=est>–</td>"; });
+    h += `<tr><td>${y}</td>${cells.join("")}<td class="${nmax < 12 ? "est" : ""}">${nmax}</td></tr>`;
+  }
+  h += `</table></div><div class="small" style="margin-top:8px">Unvollständige Jahre (weniger als 12 Monate) sind nicht direkt vergleichbar.</div></div>`;
+  return h;
+}
+
+function viewListe() {
+  const byD = {};
+  for (const [id, r] of Object.entries(S.r)) (byD[r.d] ||= []).push({ id, ...r });
+  const ds = Object.keys(byD).sort().reverse();
+  let h = `<div class="card"><h2>${Object.keys(S.r).length} Ablesungen · antippen zum Ändern</h2>`;
+  for (const d of ds) {
+    const items = byD[d].sort((a, b) => (S.z[a.z]?.ord ?? 99) - (S.z[b.z]?.ord ?? 99));
+    h += `<div class="grp" onclick="openEntry('${d}')"><div class="d">${dTxt(d)}</div>`;
+    for (const r of items) {
+      const z = S.z[r.z] || { name: "?", k: "strom" }, rs = readingsOf(r.z), i = rs.findIndex(x => x.d === d);
+      const diff = i > 0 ? r.st - rs[i - 1].st : NaN, e = K[z.k]?.e || "";
+      h += `<div class="it"><span>${esc(z.name)}</span><span><b>${f(r.st, 2, 0)}</b>${isFinite(diff) ? ` <span class="small">(+${f(diff, 1, 0)} ${e})</span>` : ""}</span></div>`;
+      if (r.note) h += `<div class="note">ⓘ ${esc(r.note)}</div>`;
+    }
+    h += `</div>`;
+  }
+  return h + `</div>`;
+}
+
+// ---------- Diagramme (SVG) ----------
+const CH = {}; let chN = 0;
+function niceMax(v) { if (!(v > 0)) return 1; const p = Math.pow(10, Math.floor(Math.log10(v / 4))); const s = [1, 2, 2.5, 5, 10].map(x => x * p).find(x => v / x <= 4.5); return { step: s, max: Math.ceil(v / s) * s }; }
+function topRound(x, y, w, h, r) { r = Math.min(r, w / 2, h); if (h <= 0) return ""; return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`; }
+function barChart(k, keys) {
+  if (!keys.length) return `<div class="empty">Keine Werte</div>`;
+  const id = "c" + (++chN), w = W(), H = 230, L = 38, R = 4, T = 10, B = 30, pw = w - L - R, ph = H - T - B;
+  const M = C.M, stack = k === "strom";
+  const val = key => M[k][key]?.v, vj = key => M[k][mAdd(key, -12)]?.v;
+  let mx = 0; for (const key of keys) mx = Math.max(mx, val(key) || 0, vj(key) || 0);
+  const { step, max } = niceMax(mx * 1.04), y = v => T + ph - v / max * ph;
+  const bw = pw / keys.length, gap = Math.max(2, bw * 0.24), barW = Math.max(1.5, bw - gap);
+  let s = `<svg viewBox="0 0 ${w} ${H}" width="${w}" height="${H}" role="img" aria-label="${K[k].n} je Monat">`;
+  for (let v = 0; v <= max + 1e-9; v += step) s += `<line x1="${L}" x2="${w - R}" y1="${y(v)}" y2="${y(v)}" stroke="${v === 0 ? "#4a525e" : "var(--grid)"}" stroke-width="1"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${f(v, 0)}</text>`;
+  const tips = [];
+  keys.forEach((key, i) => {
+    const x0 = L + i * bw + gap / 2, v = val(key), o = M[k][key]?.est ? ' opacity=".5"' : "", r = Math.min(4, barW / 2);
+    if (isFinite(v)) {
+      if (stack && M.altbau[key] && M.neubau[key]) {
+        const a = M.altbau[key].v, hA = ph * a / max, hN = ph * M.neubau[key].v / max;
+        s += `<path d="${topRound(x0, y(a) + (hN > 2 ? 0 : 0), barW, hA, hN > 3 ? 0 : r)}" fill="${K.altbau.c}"${o}/>`;
+        if (hN > 0) s += `<path d="${topRound(x0, y(v), barW, Math.max(0, hN - 2), r)}" fill="${K.neubau.c}"${o}/>`;
+      } else s += `<path d="${topRound(x0, y(v), barW, ph * v / max, r)}" fill="${K[k].c}"${o}/>`;
+    }
+    const p = vj(key);
+    if (isFinite(p)) s += `<line x1="${x0 - 1}" x2="${x0 + barW + 1}" y1="${y(p)}" y2="${y(p)}" stroke="#e8e6df" stroke-width="2" opacity=".8" stroke-linecap="round"/>`;
+    const [yy, mm] = key.split("-").map(Number), cx = x0 + barW / 2;
+    if (keys.length <= 15) s += `<text x="${cx}" y="${H - B + 14}" text-anchor="middle">${MON[mm - 1]}</text>`;
+    else if (keys.length <= 30) s += `<text x="${cx}" y="${H - B + 14}" text-anchor="middle">${MON[mm - 1][0]}</text>`;
+    if (mm === 1 || i === 0) s += `<text x="${keys.length > 30 ? cx : cx - barW / 2}" y="${H - B + (keys.length > 30 ? 14 : 27)}" text-anchor="${keys.length > 30 ? "middle" : "start"}" style="fill:var(--mut);font-weight:600">${keys.length > 30 && mm !== 1 ? "" : yy}</text>`;
+    if (mm === 1 && i > 0) s += `<line x1="${L + i * bw}" x2="${L + i * bw}" y1="${T}" y2="${T + ph + 4}" stroke="#4a525e" stroke-dasharray="2 3"/>`;
+    // Tooltip-Inhalt
+    let t = `<b>${mTxt(key, true)}${M[k][key]?.est ? " ≈" : ""}</b>`;
+    if (stack && M.altbau[key]) t += `<div><i style="background:${K.neubau.c}"></i>Neubau ${fv("neubau", M.neubau[key]?.v)}</div><div><i style="background:${K.altbau.c}"></i>Altbau ${fv("altbau", M.altbau[key].v)}</div><div>Gesamt <b style="display:inline">${fv(k, v)}</b></div>`;
+    else t += `<div>${fv(k, v)}</div>`;
+    if (isFinite(p)) { const pc = pct(v, p); t += `<div style="color:var(--mut)">Vorjahr ${fv(k, p)}${isFinite(pc) ? ` (${pc > 0 ? "+" : ""}${f(pc, 0)} %)` : ""}</div>`; }
+    tips.push(t);
+  });
+  s += `<rect x="${L}" y="${T}" width="${pw}" height="${ph + B}" fill="transparent" data-hit="${id}"/><line id="${id}-cur" x1="0" x2="0" y1="${T}" y2="${T + ph}" stroke="#fff" stroke-opacity=".25" stroke-width="${bw}" style="display:none;pointer-events:none"/></svg>`;
+  CH[id] = { tips, n: keys.length, L, bw, w };
+  const anyEst = keys.some(key => M[k][key]?.est);
+  const leg = (stack ? `<span><i style="background:${K.neubau.c}"></i>Neubau</span><span><i style="background:${K.altbau.c}"></i>Altbau</span>${keys.some(x => M.strom[x] && !M.altbau[x]) ? `<span><i style="background:${K.strom.c}"></i>noch nicht aufgeteilt</span>` : ""}` : "")
+    + `<span><i class="dash"></i>gleicher Monat im Vorjahr</span>${anyEst ? `<span><i style="background:${stack ? K.neubau.c : K[k].c};opacity:.5"></i>≈ geschätzt</span>` : ""}`;
+  return `<div class="chart" id="${id}">${s}<div class="tip"></div></div><div class="legend">${leg}</div>`;
+}
+function lineChart(k, years) {
+  if (!years.length) return `<div class="empty">Keine Werte</div>`;
+  const id = "c" + (++chN), w = W(), H = 240, L = 38, R = 8, T = 12, B = 22, pw = w - L - R, ph = H - T - B, M = C.M[k];
+  let mx = 0; for (const v of Object.values(M)) mx = Math.max(mx, v.v);
+  const { step, max } = niceMax(mx * 1.04), y = v => T + ph - v / max * ph, x = m => L + (m - 0.5) * pw / 12;
+  const ly = years[years.length - 1];
+  const col = yy => yy === ly ? "#3987e5" : yy === ly - 1 ? "#d95926" : "#5d6470";
+  let s = `<svg viewBox="0 0 ${w} ${H}" width="${w}" height="${H}" role="img" aria-label="${K[k].n} Jahresvergleich">`;
+  for (let v = 0; v <= max + 1e-9; v += step) s += `<line x1="${L}" x2="${w - R}" y1="${y(v)}" y2="${y(v)}" stroke="${v === 0 ? "#4a525e" : "var(--grid)"}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${f(v, 0)}</text>`;
+  for (let m = 1; m <= 12; m++) s += `<text x="${x(m)}" y="${H - 5}" text-anchor="middle">${pw < 360 ? MON[m - 1][0] : MON[m - 1]}</text>`;
+  for (const yy of years) {
+    const sw = yy === ly ? 2.5 : yy === ly - 1 ? 2 : 1.5; let d = "", pen = false;
+    for (let m = 1; m <= 12; m++) { const v = M[mKey(yy, m)]; if (v) { d += `${pen ? "L" : "M"}${x(m).toFixed(1)},${y(v.v).toFixed(1)}`; pen = true; } else pen = false; }
+    s += `<path d="${d}" fill="none" stroke="${col(yy)}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round"/>`;
+    if (yy >= ly - 1) for (let m = 1; m <= 12; m++) { const v = M[mKey(yy, m)]; if (v) s += `<circle cx="${x(m)}" cy="${y(v.v)}" r="4" fill="${col(yy)}" stroke="var(--card)" stroke-width="2"/>`; }
+  }
+  const tips = [];
+  for (let m = 1; m <= 12; m++) {
+    let t = `<b>${MONL[m - 1]}</b>`;
+    for (const yy of [...years].reverse()) { const v = M[mKey(yy, m)]; if (v) t += `<div><i style="background:${col(yy)}"></i>${yy}: ${v.est ? "≈ " : ""}${fv(k, v.v)}</div>`; }
+    tips.push(t);
+  }
+  s += `<rect x="${L}" y="${T}" width="${pw}" height="${ph + B}" fill="transparent" data-hit="${id}"/><line id="${id}-cur" x1="0" x2="0" y1="${T}" y2="${T + ph}" stroke="#fff" stroke-opacity=".3" stroke-width="1" style="display:none;pointer-events:none"/></svg>`;
+  CH[id] = { tips, n: 12, L, bw: pw / 12, w, line: true };
+  const leg = `<span><i style="background:#3987e5"></i>${ly}</span>${years.length > 1 ? `<span><i style="background:#d95926"></i>${ly - 1}</span>` : ""}${years.length > 2 ? `<span><i style="background:#5d6470"></i>ältere Jahre (${years[0]}–${ly - 2})</span>` : ""}`;
+  return `<div class="chart" id="${id}">${s}<div class="tip"></div></div><div class="legend">${leg}</div>`;
+}
+function bindCharts() {
+  for (const el of document.querySelectorAll(".chart")) {
+    const c = CH[el.id], svg = el.querySelector("svg"), tip = el.querySelector(".tip"), cur = el.querySelector(`#${el.id}-cur`);
+    const show = ev => {
+      const r = svg.getBoundingClientRect(), sx = c.w / r.width, px = (ev.clientX - r.left) * sx;
+      const i = Math.floor((px - c.L) / c.bw); if (i < 0 || i >= c.n) return hide();
+      tip.innerHTML = c.tips[i]; tip.style.display = "block";
+      const cx = c.L + (i + 0.5) * c.bw; cur.setAttribute("x1", cx); cur.setAttribute("x2", cx); cur.style.display = "";
+      const left = cx / sx, tw = tip.offsetWidth;
+      tip.style.left = Math.max(0, Math.min(r.width - tw, left - tw / 2)) + "px"; tip.style.top = "-6px"; tip.style.transform = "translateY(-100%)";
+    };
+    const hide = () => { tip.style.display = "none"; cur.style.display = "none"; };
+    svg.addEventListener("pointermove", show); svg.addEventListener("pointerdown", show); svg.addEventListener("pointerleave", ev => { if (ev.pointerType === "mouse") hide(); });
+  }
+}
+document.addEventListener("pointerdown", ev => { if (!ev.target.closest(".chart")) for (const t of document.querySelectorAll(".tip")) { t.style.display = "none"; } for (const c of document.querySelectorAll("[id$='-cur']")) if (!ev.target.closest(".chart")) c.style.display = "none"; });
+
+// ---------- Dialoge ----------
+function dlg(html) { const ov = document.createElement("div"); ov.className = "ov"; ov.innerHTML = `<div class="dlg">${html}</div>`; ov.addEventListener("click", e => { if (e.target === ov) ov.remove(); }); document.body.appendChild(ov); return ov; }
+const closeDlg = () => document.querySelectorAll(".ov").forEach(o => o.remove());
+
+// Ablesen: alle Zähler, die an dem Tag eingebaut sind, auf einmal
+function openEntry(d) {
+  const editing = !!d; d = d || today();
+  const ov = dlg(`<h3>${editing ? "Ablesung ändern" : "Zähler ablesen"}</h3>
+    <label>Datum</label><input type="date" id="eD" value="${d}" max="${today()}">
+    <div id="eZ"></div>
+    <div class="btns">${editing ? `<button class="btn del" onclick="delDate('${d}')">🗑</button>` : ""}<button class="btn" onclick="closeDlg()">Abbrechen</button><button class="btn p" onclick="saveEntry()">Speichern</button></div>`);
+  const fill = () => {
+    const dd = ov.querySelector("#eD").value || today();
+    const zs = zSorted().filter(([, z]) => activeOn(z, dd));
+    ov.querySelector("#eZ").innerHTML = zs.length ? zs.map(([id, z]) => {
+      const rs = readingsOf(id), ex = rs.find(r => r.d === dd), prev = [...rs].reverse().find(r => r.d < dd);
+      return `<div class="mz" style="--c:${K[z.k].c}"><div class="h"><span>${K[z.k].ic} ${esc(z.name)}</span><small>${prev ? `zuletzt ${f(prev.st, 2, 0)}<br>am ${dTxt(prev.d)}` : "erste Ablesung"}</small></div>
+        <input inputmode="decimal" data-z="${id}" placeholder="Zählerstand in ${K[z.k].e}" value="${ex ? String(ex.st).replace(".", ",") : ""}" autocomplete="off">
+        <div class="hint" data-h="${id}"></div>
+        <input class="sm" data-n="${id}" placeholder="Notiz (optional)" value="${esc(ex?.note || "")}"></div>`;
+    }).join("") : `<div class="hint w">An diesem Tag ist kein Zähler eingebaut.</div>`;
+    for (const inp of ov.querySelectorAll("[data-z]")) { inp.addEventListener("input", () => hint(inp, dd)); hint(inp, dd); }
+    const firstEmpty = ov.querySelector("[data-z]:placeholder-shown"); if (firstEmpty && !editing) setTimeout(() => firstEmpty.focus(), 50);
+  };
+  ov.querySelector("#eD").addEventListener("change", fill);
+  fill();
+}
+function hint(inp, dd) {
+  const id = inp.dataset.z, z = S.z[id], el = document.querySelector(`[data-h="${id}"]`), v = num(inp.value);
+  el.className = "hint"; el.textContent = "";
+  if (!isFinite(v)) return;
+  const rs = readingsOf(id), prev = [...rs].reverse().find(r => r.d < dd), next = rs.find(r => r.d > dd);
+  if (next && v > next.st) { el.className = "hint w"; el.textContent = `⚠ Größer als die spätere Ablesung (${f(next.st, 2, 0)} am ${dTxt(next.d)})`; return; }
+  if (!prev) return;
+  const diff = v - prev.st, tage = dn(dd) - dn(prev.d);
+  if (diff < 0) { el.className = "hint w"; el.textContent = `⚠ Kleiner als zuletzt (${f(prev.st, 2, 0)}). Tippfehler? Bei neuem Zähler: ⚙ → Zählertausch.`; return; }
+  // Erwartung: Durchschnitt pro Tag der letzten 12 Monate desselben Kanals
+  const pts = curve(z.k), tEnd = dn(prev.d), t0 = pts.length ? Math.max(pts[0].t, tEnd - 365) : tEnd, a = cumAt(pts, t0), b = cumAt(pts, tEnd);
+  let txt = `= ${f(diff, 1, 0)} ${K[z.k].e} in ${tage} Tag${tage === 1 ? "" : "en"}`;
+  if (a && b && tage >= 7) {
+    const span = tEnd - t0, perDay = span > 30 ? (b.c - a.c) / span : NaN, exp = perDay * tage;
+    if (isFinite(exp) && exp > 0) {
+      txt += ` · üblich ≈ ${f(exp, 0)}`;
+      if (diff > exp * 2.2 || diff < exp * 0.3) { el.className = "hint w"; txt = "⚠ Ungewöhnlich: " + txt; }
+    }
+  }
+  el.textContent = txt;
+}
+function saveEntry() {
+  const ov = document.querySelector(".ov"), dd = ov.querySelector("#eD").value;
+  if (!dd) return alert("Bitte ein Datum wählen.");
+  const ops = [];
+  for (const inp of ov.querySelectorAll("[data-z]")) {
+    const id = inp.dataset.z, rid = id + "-" + dd, v = num(inp.value), note = ov.querySelector(`[data-n="${id}"]`).value.trim();
+    if (inp.value.trim() === "") { if (S.r[rid]) ops.push(["r", rid, null]); continue; }
+    if (!isFinite(v)) return alert(`Zählerstand bei „${S.z[id].name}“ ist keine Zahl.`);
+    const val = { z: id, d: dd, st: Math.round(v * 1000) / 1000 }; if (note) val.note = note;
+    const old = S.r[rid]; if (!old || old.st !== val.st || (old.note || "") !== note) ops.push(["r", rid, val]);
+  }
+  closeDlg(); if (ops.length) putMany(ops);
+}
+function delDate(d) {
+  const ids = Object.entries(S.r).filter(([, r]) => r.d === d).map(([id]) => id);
+  if (!confirm(`Alle ${ids.length} Ablesungen vom ${dTxt(d)} löschen?`)) return;
+  closeDlg(); putMany(ids.map(id => ["r", id, null]));
+}
+
+// ---------- Zähler verwalten ----------
+function openSettings() {
+  let h = `<h3>⚙ Zähler</h3>`;
+  for (const [id, z] of zSorted()) {
+    const rs = readingsOf(id), last = rs[rs.length - 1];
+    h += `<div class="zrow"><div><b style="color:${z.bis ? "var(--mut)" : "var(--tx)"}">${K[z.k].ic} ${esc(z.name)}</b><small>${KANAL_ZAEHLER[z.k]} · ${z.bis ? `${dTxt(z.von)} – ${dTxt(z.bis)} (ausgebaut)` : `seit ${dTxt(z.von)}`}</small><small>${rs.length} Ablesungen${last ? ` · zuletzt ${f(last.st, 2, 0)} ${K[z.k].e}` : ""}</small></div>
+      <button class="btn sm" onclick="openZaehler('${id}')">✎</button>${z.bis ? "" : `<button class="btn sm" onclick="openTausch('${id}')">🔄 Tausch</button>`}</div>`;
+  }
+  h += `<div class="btns"><button class="btn" onclick="openZaehler()">＋ Neuer Zähler</button></div>
+    <h3 style="margin-top:22px">Daten</h3>
+    <div class="small">Gespeichert am Heimserver (${esc(DB_BASE.replace(/^https?:\/\//, ""))}), zusätzlich am Handy – Ablesen geht auch ohne Netz.</div>
+    <div class="btns"><button class="btn" onclick="exportCSV()">⬇ CSV (Excel)</button><button class="btn" onclick="exportJSON()">⬇ Sicherung</button></div>
+    <div class="btns"><button class="btn" onclick="closeDlg()">Schließen</button></div>`;
+  closeDlg(); dlg(h);
+}
+function openZaehler(id) {
+  const z = id ? S.z[id] : { name: "", k: "strom", von: today() };
+  dlg(`<h3>${id ? "Zähler bearbeiten" : "Neuer Zähler"}</h3>
+    <label>Name</label><input id="zN" value="${esc(z.name)}" placeholder="z. B. Wasseruhr Garten">
+    <label>Misst</label><select id="zK" ${id ? "disabled" : ""}>${Object.entries(KANAL_ZAEHLER).map(([k, n]) => `<option value="${k}" ${z.k === k ? "selected" : ""}>${n}</option>`).join("")}</select>
+    <label>Eingebaut am</label><input type="date" id="zV" value="${z.von}">
+    ${id ? `<label>Ausgebaut am (leer = noch in Betrieb)</label><input type="date" id="zB" value="${z.bis || ""}">` : `<label>Anfangsstand</label><input id="zS" inputmode="decimal" value="0">`}
+    <div class="hint">Für einen getauschten Zähler besser „🔄 Tausch“ beim alten Zähler verwenden.</div>
+    <div class="btns">${id ? `<button class="btn del" onclick="delZaehler('${id}')">🗑</button>` : ""}<button class="btn" onclick="openSettings()">Zurück</button><button class="btn p" onclick="saveZaehler('${id || ""}')">Speichern</button></div>`);
+}
+function saveZaehler(id) {
+  const n = document.getElementById("zN").value.trim(), v = document.getElementById("zV").value;
+  if (!n || !v) return alert("Bitte Name und Datum angeben.");
+  const ops = [];
+  if (id) { const z = { ...S.z[id], name: n, von: v }; const b = document.getElementById("zB").value; if (b) z.bis = b; else delete z.bis; ops.push(["z", id, z]); }
+  else {
+    const nid = "z" + uid(), st = num(document.getElementById("zS").value);
+    ops.push(["z", nid, { name: n, k: document.getElementById("zK").value, von: v, ord: Object.keys(S.z).length + 1 }]);
+    if (isFinite(st)) ops.push(["r", nid + "-" + v, { z: nid, d: v, st }]);
+  }
+  putMany(ops); openSettings();
+}
+function delZaehler(id) {
+  const rs = Object.entries(S.r).filter(([, r]) => r.z === id);
+  if (!confirm(`„${S.z[id].name}“ mit ${rs.length} Ablesungen löschen?`)) return;
+  putMany([["z", id, null], ...rs.map(([rid]) => ["r", rid, null])]); openSettings();
+}
+function openTausch(id) {
+  const z = S.z[id], rs = readingsOf(id), last = rs[rs.length - 1];
+  dlg(`<h3>🔄 Zählertausch</h3><div class="small">${esc(z.name)} wird ausgebaut, ein neuer Zähler übernimmt. Der Verbrauch läuft in den Auswertungen nahtlos weiter.</div>
+    <label>Tauschdatum</label><input type="date" id="tD" value="${today()}">
+    <label>Endstand alter Zähler</label><input id="tE" inputmode="decimal" placeholder="${last ? "zuletzt " + f(last.st, 2, 0) : ""}">
+    <label>Name neuer Zähler</label><input id="tN" value="${esc(z.name.replace(/\s*alt$/i, ""))}">
+    <label>Anfangsstand neuer Zähler</label><input id="tS" inputmode="decimal" value="0">
+    <div class="btns"><button class="btn" onclick="openSettings()">Zurück</button><button class="btn p" onclick="saveTausch('${id}')">Tausch speichern</button></div>`);
+}
+function saveTausch(id) {
+  const d = document.getElementById("tD").value, e = num(document.getElementById("tE").value), s = num(document.getElementById("tS").value), n = document.getElementById("tN").value.trim();
+  if (!d || !n || !isFinite(s)) return alert("Bitte Datum, Name und Anfangsstand angeben.");
+  const old = S.z[id], nid = "z" + uid(), ops = [];
+  ops.push(["z", id, { ...old, bis: d, name: /alt$/i.test(old.name) ? old.name : old.name + " alt" }]);
+  if (isFinite(e)) ops.push(["r", id + "-" + d, { z: id, d, st: e, note: "Endstand beim Zählertausch" }]);
+  ops.push(["z", nid, { name: n, k: old.k, von: d, ord: (old.ord ?? 0) + 0.5 }]);
+  ops.push(["r", nid + "-" + d, { z: nid, d, st: s, note: "Neuer Zähler eingebaut" }]);
+  putMany(ops); openSettings();
+}
+function download(name, text, type) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+function exportCSV() {
+  let s = "﻿Monat;Strom gesamt kWh;Altbau kWh;Neubau kWh;Wasser m³;geschätzt\n";
+  for (const key of C.keys) { const vals = ["strom", "altbau", "neubau", "wasser"].map(k => C.M[k][key]); s += `${key};${vals.map(v => v ? String(Math.round(v.v * 100) / 100).replace(".", ",") : "").join(";")};${vals.some(v => v?.est) ? "ja" : ""}\n`; }
+  s += "\nDatum;Zähler;Stand;Notiz\n";
+  for (const r of Object.values(S.r).sort((a, b) => a.d.localeCompare(b.d))) s += `${r.d};${S.z[r.z]?.name || r.z};${String(r.st).replace(".", ",")};${(r.note || "").replace(/;/g, ",")}\n`;
+  download(`zaehlerbuch-${today()}.csv`, s, "text/csv");
+}
+function exportJSON() { download(`zaehlerbuch-sicherung-${today()}.json`, JSON.stringify({ z: S.z, r: S.r }, null, 1), "application/json"); }
+
+addEventListener("resize", () => { clearTimeout(window._rs); window._rs = setTimeout(render, 200); });
+addEventListener("online", sync);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) sync(); });
+render(); setSync(Object.keys(S.pending).length ? "err" : "ok"); sync();
+if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>

@@ -1,0 +1,3 @@
+{ "name": "Zählerbuch", "short_name": "Zähler", "start_url": "./", "scope": "./", "display": "standalone",
+  "background_color": "#121519", "theme_color": "#1b2027",
+  "icons": [ { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" } ] }
