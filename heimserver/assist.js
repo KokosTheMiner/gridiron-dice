@@ -1007,6 +1007,15 @@ async function handle(req, res, url, p, h) {
     }
     if (p[0] === "werkstatt" && M === "POST") return h.json(res, 200, await werkstatt(await h.readJson(req) || {}));
     if (p[0] === "route" && M === "POST") return h.json(res, 200, await routeCheck(await h.readJson(req) || {}));
+    // Routenlinie für die Tagesplanung (Karte): mit Fahrzeugmaßen, Fahrzeit mit Höchstgeschwindigkeit
+    if (p[0] === "linie" && M === "POST") {
+      const b = await h.readJson(req) || {}; if (!keys().ors) return h.json(res, 200, { off: true });
+      const pts = (b.pts || []).slice(0, 25).map(x => [+x.lon, +x.lat]).filter(x => isFinite(x[0]) && isFinite(x[1])); if (pts.length < 2) return h.json(res, 400, { error: "Start und Ziel fehlen" });
+      const f = await orsDirections(pts, []), line = f.geometry.coordinates, step = Math.max(1, Math.ceil(line.length / 500));
+      const out = { line: line.filter((_, i) => i % step === 0 || i === line.length - 1).map(([lo, la]) => [+la.toFixed(5), +lo.toFixed(5)]), km: Math.round((f.properties.summary.distance || 0) / 100) / 10, min: Math.round((f.properties.summary.duration || 0) / 60), massen: f.mitMassen || null, massenFehler: !!f.massenFehler, abruf: ymd() };
+      try { const fc = await orsDirections(pts, [], false, true); out.min = Math.round((fc.properties.summary.duration || 0) / 60); out.vmax = vmax(); } catch (e) {}
+      return h.json(res, 200, out);
+    }
     // Stufe 3: ganze Grobroute (Länder + Maut), als Auftrag, weil die Länder-Zuordnung beim ersten Mal etwas dauert
     if (p[0] === "korridor" && M === "POST") {
       const b = await h.readJson(req) || {};
