@@ -617,6 +617,8 @@ async function routeCheck(b) {
   const wc = ((ex.waycategory && ex.waycategory.summary) || []).reduce((a, s) => a | s.value, 0);
   const out = { km: Math.round((sum.distance || 0) / 100) / 10, min: Math.round((sum.duration || 0) / 60), steigung: steig >= 3 ? STEIG[steig] : null, faehre: !!(wc & 8), furt: !!(wc & 16), quelle: "openrouteservice + OpenStreetMap", abruf: ymd(),
     massen: f.mitMassen || null, massenFehler: !!f.massenFehler };
+  // vereinfachte Linie für die Karte in der App (höchstens ~400 Punkte)
+  { const st = Math.max(1, Math.ceil(line.length / 400)); out.linie = line.filter((_, i) => i % st === 0 || i === line.length - 1).map(([lo, la]) => [+la.toFixed(5), +lo.toFixed(5)]); }
   // Fahrzeit wie ein Pkw mit deiner Höchstgeschwindigkeit (die Route mit Maßen läuft sonst mit Lkw-Tempo)
   try { const fc = await orsDirections(pts, [], false, true); out.min = Math.round((fc.properties.summary.duration || 0) / 60); } catch (e) {}
   out.vmax = vmax();

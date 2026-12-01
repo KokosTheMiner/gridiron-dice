@@ -1041,10 +1041,15 @@ const ASSIST = (() => {
     const pts = [start, ...sights, ...fs.flatMap(f => f.ziel && f.ziel.lat != null && (f.ankunftD || f.d) === d ? [f.hafen, f.ziel] : [f.hafen]), spotP && spotP.spot].filter(Boolean);
     return start ? pts : [];
   }
+  // Google-Maps-Link mit Zwischenzielen; heute ohne Start, dann nimmt Google Maps den echten Standort
+  function gmDir(pts, abHier) {
+    const ll = p => `${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)}`, ziel = pts[pts.length - 1], mitte = pts.slice(1, -1).slice(0, 9);
+    return `https://www.google.com/maps/dir/?api=1${abHier ? "" : "&origin=" + ll(pts[0])}&destination=${ll(ziel)}${mitte.length ? "&waypoints=" + encodeURIComponent(mitte.map(ll).join("|")) : ""}&travelmode=driving`;
+  }
   async function routeCheckDay(d) {
     const el = document.getElementById("asRC_" + d); if (!el) return;
     const pts = dayPts(d); if (pts.length < 2) { el.innerHTML = '<span class="mut">Für die Routenprüfung braucht es einen Start (Platz der Nacht davor) und mindestens ein Ziel oder einen Platz.</span>'; return; }
-    const key = "route2_" + pts.map(p => (+p.lat).toFixed(4) + "," + (+p.lon).toFixed(4)).join(";") + "_" + JSON.stringify([fz().hoehe, fz().breite, fz().laenge, fz().gewicht, fz().vmax || 115]);
+    const key = "route3_" + pts.map(p => (+p.lat).toFixed(4) + "," + (+p.lon).toFixed(4)).join(";") + "_" + JSON.stringify([fz().hoehe, fz().breite, fz().laenge, fz().gewicht, fz().vmax || 115]);
     let r = await ADB.get("kv", key).then(x => x && x.v).catch(() => null);
     if (!r) { el.innerHTML = '<span class="mut">🛣️ Route wird geprüft …</span>'; try { const f = fz(); r = await withProg("🛣️ Route prüfen", "Route, Steigungen und Engstellen werden geprüft (openrouteservice + OpenStreetMap) …", () => call("route", { pts: pts.map(p => ({ lat: p.lat, lon: p.lon })), fz: { hoehe: +f.hoehe || null, breite: +f.breite || null, gewicht: +f.gewicht || null } }), 40, "dauert meist unter einer Minute"); if (!r.off && r.osmOk) await ADB.put("kv", { id: key, v: r, at: Date.now() }); } catch (e) { el.innerHTML = `<span class="aswarn">${esc(e.message)}</span>`; return; } }
     if (r.off) { el.innerHTML = '<span class="mut">Routenprüfung braucht den openrouteservice-Schlüssel am Heimserver.</span>'; return; }
@@ -1061,7 +1066,18 @@ const ASSIST = (() => {
         : `<div class="aline mut">Keine Höhen-, Breiten- oder Gewichtsgrenzen in OpenStreetMap entlang der Strecke eingetragen (heißt nicht, dass es keine gibt).</div>`)
       + (bad.length ? `<div class="aline asbad">❌ ${bad.length} Engstelle(n) passen nicht – Google Maps kennt dein Fahrzeug nicht, bitte Umweg planen.</div>` : knapp.length ? `<div class="aline aswarn">⚠️ Knappe Stellen – langsam fahren.</div>` : "")
       + mautHTML(r, d)
-      + `<div class="asrc">Quelle: openrouteservice (${r.massen ? "Route mit Fahrzeugmaßen" : "Pkw-Route"}) + OpenStreetMap, ${fmtDate(r.abruf)}</div>`;
+      + `<div class="asrc">Quelle: openrouteservice (${r.massen ? "Route mit Fahrzeugmaßen" : "Pkw-Route"}) + OpenStreetMap, ${fmtDate(r.abruf)}</div>`
+      + (r.linie ? `<div id="asRCMap_${d}" style="height:300px;border-radius:12px;margin-top:10px"></div>` : "")
+      + `<div class="row" style="margin-top:8px"><a class="btn" href="${gmDir(pts, d === today())}" target="_blank" rel="noopener">🧭 In Google Maps öffnen</a></div>`
+      + `<div class="mut small">${pts.length - 2 > 9 ? "Google Maps nimmt höchstens 9 Zwischenziele – die ersten 9 sind dabei. " : ""}${d === today() ? "Start ist dein Standort. " : ""}Google Maps berechnet die Strecke selbst und kennt deine Maße nicht – bei ❌-Stellen oben auf die Karte achten.</div>`;
+    if (r.linie && typeof L !== "undefined") try {
+      const m = L.map("asRCMap_" + d, { scrollWheelZoom: false }); L.tileLayer(TILE, { maxZoom: 19, attribution: OSM_ATTR }).addTo(m);
+      L.polyline(r.linie, { color: "#0e7c7b", weight: 5, opacity: 0.85 }).addTo(m);
+      const ic = (h, s = 28) => L.divIcon({ className: "asmk", html: h, iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
+      pts.forEach((p, i) => L.marker([p.lat, p.lon], { icon: ic(i === 0 ? "🚐" : i === pts.length - 1 ? "🏁" : `<span class="asnum">${i}</span>`, i && i < pts.length - 1 ? 30 : 28) }).addTo(m).bindPopup(esc(i === 0 ? "Start" : p.ti || p.name || (i === pts.length - 1 ? "Ziel" : "Stopp " + i))));
+      lim.filter(x => x.lat && x.status !== "passt").forEach(x => L.marker([x.lat, x.lon], { icon: ic(x.status === "passt nicht" ? "❌" : "⚠️", 24) }).addTo(m).bindPopup(`${x.art}grenze ${esc(x.text)} – ${x.status}`));
+      m.fitBounds(L.latLngBounds(r.linie), { padding: [20, 20] });
+    } catch (e) {}
     if (r.maut && d === today()) { const old = LS.get("rt_as_maut_heute", {}); LS.set("rt_as_maut_heute", { d, maut: r.maut, warned: old.d === d ? old.warned || [] : [] }); }
   }
 
