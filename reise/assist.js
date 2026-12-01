@@ -487,11 +487,11 @@ const ASSIST = (() => {
       if (lang === "de") Object.assign(T, {
         betreff: `Anfrage Wohnmobilstellplatz ${p.spot.name}${ort && !p.spot.name.includes(ort) ? ", " + ort : ""} – ${dt.toLocaleDateString("de-AT")}`,
         satz: `${allein ? "ich wende mich" : "wir wenden uns"} an Sie wegen des Wohnmobilstellplatzes ${platz}. ${allein ? "Ich möchte" : "Wir möchten"} dort am ${datum} ${n > 1 ? `für ${n} Nächte` : "eine Nacht"} mit ${allein ? "meinem" : "unserem"} Wohnmobil übernachten (${allein ? "1 Person" : pers + " Personen"}, ${fzg.replace(/^einem /, "")}).`,
-        frage: `${allein ? "Könnten Sie mir" : "Könnten Sie uns"} bitte kurz mitteilen:\n– ob man einen Platz vorab reservieren kann oder ob die Plätze bei Ankunft frei vergeben werden,\n– wie und wo die Gebühr bezahlt wird (z. B. Automat, App oder vor Ort)${strom ? ",\n– ob es Stromanschluss gibt" : ""}?`, strom: "" });
+        frage: `${allein ? "Könnten Sie mir" : "Könnten Sie uns"} bitte kurz mitteilen:\n– ob man einen Platz vorab reservieren kann oder ob die Plätze bei Ankunft frei vergeben werden,\n– wie und wo die Gebühr bezahlt wird (z. B. Automat, App oder vor Ort)?`, strom: "" });
       else Object.assign(T, {
         betreff: `Enquiry motorhome parking area ${p.spot.name}${ort && !p.spot.name.includes(ort) ? ", " + ort : ""} – ${dt.toLocaleDateString("en-GB")}`,
         satz: `I am writing to you about the motorhome parking area (aire) ${platz}. ${allein ? "I would" : "We would"} like to stay there overnight on ${datum} for ${n > 1 ? `${n} nights` : "one night"} with ${allein ? "my" : "our"} motorhome (${allein ? "1 person" : pers + " people"}, ${fzg.replace(/^a /, "")}).`,
-        frage: `Could you please let ${allein ? "me" : "us"} know:\n– whether a pitch can be reserved in advance or whether pitches are allocated on arrival,\n– how and where the fee is paid (e.g. machine, app or on site)${strom ? ",\n– whether electric hook-up is available" : ""}?`, strom: "" });
+        frage: `Could you please let ${allein ? "me" : "us"} know:\n– whether a pitch can be reserved in advance or whether pitches are allocated on arrival,\n– how and where the fee is paid (e.g. machine, app or on site)?`, strom: "" });
     }
     const brief = extra => `${T.anrede}\n\n${T.satz}${T.strom}${T.zeit}\n\n${extra ? extra + "\n\n" : ""}${T.frage}\n\n${T.danke}\n\n${T.gruss}\n${namen}`.trim();
     const normal = { betreff: T.betreff, text: brief(""), deutsch: "" }, spaet = { betreff: T.betreff + (lang === "de" ? " – späte Anreise" : " – late arrival"), text: brief(T.spaet), deutsch: "" };
