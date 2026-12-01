@@ -625,13 +625,16 @@ function welcomeHTML(){
   ${!SRV?`<div class="card note small">💡 Für das <b>gemeinsame Tagebuch</b> mit Abgleich, Erinnerungen und Foto-Ordner am PC öffne die App über den Heimserver: <a href="${HS_URL}">${HS_URL}</a></div>`:""}
   ${S.trips.length?`<div class="card"><h3>Eure Reisen</h3><div class="list">${S.trips.map(t=>`<div class="it" data-act="openTrip" data-a="${t.id}" style="cursor:pointer"><div class="grow"><b>${esc(t.title)}</b><div class="mut">${fmtShort(t.start)} – ${fmtShort(t.end)}</div></div>›</div>`).join("")}</div></div>`:""}
   <button class="btn big" data-act="tripForm">＋ Neue Reise anlegen</button>
-  ${S.korb&&S.korb.length?`<div class="card" style="margin-top:14px">${korbHTML()}</div>`:""}
+  ${korbHTML()?`<div class="card" style="margin-top:14px">${korbHTML()}</div>`:""}
   ${SRV?`<div class="mut small" style="margin-top:12px;text-align:center">Deine Frau/dein Mann hat schon eine Reise angelegt? Dann einfach den Einladungs-Link öffnen.</div>`:""}`;
 }
-// abgesagte Reisen: zurückholen oder endgültig löschen (unter Mehr → Reisen und auf der Startseite, wenn keine Reise mehr offen ist)
+// abgesagte Reisen: zurückholen oder endgültig löschen; dazu Reisen, die nur von diesem Handy entfernt wurden (unter Mehr → Reisen und auf der Startseite)
 function korbHTML(){
-  if (!S.korb||!S.korb.length) return "";
-  return `<h3 style="font-size:16px;margin-top:16px">🗑️ Papierkorb (abgesagte Reisen)</h3><div class="list">${S.korb.map(x=>`<div class="it"><div class="grow"><b>${esc(x.title)}</b><div class="mut small">abgesagt am ${fmtShort(ymd(x.abgesagt))} · wird am ${fmtShort(ymd(x.abgesagt+30*864e5))} endgültig gelöscht</div></div><button class="btn sm" data-act="tripRestore" data-a="${x.id}">↩️ Zurückholen</button><button class="btn sm warn" data-act="tripPurgeAsk" data-a="${x.id}">🗑️</button></div>`).join("")}</div>`;
+  const weg=LS.get("rt_entfernt",[]).filter(x=>!S.trips.some(t=>t.id===x.id)&&!(S.korb||[]).some(t=>t.id===x.id));
+  let h="";
+  if (S.korb&&S.korb.length) h+=`<h3 style="font-size:16px;margin-top:16px">🗑️ Papierkorb (abgesagte Reisen)</h3><div class="list">${S.korb.map(x=>`<div class="it"><div class="grow"><b>${esc(x.title)}</b><div class="mut small">abgesagt am ${fmtShort(ymd(x.abgesagt))} · wird am ${fmtShort(ymd(x.abgesagt+30*864e5))} endgültig gelöscht</div></div><button class="btn sm" data-act="tripRestore" data-a="${x.id}">↩️ Zurückholen</button><button class="btn sm warn" data-act="tripPurgeAsk" data-a="${x.id}">🗑️</button></div>`).join("")}</div>`;
+  if (weg.length&&SRV) h+=`<h3 style="font-size:16px;margin-top:16px">📲 Nur vom Handy entfernt (am Heimserver noch da)</h3><div class="list">${weg.map(x=>`<div class="it"><div class="grow"><b>${esc(x.title)}</b><div class="mut small">${fmtShort(x.start)} – ${fmtShort(x.end)} · entfernt am ${fmtShort(ymd(x.at))}</div></div><button class="btn sm" data-act="tripRejoin" data-a="${x.id}">⬇️ Wieder aufs Handy</button><button class="x" data-act="tripVergessen" data-a="${x.id}" title="aus dieser Liste nehmen">✕</button></div>`).join("")}</div>`;
+  return h;
 }
 
 /* ---- Tab: Tagebuch ---- */
@@ -915,7 +918,7 @@ function tripForm(id){
      <div class="card" style="margin-top:12px"><h3 style="font-size:16px">Reise absagen oder löschen</h3>
      <button class="btn sec" data-act="tripAbsagen" data-a="${id}">🚫 Reise absagen</button><div class="mut small" style="margin:4px 0 12px">Kommt in den Papierkorb (unter Mehr → Reisen) und kann 30 Tage lang mit einem Klick zurückgeholt werden. Danach wird sie endgültig gelöscht.</div>
      <button class="btn warn" data-act="tripPurgeAsk" data-a="${id}">🗑️ Endgültig löschen …</button><div class="mut small" style="margin-top:4px">Sofort und überall: dieses Handy, Heimserver, das Handy der anderen und die Freunde-Seite.</div></div>
-     <button class="btn sm sec" style="margin-top:16px" data-act="tripDel" data-a="${id}">Nur von diesem Handy entfernen</button>`:""}`);
+     <button class="btn sm sec" style="margin-top:16px" data-act="tripDel" data-a="${id}">Nur von diesem Handy entfernen (bleibt am Heimserver, später wieder holbar)</button>`:""}`);
 }
 function tripStatus(x){ const d=today();
   if (x.probe) return ["🧪","Probe-Reise"];
@@ -1332,6 +1335,8 @@ const ACT={
     await loadTrips(); await loadTrip((S.trip&&S.trip.id!==a&&S.trip.id)||(S.trips[0]&&S.trips[0].id)); closeSheet(); render(); toast(`🗑️ „${t.title}“ ist gelöscht`, 5000);
   },
   dayMove:a=>dayMoveSheet(a),
+  async tripRejoin(a){ const x=LS.get("rt_entfernt",[]).find(y=>y.id===a); if (!x) return; await joinTrip(x.id,x.key); if (S.trips.some(t=>t.id===a)) LS.set("rt_entfernt",LS.get("rt_entfernt",[]).filter(y=>y.id!==a)); },
+  tripVergessen(a){ if (!confirm("Aus dieser Liste nehmen? Die Reise bleibt am Heimserver, zurückholen geht dann nur noch mit dem Einladungs-Link.")) return; LS.set("rt_entfernt",LS.get("rt_entfernt",[]).filter(y=>y.id!==a)); render(); },
   async tripProbe(){
     if (!me) return askName(()=>ACT.tripProbe());
     const t={id:uid(),key:uid(24),title:"🧪 Probe",start:today(),end:ymd(Date.now()+13*864e5),budget:0,probe:true,created:Date.now()};
@@ -1344,6 +1349,7 @@ const ACT={
   },
   async pOk(a){ const p=S.plan.find(x=>x.id===a); if (!p) return; delete p.pruefen; await put("plan",p); render(); },
   async tripDel(a){ const t=S.trips.find(x=>x.id===a); if (!confirm(`„${t.title}“ von diesem Handy entfernen?${SRV?" Am Heimserver und bei den anderen bleibt sie erhalten.":" Alle Einträge und Fotos dieser Reise gehen verloren."}`)) return;
+    if (SRV&&t.key){ const l=LS.get("rt_entfernt",[]).filter(x=>x.id!==t.id); l.push({id:t.id,key:t.key,title:t.title,start:t.start,end:t.end,at:Date.now()}); LS.set("rt_entfernt",l); } // Zugang merken, damit man sie wieder aufs Handy holen kann
     for (const s of ["entries","texts","photos","plan","money","track"]) for (const x of await DB.byTrip(s,a)){ await DB.del(s,x.id); if (s==="photos"){ await DB.del("blobs",x.id); await DB.del("orig",x.id); } }
     await DB.del("trips",a); localStorage.removeItem("rt_seq_"+a); localStorage.removeItem("rt_srvtrip_"+a); await loadTrips(); await loadTrip(S.trips[0]&&S.trips[0].id); closeSheet(); render(); },
   async openTrip(a){ await loadTrip(a); S.tab="tage"; closeSheet(); render(); pullComments(); sync(); pushRefresh(); },
