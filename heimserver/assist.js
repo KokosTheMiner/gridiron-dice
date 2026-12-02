@@ -1183,10 +1183,10 @@ node${sel}["place"~"^(town|village)$"]["name"]["wikidata"];
     return { n: t.name || "Werkstatt ohne Namen", oh: t.opening_hours || undefined, tel: t.phone || t["contact:phone"] || undefined, w: webOf(t) || undefined, ford: /ford|transit/i.test(text) || undefined, lkw: (t.shop === "truck_repair" || /truck|lkw|transporter|van/i.test(text)) || undefined, ...p }; }).filter(Boolean);
   const parks = parkListe(park);
   const la = items.map(x => x.la).concat(markts.map(x => x.la)), lo = items.map(x => x.lo).concat(markts.map(x => x.lo));
-  const data = { id, name: b.name, at: Date.now(), abruf: ymd(), bbox: la.length ? [Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)] : null, quelle: `OpenStreetMap-Mitwirkende (ODbL) – ${osmQuelle}, Wikipedia (CC BY-SA), Wikidata`, items, markt: markts, werk: werks, park: parks };
+  const data = { id, name: b.name, at: Date.now(), abruf: ymd(), bbox: la.length ? [Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)] : null, quelle: `OpenStreetMap-Mitwirkende (ODbL) – ${osmQuelle}, Wikipedia (CC BY-SA), Wikidata`, items, markt: markts, werk: werks, park: parks, parkAt: Date.now() };
   writeJson(paketFile(id), data);
   const size = fs.statSync(paketFile(id)).size;
-  paketSet(id, { status: "fertig", phase: fehlt.length ? `${fehlt.join(" und ")} nicht geholt (OpenStreetMap ausgelastet) – mit „Neu holen“ nachholen.` : "", fehlt, fertig: Date.now(), abruf: data.abruf, bbox: data.bbox, counts: { sights: items.length, texte: items.filter(x => x.tx).length, markt: markts.length, werk: werks.length, park: parks.length }, size });
+  paketSet(id, { status: "fertig", phase: fehlt.length ? `${fehlt.join(" und ")} nicht geholt (OpenStreetMap ausgelastet) – mit „Neu holen“ nachholen.` : "", fehlt, fertig: Date.now(), abruf: data.abruf, bbox: data.bbox, counts: { sights: items.length, texte: items.filter(x => x.tx).length, markt: markts.length, werk: werks.length, park: parks.length }, size, parkAt: data.parkAt });
   log("Reisepaket fertig", b.name, items.length, "Ziele", Math.round(size / 1024) + " KB");
   try { paketSet(id, { grenze: await grenzeVon(b) }); } catch (e) { log("Paket-Grenze", e.message); }
 }
