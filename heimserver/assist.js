@@ -958,24 +958,34 @@ async function geofabrikLaden(wahl, step, neu) {
   const f = path.join(OSM_DIR, wahl.id.replace(/[^a-z0-9-]/gi, "_") + ".osm.pbf");
   let alt = false; try { const age = Date.now() - fs.statSync(f).mtimeMs; if (!neu && age < 7 * 864e5) return f; alt = true; } catch (e) {}
   // Download mit Fortsetzen: bricht die Verbindung ab, geht es nach kurzer Pause an derselben Stelle weiter (bis zu 8 Versuche)
-  const tmp = f + ".tmp"; let total = 0, last = 0, fehler = null;
+  // Geofabrik erneuert die Dateien jede Nacht: fortgesetzt wird nur dieselbe Version (If-Range), am Ende prüft die MD5-Summe
+  const tmp = f + ".tmp", verF = tmp + ".version"; let total = 0, last = 0, fehler = null;
   for (let v = 1; v <= 8; v++) {
-    let n = 0; try { n = fs.statSync(tmp).size; } catch (e) {}
+    let n = 0, ver = ""; try { n = fs.statSync(tmp).size; ver = fs.readFileSync(verF, "utf8"); } catch (e) { n = n && ver ? n : 0; }
+    if (!ver) n = 0;
     try {
-      const r = await fetch(wahl.url, { headers: { "User-Agent": UA, ...(n ? { Range: `bytes=${n}-` } : {}) }, signal: AbortSignal.timeout(90 * 60e3) });
-      if (r.status === 416) break; // schon vollständig
+      const r = await fetch(wahl.url, { headers: { "User-Agent": UA, ...(n ? { Range: `bytes=${n}-`, "If-Range": ver } : {}) }, signal: AbortSignal.timeout(90 * 60e3) });
+      if (r.status === 416) { fs.rmSync(tmp, { force: true }); fs.rmSync(verF, { force: true }); throw new Error("Teilstück passt nicht – von vorne"); }
       if (!r.ok) throw new Error("Geofabrik-Download " + r.status);
-      if (n && r.status !== 206) n = 0; // Server kann nicht fortsetzen → von vorne
+      if (n && r.status !== 206) n = 0; // andere Version oder kein Fortsetzen möglich → von vorne
+      if (!n) fs.writeFileSync(verF, r.headers.get("etag") || r.headers.get("last-modified") || "");
       total = n + (+r.headers.get("content-length") || 0);
       const out = fs.createWriteStream(tmp, { flags: n ? "a" : "w" });
       try { for await (const chunk of r.body) { n += chunk.length; if (!out.write(chunk)) await new Promise(res => out.once("drain", res)); if (Date.now() - last > 3000) { last = Date.now(); step(`Kartendaten „${wahl.name}“ werden geladen: ${Math.round(n / 1048576)}${total ? " von " + Math.round(total / 1048576) : ""} MB${v > 1 ? ` (Versuch ${v})` : ""} …`); } } }
       finally { await new Promise(res => out.end(res)); }
-      if (!total || n >= total) { fehler = null; break; }
-      throw new Error("unvollständig");
+      if (total && n < total) throw new Error("unvollständig");
+      // Prüfsumme von Geofabrik vergleichen
+      step(`Kartendaten „${wahl.name}“ werden geprüft …`);
+      let soll = null; try { const m = await fetch(wahl.url + ".md5", { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(30000) }); if (m.ok) soll = ((await m.text()).trim().split(/\s+/)[0] || "").toLowerCase(); } catch (e) {}
+      if (soll && /^[0-9a-f]{32}$/.test(soll)) {
+        const h = crypto.createHash("md5"); for await (const c of fs.createReadStream(tmp)) h.update(c);
+        if (h.digest("hex") !== soll) { fs.rmSync(tmp, { force: true }); fs.rmSync(verF, { force: true }); throw new Error("Prüfsumme falsch – wird neu geladen"); }
+      }
+      fehler = null; break;
     } catch (e) { fehler = e; log("Geofabrik-Download", wahl.name, "Versuch " + v, e.message); step(`Verbindung zu Geofabrik unterbrochen – geht in 1 Minute weiter (Versuch ${v + 1}) …`); await new Promise(res => setTimeout(res, 60e3)); }
   }
   if (fehler) { if (alt) { step(`Neue Kartendatei ging nicht – nehme die vorhandene vom ${new Date(fs.statSync(f).mtimeMs).toLocaleDateString("de-AT")}`); return f; } throw fehler; }
-  fs.renameSync(tmp, f); return f;
+  fs.renameSync(tmp, f); fs.rmSync(verF, { force: true }); return f;
 }
 /* Engstellen (Höhe/Breite/Gewicht, Ausweichstellen, einspurig) aus einer schon geladenen Geofabrik-Datei statt Overpass.
    Pro Datei wird einmal eine kleine Liste gebaut (osm/<datei>.grenzen.json), danach ist die Prüfung sofort fertig. */
@@ -1117,7 +1127,10 @@ async function paketBauen(id, b) {
   const head = `[out:json][timeout:300][maxsize:1073741824];${b.area ? `area(id:${3600000000 + Math.round(b.area)})->.a;` : ""}`;
   // zuerst lokal (Geofabrik + osmium), nur im Notfall über den öffentlichen Overpass-Server
   let sights, markt = [], werk = [], osmQuelle = "OpenStreetMap (Overpass)", lokal = null; const fehlt = [];
-  if (await hatOsmium()) { try { lokal = await osmLokal(id, b, step); } catch (e) { log("Reisepaket lokal", e.message); step("Kartendatei ging nicht (" + e.message.slice(0, 80) + ") – OpenStreetMap-Server wird gefragt …"); } }
+  if (await hatOsmium()) { try { lokal = await osmLokal(id, b, step); } catch (e0) {
+    // kaputte Kartendatei (z. B. abgebrochener Download) → einmal frisch laden, statt gleich auf Overpass auszuweichen
+    if (/uncompress|data error|pbf|protobuf|Prüfsumme/i.test(e0.message)) { log("Reisepaket lokal", e0.message, "→ Kartendatei wird neu geladen"); step("Kartendatei war beschädigt – wird neu geladen …"); }
+    try { if (!/uncompress|data error|pbf|protobuf|Prüfsumme/i.test(e0.message)) throw e0; lokal = await osmLokal(id, { ...b, neuLaden: true }, step); } catch (e) { log("Reisepaket lokal", e.message); step("Kartendatei ging nicht (" + e.message.slice(0, 80) + ") – OpenStreetMap-Server wird gefragt …"); } } }
   if (lokal) { sights = lokal.sights; markt = lokal.markt; werk = lokal.werk; osmQuelle = `OpenStreetMap über Geofabrik („${lokal.quelle}“)`; step(`${sights.length} Sehenswürdigkeiten, ${markt.length} Supermärkte, ${werk.length} Werkstätten gefunden …`); }
   else {
   step("Sehenswürdigkeiten werden bei OpenStreetMap geholt …");
