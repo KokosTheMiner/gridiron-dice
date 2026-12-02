@@ -694,7 +694,7 @@ async function orsLeg(a, b) {
   const k = keys().ors; if (!k) return null; const dr = dayRec(); if (dr.ors >= ST.cfg.orsLimit) return null; dr.ors++; save();
   try {
     const r = await fetch("https://api.heigit.org/openrouteservice/v2/directions/driving-car", { method: "POST", signal: AbortSignal.timeout(30000), headers: { Authorization: k, "Content-Type": "application/json", "User-Agent": UA },
-      body: JSON.stringify({ coordinates: [[a.lon, a.lat], [b.lon, b.lat]], instructions: false, maximum_speed: vmax() }) });
+      body: JSON.stringify({ coordinates: [[a.lon, a.lat], [b.lon, b.lat]], radiuses: [3000, 3000], instructions: false, maximum_speed: vmax() }) });
     if (!r.ok) { log("ors leg", r.status, (await r.text()).slice(0, 200)); return null; }
     const s = ((await r.json()).routes || [])[0]; return s ? { km: Math.round(s.summary.distance / 100) / 10, min: Math.round(s.summary.duration / 60), vmax: vmax() } : null;
   } catch (e) { log("ors leg", e.message); return null; }
@@ -704,7 +704,7 @@ async function orsDirections(pts, extras, mitMassen = true, mitVmax = false) {
   const dr = dayRec(); if (dr.ors >= ST.cfg.orsLimit) throw httpErr(429, "Tageslimit für Fahrzeit-Abfragen erreicht.");
   dr.ors++; save();
   const R = mitMassen ? fzMasse() : null;
-  const body = { coordinates: pts, extra_info: extras, instructions: false };
+  const body = { coordinates: pts, radiuses: pts.map(() => 3000), extra_info: extras, instructions: false }; // Ziele im Wald o. ä.: bis 3 km zur nächsten Straße suchen
   if (R) body.options = { vehicle_type: "goods", profile_params: { restrictions: R } };
   else if (mitVmax) body.maximum_speed = vmax();
   const r = await fetch(`https://api.heigit.org/openrouteservice/v2/directions/${R ? "driving-hgv" : "driving-car"}/geojson`, { method: "POST", signal: AbortSignal.timeout(45000),
@@ -1402,6 +1402,18 @@ async function handle(req, res, url, p, h) {
     }
     if (p[0] === "text" && M === "POST") { const r = await bookingText(await h.readJson(req) || {}, tid); return h.json(res, 200, { ...r, status: status(tid) }); }
     if (p[0] === "stars" && M === "POST") { const b = await h.readJson(req) || {}; return h.json(res, 200, await stars(b.items)); }
+    // Fahrzeiten jeder mit jedem (für „Reihenfolge optimieren“); Punkte ohne Straße in der Nähe: Luftlinie × 1,4 bei 50 km/h, als geschätzt markiert
+    if (p[0] === "matrix" && M === "POST") {
+      const b = await h.readJson(req) || {}, pts = (b.pts || []).slice(0, 12).map(x => ({ lat: +x.lat, lon: +x.lon })).filter(x => isFinite(x.lat) && isFinite(x.lon));
+      if (pts.length < 3) return h.json(res, 400, { error: "Punkte fehlen" });
+      const k = keys().ors; if (!k) return h.json(res, 200, { off: true });
+      const dr = dayRec(); if (dr.ors >= ST.cfg.orsLimit) return h.json(res, 429, { error: "Tageslimit für Fahrzeit-Abfragen erreicht." }); dr.ors++; save();
+      let m = null;
+      try { const r = await fetch("https://api.heigit.org/openrouteservice/v2/matrix/driving-car", { method: "POST", signal: AbortSignal.timeout(30000), headers: { Authorization: k, "Content-Type": "application/json", "User-Agent": UA }, body: JSON.stringify({ locations: pts.map(x => [x.lon, x.lat]), metrics: ["duration"] }) });
+        if (r.ok) m = (await r.json()).durations; else log("ors matrix", r.status, (await r.text()).slice(0, 200)); } catch (e) { log("ors matrix", e.message); }
+      let geschaetzt = 0; const sec = pts.map((a, i) => pts.map((c, j) => { const v = m && m[i] && m[i][j]; if (i === j) return 0; if (v != null) return Math.round(v); geschaetzt++; return Math.round(dist(a, c) * 1.4 / (50 / 3.6)); }));
+      return h.json(res, 200, { sec, geschaetzt, quelle: "openrouteservice", abruf: ymd() });
+    }
     if (p[0] === "times" && M === "POST") {
       const b = await h.readJson(req) || {}, pts = (b.pts || []).slice(0, 12).map(x => ({ lat: +x.lat, lon: +x.lon })).filter(x => isFinite(x.lat) && isFinite(x.lon));
       if (pts.length < 2) return h.json(res, 400, { error: "Punkte fehlen" });

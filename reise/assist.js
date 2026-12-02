@@ -566,7 +566,7 @@ const ASSIST = (() => {
     const walk = sights.reduce((a, p) => a + 2 * fussMin(p), 0);
     const drive = legs.reduce((a, x) => a + x.min, 0), pz = pausen(drive), at = t0 + drive + pz + visit * sights.length + walk;
     const res = { ...base, at, drive, pz, n: sights.length, visit, walk };
-    if (bleib) return { ...res, state: "bleib" };
+    if (bleib) return sights.length ? { ...res, state: "bleib" } : null;
     if (bis == null) return { ...res, state: "nobis" };
     return { ...res, state: at > toMin(bis) ? "warn" : "ok" };
   }
@@ -783,9 +783,10 @@ const ASSIST = (() => {
   const fussMin = p => p.park ? Math.round(p.park.m / 75) : 0; // ca. 4,5 km/h, eine Richtung
   // fehlende Parkplätze für die Stopps eines Tages automatisch vorschlagen (nur wenn ein Reisepaket da ist)
   async function parkAuto(d) {
-    const stops = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del && p.park === undefined && !p.parkAus);
-    if (!stops.length || !(await paketeHandy()).some(p => p.park)) return false;
-    for (const p of stops) { const b = parkBest(await parksNah(p.lat, p.lon)); p.park = b ? parkKurz(b) : null; await put("plan", p); }
+    const pk = (await paketeHandy()).filter(x => x.park && x.park.length), dabei = p => pk.filter(x => !x.bbox || inBox({ lat: p.lat, lon: p.lon }, x.bbox, 0.02)).map(x => x.id + "@" + x.abruf).join(",");
+    const stops = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del && !p.parkAus && (p.park === undefined || (p.park === null && p.parkPk !== dabei(p))) && dabei(p));
+    if (!stops.length) return false;
+    for (const p of stops) { const b = parkBest(await parksNah(p.lat, p.lon)); p.park = b ? parkKurz(b) : null; p.parkPk = dabei(p); await put("plan", p); }
     return true;
   }
   function parkZeile(p) {
@@ -886,7 +887,7 @@ const ASSIST = (() => {
   async function totLaden() { try { const e = await (await fetch(TOTDB() + ".json")).json(); const m = {}; for (const [k, v] of Object.entries(e || {})) if (v && v.u) m[k] = v; LS.set("rt_as_tot", m); } catch (e) {} }
   function webLink(c, wo) {
     if (totIst(c.w)) return `<a href="https://www.google.com/search?q=${encodeURIComponent(c.n)}" target="_blank" rel="noopener">🔎 Suchen</a> <span class="mut">(Webseite geht nicht)</span>`;
-    return `<a href="${esc(c.w)}" target="_blank" rel="noopener">🔗 Webseite</a> <a href="#" data-act="asTot" data-a="${esc(c.i)}" data-b="${wo}" title="Link geht nicht">⚠️ geht nicht</a>`;
+    return `<a href="${esc(c.w)}" target="_blank" rel="noopener">🔗 Webseite</a>${/^http:/i.test(c.w) ? ' <span title="Seite ohne Verschlüsselung – der Browser warnt, zum Lesen unbedenklich, dort nichts eingeben">🔓</span>' : ""} <a href="#" data-act="asTot" data-a="${esc(c.i)}" data-b="${wo}" title="Link geht nicht">⚠️ geht nicht</a>`;
   }
   const TOT_TXT = {
     de: (n, u, d) => `Hallo! Die eingetragene Webseite von „${n}“ funktioniert leider nicht mehr: ${u} (geprüft am ${d}). Vielleicht kann jemand mit Ortskenntnis die richtige Adresse eintragen oder den Link entfernen. Danke!`,
@@ -2006,6 +2007,24 @@ const ASSIST = (() => {
     const start = prev ? { lat: prev.spot.lat, lon: prev.spot.lon, name: prev.spot.name } : an ? { lat: an.ziel.lat, lon: an.ziel.lon, name: an.ziel.name } : (d === today() || d === ymd(new Date(Date.now() + 864e5))) && lastPos() ? { ...lastPos(), name: "Standort" } : heimStart(d);
     return { start, ziel: ziel ? { lat: ziel.spot.lat, lon: ziel.spot.lon, name: ziel.spot.name } : null };
   }
+  // Reihenfolge der Stopps so legen, dass die Fahrzeit am kürzesten ist (Start und Ziel bleiben fest)
+  async function optimTag(d) {
+    const t = A._tp; if (!t || t.d !== d) return;
+    const stops = S.plan.filter(p => p.k === "ort" && p.d === d && !p.del && p.lat != null).sort(ordCmp); if (stops.length < 2) return;
+    if (stops.length > 10) return toast("Höchstens 10 Stopps lassen sich optimieren.", 5000);
+    const ende = t.heim || t.ziel, pts = [t.start, ...stops.map(navPt), ende].map(p => ({ lat: +p.lat, lon: +p.lon }));
+    let r; try { r = await withProg("🔀 Reihenfolge optimieren", "Fahrzeiten zwischen allen Stopps werden berechnet (openrouteservice) …", () => call("matrix", { pts }), 10); } catch (e) { return toast(e.message, 6000); }
+    if (r.off) return toast("Braucht den openrouteservice-Schlüssel am Heimserver.");
+    const M = r.sec, n = stops.length, E = n + 1, kost = o => { let c = M[0][o[0]]; for (let i = 1; i < o.length; i++) c += M[o[i - 1]][o[i]]; return c + M[o[o.length - 1]][E]; };
+    const alt = stops.map((_, i) => i + 1); let best = alt.slice(), bk = kost(best);
+    if (n <= 8) { const perm = (a, k) => { if (k === a.length) { const c = kost(a); if (c < bk) { bk = c; best = a.slice(); } return; } for (let i = k; i < a.length; i++) { [a[k], a[i]] = [a[i], a[k]]; perm(a, k + 1); [a[k], a[i]] = [a[i], a[k]]; } }; perm(alt.slice(), 0); }
+    else { let ok = true; while (ok) { ok = false; for (let i = 0; i < n - 1; i++) for (let j = i + 1; j < n; j++) { const c = best.slice(0, i).concat(best.slice(i, j + 1).reverse(), best.slice(j + 1)), k = kost(c); if (k < bk - 1) { best = c; bk = k; ok = true; } } } }
+    const spar = Math.round((kost(alt) - bk) / 60);
+    if (spar < 1) return toast("👍 Die Reihenfolge ist schon die kürzeste.", 5000);
+    for (let i = 0; i < n; i++) { const p = stops[best[i] - 1]; p.rp = (i + 1) / (n + 1); await put("plan", p); }
+    A.arr = {}; tpDraw(false);
+    toast(`🔀 Neue Reihenfolge: spart ca. ${fmtMin(spar)} Fahrt${r.geschaetzt ? " (teils geschätzt – ein Ziel liegt abseits der Straße)" : ""}`, 7000);
+  }
   async function tagPlan(d) {
     await Promise.race([totLaden(), new Promise(r => setTimeout(r, 1500))]);
     const { start, ziel, heim } = tagStartZiel(d), aus = S.trip.typ === "ausflug";
@@ -2025,7 +2044,7 @@ const ASSIST = (() => {
       <div id="asTpMap" style="height:56vh;border-radius:14px;margin:8px 0"></div>
       <div id="asTpInfo" class="small mut"></div>
       <div class="card" style="margin-top:10px"><h3 style="font-size:16px">Stopps für ${fmtShort(d)}</h3><div id="asTpL"></div><div id="asTpArr" class="small"></div>
-        <div class="row" style="margin-top:10px"><a class="btn" id="asTpGm" target="_blank" rel="noopener">🧭 In Google Maps öffnen</a></div><div id="asTpGmH" class="mut small"></div></div>
+        <div class="row" style="margin-top:10px"><button class="btn sec" id="asTpOpt" data-act="asOptim" data-a="${d}" style="display:none">🔀 Reihenfolge optimieren</button><a class="btn" id="asTpGm" target="_blank" rel="noopener">🧭 In Google Maps öffnen</a></div><div id="asTpGmH" class="mut small"></div></div>
       <div class="mut small">Ziele aus dem Reisepaket (OpenStreetMap, Wikipedia) · Route: openrouteservice mit deinen Fahrzeugmaßen. Google Maps kennt dein Fahrzeug nicht und fährt vielleicht anders.</div>`, () => tpDraw(true));
   }
   async function tpKandidaten() {
@@ -2071,6 +2090,7 @@ const ASSIST = (() => {
     stops.forEach((p, i) => mk(p.lat, p.lon, `<span class="asnum">${i + 1}</span>`, 30).addTo(t.layer).bindPopup(`<b>${i + 1}. ${esc(p.ti)}</b><div style="margin-top:8px"><button class="btn sm sec" data-act="asTpDel" data-a="${p.id}">✕ Aus dem Tag nehmen</button></div>`));
     stops.forEach(p => { if (p.park) mk(p.park.la, p.park.lo, "🅿️", 22).addTo(t.layer).bindPopup(`<b>🅿️ ${esc(p.park.n || PARK_ART[p.park.art])}</b><div class="small">für ${esc(p.ti)} · ${p.park.m} m zu Fuß</div>`); });
     // Liste, Ankunft, Google Maps
+    { const ob = $("#asTpOpt"); if (ob) ob.style.display = stops.length >= 2 ? "" : "none"; }
     $("#asTpL").innerHTML = stops.map((p, i) => `<div class="it"><span class="asnum" style="flex:none">${i + 1}</span><div class="grow">${esc(p.ti)}${p.note ? `<div class="mut small">${esc(p.note.slice(0, 90))}</div>` : ""}${parkZeile(p)}</div>${p.url ? `<a class="btn sm sec" href="${esc(p.url)}" target="_blank" rel="noopener">🔗</a>` : ""}<button class="x" data-act="asTpDel" data-a="${p.id}">✕</button></div>`).join("") || '<div class="mut small">Noch keine Stopps – auf der Karte einen Punkt antippen und „➕ Zum Tag“.</div>';
     const wp = stops.slice(0, 9).map(navPt).map(p => `${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)}`).join("|");
     $("#asTpGm").href = `https://www.google.com/maps/dir/?api=1&origin=${t.start.lat.toFixed(6)},${t.start.lon.toFixed(6)}&destination=${(t.heim || t.ziel).lat.toFixed(6)},${(t.heim || t.ziel).lon.toFixed(6)}${wp ? "&waypoints=" + encodeURIComponent(wp) : ""}&travelmode=driving`;
@@ -2230,6 +2250,7 @@ const ASSIST = (() => {
     asIdeeAdd: a => { const c = A._tp && A._tp.cands.find(x => x.i === a); if (c) ideeAdd({ n: c.n, la: c.la, lo: c.lo, k: c.k, tx: c.tx, w: c.w, wp: c.wp, aid: c.i }); }, asTpDel: a => tpDel(a),
     async asTpKm(a) { A._tp.km = +a; LS.set("rt_as_korridor", +a); await tpKandidaten(); if (A._tp.map) A._tp.map.closePopup(); tpDraw(false); },
     asTot: (a, b) => totMelden(a, b), asTotUndo: a => totUndo(a),
+    asOptim: a => optimTag(a),
     asQF: a => { const q = qF(); q[a] = !q[a]; LS.set("rt_as_qf", q); if (A._tp && $("#asTpMap")) tpDraw(false); else if (A._st && $("#asStMap")) stoebern(A._st.c); },
     asTpF: a => { A._tp.filt = a || ""; LS.set("rt_as_tpfilt", A._tp.filt); tpDraw(false); },
     asGoCard: a => { const el = document.getElementById("asC_" + a); if (!el) return; el.scrollIntoView({ behavior: "smooth", block: "start" }); el.style.outline = "3px solid var(--acc)"; setTimeout(() => { el.style.outline = ""; }, 2500); },
