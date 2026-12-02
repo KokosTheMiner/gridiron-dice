@@ -1300,8 +1300,8 @@ const ACT={
         moved=await moveDays(d=>d<s?s:d>e?e:d, false); }
     }
     if (t) Object.assign(t,{title:ti,start:s,end:e,budget:bud,probe,typ:aus?"ausflug":""}); else t={id:uid(),key:uid(24),title:ti,start:s,end:e,budget:bud,probe,typ:aus?"ausflug":"",created:Date.now()};
-    if (aus&&AS&&!(LS.get("rt_as_fz2",{})||{}).zuhause) setTimeout(()=>toast("Tipp: „🏠 Zuhause“ im Fahrzeugprofil eintragen (Mehr → Reiseassistent) – dann starten und enden Ausflüge automatisch dort.",7000),1500);
     await put("trips",t); await loadTrips(); await loadTrip(t.id); closeSheet(); toast(moved?`✅ Gespeichert – ${moved} Einträge auf den Rand der Reise gelegt`:"✅ Gespeichert", 5000); markDirty(); sync();
+    if (!a&&aus&&AS&&AS.ACT&&AS.ACT.asTagPlan){ S.tab="plan"; S.planSeg="tag"; render(); setTimeout(()=>AS.ACT.asTagPlan(s),400); } // neuer Ausflug: gleich „Wohin ungefähr?“
   },
   async tripShift(a){
     const t=S.trips.find(x=>x.id===a), s=$("#tShift").value; if (!t||!s) return; const off=diffDays(t.start,s); if (!off) return toast("Das ist schon der erste Tag");
