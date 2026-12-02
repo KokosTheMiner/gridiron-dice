@@ -82,7 +82,7 @@ label.ck{display:flex;gap:10px;align-items:center;color:var(--ink);font-size:15p
 .com.own{background:#dff0ee}
 .com b{font-size:13px}
 .com .mut{font-size:12px}
-.seg{display:flex;background:#ebe2d2;border-radius:12px;padding:3px;margin-bottom:12px}
+.seg{display:flex;background:#ebe2d2;border-radius:12px;padding:3px;margin-bottom:12px;position:sticky;top:calc(var(--hh,57px) + 6px);z-index:40;box-shadow:0 -6px 0 6px var(--bg),0 2px 6px rgba(0,0,0,.08)}
 .seg button{flex:1;border:0;background:none;padding:6px 2px;border-radius:10px;font:600 12px/1.25 system-ui;color:var(--mut);white-space:nowrap}
 .seg button i{display:block;font-style:normal;font-size:18px}
 .seg button.on{background:#fff;color:var(--ink)}
@@ -891,6 +891,7 @@ function statsHTML(){
 /* ---- Sheets ---- */
 // back: Funktion, die beim „Zurück“ (Knopf oder Wischgeste) statt Schließen die übergeordnete Ansicht öffnet
 let SHEET_BACK=null;
+{ const hh=()=>{ const h=document.getElementById("top"); if(h) document.documentElement.style.setProperty("--hh",h.offsetHeight+"px"); }; addEventListener("resize",hh); addEventListener("load",hh); setTimeout(hh,500); } // Höhe der Kopfzeile: Planen-Menü klebt darunter
 function openSheet(title, html, onMount, back){
   SHEET_BACK=back||null;
   const s=$("#sheet"); s.innerHTML=`<div class="shead"><button class="btn sm sec" data-act="sheetBack">‹ Zurück</button><h2>${title}</h2></div><div class="sbody">${html}</div>`;
