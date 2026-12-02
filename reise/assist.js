@@ -86,6 +86,11 @@ const ASSIST = (() => {
   const ordCmp = (a, b) => (a.rp != null && b.rp != null ? a.rp - b.rp : (a.t || a.upd || 0) - (b.t || b.upd || 0));
   function defaultDay() { const d0 = today(), ds = days(); if (!ds.length) return d0; if (d0 < ds[0]) return ds[0]; const t = ymd(new Date(Date.now() + 864e5)); return ds.includes(t) ? t : ds.includes(d0) ? d0 : ds[ds.length - 1]; }
   const prevDay = d => ymd(new Date(dayDate(d).getTime() - 864e5));
+  const plusTage = (d, n) => ymd(new Date(dayDate(d).getTime() + n * 864e5));
+  // Platz, an dem man in der Nacht nach Tag d schläft (gilt für alle gebuchten Nächte, nicht nur den Ankunftstag)
+  const nachtP = d => d ? S.plan.find(p => p.k === "buch" && p.spot && !p.del && p.d && p.d <= d && d < plusTage(p.d, Math.max(1, +p.nights || 1))) || null : null;
+  // Start am ersten Reisetag ohne Platz davor: Zuhause aus dem Fahrzeugprofil
+  const heimStart = d => S.trip && d === S.trip.start ? zuhause() : null;
   const inPlan = id => S.plan.filter(p => p.aid === id && !p.del);
   function val(v, it, label) {
     if (v && v.wert) {
@@ -529,15 +534,16 @@ const ASSIST = (() => {
   }
   async function arrival(d) {
     if (S.trip.typ === "ausflug") return heimkehr(d);
-    const spotP = S.plan.find(p => p.k === "buch" && p.spot && p.d === d && !p.del);
+    const spotP = nachtP(d);
     if (!spotP) return null;
-    const s = spotP.spot, bis = s.rezeption_bis, isToday = d === today();
+    const bleib = spotP.d !== d; // Tag mitten im Aufenthalt: zurück zum selben Platz, keine Rezeption nötig
+    const s = spotP.spot, bis = bleib ? null : s.rezeption_bis, isToday = d === today();
     const sights = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del && !(isToday && p.done)).sort((a, b) => ordCmp(a, b));
-    const prev = S.plan.find(p => p.k === "buch" && p.spot && p.d === prevDay(d) && !p.del);
+    const prev = nachtP(prevDay(d));
     const an = ferryAn(d);
-    let start = isToday ? lastPos() : null; if (!start && prev) start = prev.spot; if (!start && an) start = an.ziel; if (!start) { const e = entryOf(d); if (e && e.pl && e.pl.lat != null) start = e.pl; }
-    const base = { planId: spotP.id, name: s.name, bis, d };
-    if (!start) return { ...base, state: "unknown", why: "Startpunkt unbekannt (kein Platz für die Nacht davor eingetragen)" };
+    let start = isToday ? lastPos() : null; if (!start && prev) start = prev.spot; if (!start && an) start = an.ziel; if (!start) { const e = entryOf(d); if (e && e.pl && e.pl.lat != null) start = e.pl; } if (!start) start = heimStart(d);
+    const base = { planId: spotP.id, name: s.name, bis, d, bleib };
+    if (!start) return { ...base, state: "unknown", why: d === S.trip.start ? "Startpunkt unbekannt – „🏠 Zuhause“ im Fahrzeugprofil eintragen oder einen Platz für die Nacht davor" : "Startpunkt unbekannt (kein Platz für die Nacht davor eingetragen)" };
     let legs; try { legs = await legTimes([start, ...sights.map(navPt), s]); } catch (e) { return { ...base, state: "unknown", why: e.message }; }
     if (!legs || legs.some(x => !x)) return { ...base, state: "unknown", why: "Fahrzeit unbekannt (Fahrzeitdienst nicht eingerichtet oder Strecke nicht berechenbar)" };
     const f = fz(), visit = Math.max(0, +f.besuch || 0);
@@ -547,6 +553,7 @@ const ASSIST = (() => {
     const walk = sights.reduce((a, p) => a + 2 * fussMin(p), 0);
     const drive = legs.reduce((a, x) => a + x.min, 0), pz = pausen(drive), at = t0 + drive + pz + visit * sights.length + walk;
     const res = { ...base, at, drive, pz, n: sights.length, visit, walk };
+    if (bleib) return { ...res, state: "bleib" };
     if (bis == null) return { ...res, state: "nobis" };
     return { ...res, state: at > toMin(bis) ? "warn" : "ok" };
   }
@@ -555,12 +562,15 @@ const ASSIST = (() => {
     if (r.heim) { if (r.state === "unknown") return `<div class="aline mut">🏠 Zurück zu Hause: unbekannt – ${esc(r.why)}</div>`; return `<div class="aline">🏠 <b>Zurück zu Hause ca. ${hm(r.at)}</b> <span class="asrc">(${fmtMin(r.drive)} Fahrt${r.pz ? ` + ${r.pz} Min Pausen` : ""}${r.n ? ` + ${r.n} × ${r.visit} Min Besuch` : ""}${r.walk ? ` + ${r.walk} Min zu Fuß vom Parkplatz` : ""}, Fahrzeiten openrouteservice, höchstens ${fz().vmax || 115} km/h)</span></div>`; }
     if (r.state === "unknown") return `<div class="aline mut">🕐 Ankunft am Platz: unbekannt – ${esc(r.why)}</div>`;
     const how = `<span class="asrc">(${fmtMin(r.drive)} Fahrt${r.pz ? ` + ${r.pz} Min Pausen` : ""}${r.n ? ` + ${r.n} × ${r.visit} Min Besuch` : ""}${r.walk ? ` + ${r.walk} Min zu Fuß vom Parkplatz` : ""}, Fahrzeiten openrouteservice, höchstens ${fz().vmax || 115} km/h)</span>`;
+    if (r.state === "bleib") return `<div class="aline">🏕️ Zurück am Platz ca. ${hm(r.at)} ${how}</div>`;
     if (r.state === "nobis") return `<div class="aline">🕐 Ankunft am Platz ca. ${hm(r.at)} ${how} · <span class="mut">Rezeptionsschluss unbekannt</span></div>`;
     if (r.state === "ok") return `<div class="aline">🕐 Ankunft ca. ${hm(r.at)}, Rezeption bis ${r.bis} ✓ ${how}</div>`;
     return `<div class="${big ? "card note" : "aline aswarn"}">⚠️ <b>Ankunft ca. ${hm(r.at)} – Rezeption ${esc(r.name)} nur bis ${r.bis}.</b> ${how}<div class="row" style="margin-top:6px"><button class="btn sm warn" data-act="asLate" data-a="${r.planId}">🌙 Spätankunfts-Text</button></div></div>`;
   }
+  // Tag mitten in einem mehrtägigen Aufenthalt: Zeile in der Tagesliste
+  function nachtZeile(d) { const np = S.trip && S.trip.typ !== "ausflug" ? nachtP(d) : null; return np && np.d !== d ? `<div class="it"><div class="grow">🏕️ <b>${esc(np.spot.name)}</b><div class="mut small">Nacht ${diffDays(np.d, d) + 1} von ${np.nights} · gebucht ab ${fmtShort(np.d)}</div></div></div>` : ""; }
   function dayHTML(d) {
-    const has = S.plan.some(p => p.k === "buch" && p.spot && p.d === d && !p.del) || S.trip.typ === "ausflug", fs = ferryOn(d), sec = sectionOn(d);
+    const np = S.trip.typ === "ausflug" ? null : nachtP(d), has = !!np || S.trip.typ === "ausflug", fs = ferryOn(d), sec = sectionOn(d);
     let h = sec ? `<div class="small mut" style="margin-top:6px">📍 Gebiet: ${esc(sec.ti)}</div>` : "";
     for (const f of fs) h += `<div class="aline">⛴️ <b>${esc(f.strecke || f.ti)}</b> ${esc(f.zeit || "")} <span class="akat">fix</span>${(f.tk || []).length ? ` <button class="btn sm" data-act="asShowTk" data-a="${f.id}">🎫</button>` : ""}<div id="asFD_${f.id}" class="small"></div></div>`;
     const an = ferryAn(d); if (an && an.d !== d) h += `<div class="aline">⛴️ Ankunft mit ${esc(an.strecke || "der Fähre")} in <b>${esc(an.ziel.name)}</b>${an.ankunftZeit ? " um " + esc(an.ankunftZeit) : ""} – von dort geht es weiter.</div>`;
@@ -592,7 +602,7 @@ const ASSIST = (() => {
     for (const p of S.plan.filter(x => x.k === "buch" && x.d === d0 && (x.tk || []).length && !x.del)) html += `<button class="btn big" style="margin-bottom:10px" data-act="asShowTk" data-a="${p.id}">🎫 Ticket: ${esc(p.ti)}</button>`;
     for (const d of ds) {
       for (const f of ferryOn(d)) { const r = await ferryCheck(f).catch(() => null); if (r && r.state === "ok" && (r.knapp || r.zuSpaet || r.planZuSpaet || d === d0)) html += `<div class="card ${r.knapp || r.zuSpaet || r.planZuSpaet ? "note" : ""} small">⛴️ <b>${d === d0 ? "Heute" : "Morgen"}: ${esc(f.strecke || f.ti)} um ${esc(f.zeit)}</b><br>${ferryHTML(r)}</div>`; }
-      if (!S.plan.some(p => p.k === "buch" && p.spot && p.d === d && !p.del)) continue;
+      if (!nachtP(d)) continue;
       try { A.arr[d] = await arrival(d); } catch (e) { continue; }
       const r = A.arr[d]; if (r && r.state === "warn") html += `<div class="mut small" style="margin:0 0 4px 4px">${d === d0 ? "Heute" : "Morgen"}</div>` + arrHTML(r, true);
     }
@@ -604,7 +614,7 @@ const ASSIST = (() => {
       html += `<div class="card small ${lastCc !== cc && lastCc ? "note" : ""}"><div class="row"><span class="grow">${flag(cc)} <b>${esc(landName(cc))}</b>${c ? ` · Maut: ${c.maut_pflicht && c.maut_pflicht.wert ? esc(c.maut_pflicht.wert) : "nicht gefunden"}${c.notruf && c.notruf.wert ? ` · 🆘 ${esc(c.notruf.wert)}` : ""}` : " · noch keine Länder-Info (Maut, Umweltzonen: unbekannt)"}</span><button class="btn sm sec" data-act="asLandShow" data-a="${cc}">🌍 Länder-Info</button></div></div>`;
     }
     html += vignWarnings() ? `<div class="card small">${vignWarnings()}</div>` : "";
-    { const mo = ymd(new Date(Date.now() + 864e5)); if (S.plan.some(p => p.k === "buch" && p.spot && p.d === mo && !p.del)) html += `<button class="btn big sec" style="margin-bottom:10px" data-act="asTagPlan" data-a="${mo}">🗺️ Morgen planen: Route &amp; Ziele</button>`; }
+    { const mo = ymd(new Date(Date.now() + 864e5)); if (nachtP(mo)) html += `<button class="btn big sec" style="margin-bottom:10px" data-act="asTagPlan" data-a="${mo}">🗺️ Morgen planen: Route &amp; Ziele</button>`; }
     html += `<div class="card small" id="asWxTop"><div class="row"><span class="grow"><b>🌦️ Wetter</b></span><button class="btn sm sec" data-act="asMerkHier">📌 Hier merken</button></div><div class="mut">lädt …</div></div>`;
     html += versHTML();
     const el = $("#asTop"); if (el) el.innerHTML = html;
@@ -944,7 +954,7 @@ const ASSIST = (() => {
   const VERS = { wasser: ["💧", "Wasser aufgefüllt", "Aufgefüllt"], abwasser: ["🚽", "Abwasser geleert", "Geleert"], einkauf: ["🛒", "Eingekauft", "Eingekauft"] };
   const versLast = typ => S.plan.filter(p => p.k === "vers" && p.typ === typ && !p.del).map(p => p.am).sort().pop() || null;
   function rhythm(d) {
-    const prev = S.plan.find(p => p.k === "buch" && p.spot && p.d === prevDay(d) && !p.del);
+    const prev = nachtP(prevDay(d));
     const wild = !!(prev && prev.spot.art === "frei"), f = fz(), le = versLast("einkauf");
     return { keinFrei: wild, brauchtDusche: wild, einkauf: !le || diffDays(le, d) >= (+f.einkaufTage || 2), prev, lastEinkauf: le };
   }
@@ -1165,11 +1175,12 @@ const ASSIST = (() => {
     if (!f.hafen || f.hafen.lat == null) return { state: "nohafen" };
     const dep = toMin(f.zeit); if (dep == null || !f.d) return { state: "nozeit" };
     const isToday = f.d === today();
-    const prev = S.plan.find(p => p.k === "buch" && p.spot && p.d === prevDay(f.d) && !p.del);
+    const prev = nachtP(prevDay(f.d));
     let start = isToday ? lastPos() : null, from = isToday && start ? "deinem Standort" : null;
     if (!start && f.start && f.start.lat != null) { start = f.start; from = f.start.name; }
     if (!start && prev) { start = prev.spot; from = prev.spot.name; }
     if (!start) { const sec = S.plan.find(p => p.k === "abschn" && !p.del && p.lat != null && p.von <= prevDay(f.d) && p.bis >= prevDay(f.d)); if (sec) { start = sec; from = sec.ti + " (Abschnitt)"; } }
+    if (!start) { const h = heimStart(f.d); if (h) { start = h; from = "Zuhause"; } }
     if (!start) return { state: "nostart", f };
     const sights = S.plan.filter(p => p.k === "ort" && p.d === f.d && p.lat != null && !p.del && !(isToday && p.done)).sort((a, b) => ordCmp(a, b));
     let direct, plan = null;
@@ -1240,11 +1251,11 @@ const ASSIST = (() => {
   /* ---------- Funktion 5: Route des Tages prüfen ---------- */
   function dayPts(d) {
     if (S.trip.typ === "ausflug") { const h = zuhause(); if (!h) return []; const st = (d === today() && lastPos()) || h; const s = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del).sort((a, b) => ordCmp(a, b)); return s.length ? [st, ...s.map(navPt), h] : []; }
-    const spotP = S.plan.find(p => p.k === "buch" && p.spot && p.d === d && !p.del), prev = S.plan.find(p => p.k === "buch" && p.spot && p.d === prevDay(d) && !p.del);
+    const spotP = nachtP(d), prev = nachtP(prevDay(d));
     const sights = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del).sort((a, b) => ordCmp(a, b));
     const fs = ferryOn(d).filter(f => f.hafen && f.hafen.lat != null);
     let start = d === today() ? lastPos() : null; if (!start && prev) start = prev.spot;
-    const an = ferryAn(d); if (!start && an && !fs.includes(an)) start = an.ziel; // Ankunftstag nach einer Nachtfähre: Start am Ankunftshafen
+    const an = ferryAn(d); if (!start && an && !fs.includes(an)) start = an.ziel; if (!start) start = heimStart(d); // Ankunftstag nach einer Nachtfähre: Start am Ankunftshafen
     const pts = [start, ...sights.map(navPt), ...fs.flatMap(f => f.ziel && f.ziel.lat != null && (f.ankunftD || f.d) === d ? [f.hafen, f.ziel] : [f.hafen]), spotP && spotP.spot].filter(Boolean);
     return start ? pts : [];
   }
@@ -1323,7 +1334,7 @@ const ASSIST = (() => {
   // Ort eines Tages für Wetter und Umweltzone: Platz → Fährhafen → letztes Ziel → Gebiet
   function dayLoc(d) {
     if (S.trip.typ === "ausflug" && S.trip.gegend) { const ls = lastSight(d), g = S.trip.gegend; return ls ? { lat: ls.lat, lon: ls.lon, name: ls.ti, cc: "", stadt: "" } : { lat: +g.lat, lon: +g.lon, name: g.name, cc: "", stadt: "" }; }
-    const sp = S.plan.find(p => p.k === "buch" && p.spot && p.d === d && !p.del); if (sp) return { lat: sp.spot.lat, lon: sp.spot.lon, name: sp.spot.name, cc: sp.spot.cc || (sectionOn(d) || {}).cc || "", stadt: (sp.spot.osm && (sp.spot.osm["addr:city"] || sp.spot.osm["addr:place"])) || "" };
+    const sp = nachtP(d); if (sp) return { lat: sp.spot.lat, lon: sp.spot.lon, name: sp.spot.name, cc: sp.spot.cc || (sectionOn(d) || {}).cc || "", stadt: (sp.spot.osm && (sp.spot.osm["addr:city"] || sp.spot.osm["addr:place"])) || "" };
     const f = ferryOn(d).find(f => f.hafen && f.hafen.lat != null); if (f) return { lat: f.hafen.lat, lon: f.hafen.lon, name: f.hafen.name, cc: f.hafen.cc, stadt: f.hafen.name };
     const ls = lastSight(d); if (ls) return { lat: ls.lat, lon: ls.lon, name: ls.ti, cc: "", stadt: "" };
     const sec = sectionOn(d); if (sec && sec.lat != null) return { lat: sec.lat, lon: sec.lon, name: sec.ti, cc: sec.cc, stadt: sec.ti };
@@ -1757,7 +1768,7 @@ const ASSIST = (() => {
     const hhmm = t => new Date(t).toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" });
     const tr = S.track.filter(p => ymd(new Date(p.t)) === d);
     const ziele = S.plan.filter(p => p.k === "ort" && p.d === d && !p.del).map(p => ({ name: p.ti, besucht: !!p.done, info: (p.note || "").slice(0, 200) }));
-    const sp = S.plan.find(p => p.k === "buch" && p.spot && p.d === d && !p.del), fs = ferryOn(d);
+    const sp = nachtP(d), fs = ferryOn(d);
     return { tag: d, wochentag: dayDate(d).toLocaleDateString("de-AT", { weekday: "long" }), reise: S.trip.title, tagNr: diffDays(S.trip.start, d) + 1,
       ueberschrift: e.ti || "", ort: e.pl ? [e.pl.name, e.pl.country].filter(Boolean).join(", ") : "", wetter: e.w ? { beschreibung: WMO(e.w.c), min: e.w.min, max: e.w.max } : null,
       kilometer: tr.length > 1 ? Math.round(km(tr.filter(p => !p.stop)) * 10) / 10 : null, stopps: tr.filter(p => p.stop).map(p => ({ zeit: hhmm(p.t), ort: p.stop })),
@@ -1926,9 +1937,8 @@ const ASSIST = (() => {
   }
   function tagStartZiel(d) {
     if (S.trip.typ === "ausflug") { const h = zuhause(), g = S.trip.gegend; const lp = d === today() && lastPos(); return { start: lp ? { ...lp, name: "Standort" } : h, ziel: g ? { lat: +g.lat, lon: +g.lon, name: "📍 " + g.name } : null, heim: h }; }
-    const ziel = S.plan.find(p => p.k === "buch" && p.spot && p.d === d && !p.del && p.spot.lat != null);
-    const prev = S.plan.find(p => p.k === "buch" && p.spot && p.d === prevDay(d) && !p.del && p.spot.lat != null), an = ferryAn(d);
-    const start = prev ? { lat: prev.spot.lat, lon: prev.spot.lon, name: prev.spot.name } : an ? { lat: an.ziel.lat, lon: an.ziel.lon, name: an.ziel.name } : (d === today() || d === ymd(new Date(Date.now() + 864e5))) && lastPos() ? { ...lastPos(), name: "Standort" } : null;
+    const z0 = nachtP(d), p0 = nachtP(prevDay(d)), ziel = z0 && z0.spot.lat != null ? z0 : null, prev = p0 && p0.spot.lat != null ? p0 : null, an = ferryAn(d);
+    const start = prev ? { lat: prev.spot.lat, lon: prev.spot.lon, name: prev.spot.name } : an ? { lat: an.ziel.lat, lon: an.ziel.lon, name: an.ziel.name } : (d === today() || d === ymd(new Date(Date.now() + 864e5))) && lastPos() ? { ...lastPos(), name: "Standort" } : heimStart(d);
     return { start, ziel: ziel ? { lat: ziel.spot.lat, lon: ziel.spot.lon, name: ziel.spot.name } : null };
   }
   async function tagPlan(d) {
@@ -1936,14 +1946,15 @@ const ASSIST = (() => {
     if (aus && !heim) { toast("Zuerst einmal „🏠 Zuhause“ eintragen – dann starten und enden Ausflüge dort. Danach nochmal „🚗 Ausflug planen“.", 8000); return fzSheet(); }
     if (aus && !ziel) return gegendSheet(d);
     if (!ziel) return toast("Zuerst den Platz für die Nacht eintragen (Buchung → „＋ Platz übernehmen“, Ankunftstag " + fmtShort(d) + ").", 7000);
-    if (!start) return toast("Startpunkt fehlt: Platz der Nacht davor eintragen oder GPS einschalten (Mehr → Route aufzeichnen / Ort merken).", 7000);
+    if (!start) { if (d === S.trip.start) { toast("Startpunkt fehlt: „🏠 Zuhause“ eintragen – am ersten Reisetag startet die Fahrt dort.", 8000); return fzSheet(); } return toast("Startpunkt fehlt: Platz der Nacht davor eintragen oder GPS einschalten (Mehr → Route aufzeichnen / Ort merken).", 7000); }
     const key = `linie_${start.lat.toFixed(4)},${start.lon.toFixed(4)}_${ziel.lat.toFixed(4)},${ziel.lon.toFixed(4)}_${[fz().hoehe, fz().breite, fz().laenge, fz().gewicht, fz().vmax].join(",")}`;
-    let r = await ADB.get("kv", key).then(x => x && x.v).catch(() => null);
+    const rund = !aus && Math.abs(start.lat - ziel.lat) + Math.abs(start.lon - ziel.lon) < 2e-4; // Tag am selben Platz: Rundfahrt
+    let r = rund ? { line: [[start.lat, start.lon], [ziel.lat, ziel.lon]], km: 0, min: 0 } : await ADB.get("kv", key).then(x => x && x.v).catch(() => null);
     if (!r) { try { r = await withProg("🗺️ Tag planen", "Route mit deinen Fahrzeugmaßen wird berechnet …", () => call("linie", { pts: [start, ziel] }), 15); if (r.off) return toast("Braucht den openrouteservice-Schlüssel am Heimserver."); await ADB.put("kv", { id: key, v: r, at: Date.now() }); } catch (e) { return toast(e.message, 6000); } }
     const cum = [0]; for (let i = 1; i < r.line.length; i++) cum.push(cum[i - 1] + dist({ lat: r.line[i - 1][0], lon: r.line[i - 1][1] }, { lat: r.line[i][0], lon: r.line[i][1] }));
     A._tp = { d, start, ziel, heim: aus ? heim : null, r, cum, km: LS.get("rt_as_korridor", 10), filt: LS.get("rt_as_tpfilt", ""), cands: null };
     await tpKandidaten();
-    openSheet((aus ? "🚗 Ausflug planen · " : "🗺️ Tag planen · ") + fmtShort(d), `<div class="small" style="margin-bottom:6px">${aus ? `<b>${esc(start.name)}</b> → <b>${esc(ziel.name)}</b> <button class="btn sm sec" data-act="asGegend" data-a="${d}">✏️ Gegend ändern</button> → <b>🏠 zurück</b> · Hinfahrt ` : `🏕️ <b>${esc(start.name)}</b> → 🏁 <b>${esc(ziel.name)}</b> · `}${num(r.km, 1)} km · ${fmtMin(r.min)} Fahrt${pausen(r.min) ? ` + ${pausen(r.min)} Min Pausen` : ""}${r.massenFehler ? ' · <b class="asbad">⚠️ mit deinen Maßen keine Route – Engstelle?</b>' : r.massen ? ' · <span class="asok">mit deinen Maßen</span>' : ""}</div>
+    openSheet((aus ? "🚗 Ausflug planen · " : "🗺️ Tag planen · ") + fmtShort(d), `<div class="small" style="margin-bottom:6px">${aus ? `<b>${esc(start.name)}</b> → <b>${esc(ziel.name)}</b> <button class="btn sm sec" data-act="asGegend" data-a="${d}">✏️ Gegend ändern</button> → <b>🏠 zurück</b> · Hinfahrt ` : rund ? `🏕️ Ausflug ab <b>${esc(ziel.name)}</b> und zurück · Ziele im Umkreis` : `🏕️ <b>${esc(start.name)}</b> → 🏁 <b>${esc(ziel.name)}</b> · `}${rund ? "" : `${num(r.km, 1)} km · ${fmtMin(r.min)} Fahrt${pausen(r.min) ? ` + ${pausen(r.min)} Min Pausen` : ""}`}${r.massenFehler ? ' · <b class="asbad">⚠️ mit deinen Maßen keine Route – Engstelle?</b>' : r.massen ? ' · <span class="asok">mit deinen Maßen</span>' : ""}</div>
       <div class="chips" id="asTpKm"></div><div class="chips" id="asTpF" style="margin-top:4px"></div>
       <div id="asTpMap" style="height:56vh;border-radius:14px;margin:8px 0"></div>
       <div id="asTpInfo" class="small mut"></div>
@@ -1976,7 +1987,7 @@ const ASSIST = (() => {
       L.Popup.prototype.options.autoPanPaddingTopLeft = L.point(60, 12);
       const m = t.map = L.map("asTpMap"); L.tileLayer(TILE, { maxZoom: 19, attribution: OSM_ATTR }).addTo(m);
       L.polyline(t.r.line, { color: "#0e7c7b", weight: 5, opacity: 0.85 }).addTo(m);
-      m.fitBounds(L.latLngBounds(t.r.line), { padding: [20, 20] });
+      if (t.r.km) m.fitBounds(L.latLngBounds(t.r.line), { padding: [20, 20] }); else m.setView(t.r.line[0], t.km >= 20 ? 10 : t.km >= 10 ? 11 : 12);
       m.on("popupopen", e => { const c = e.popup.getElement(); if (c) c.querySelectorAll("[data-act]").forEach(btn => { btn.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); const f = ACTS[btn.dataset.act]; if (f) f(btn.dataset.a, btn.dataset.b); }; }); });
       setTimeout(() => m.invalidateSize(), 150);
     }
@@ -2247,5 +2258,5 @@ textarea.astext{min-height:160px;font:15px/1.5 system-ui;margin-top:8px}
   }
   ACTS.asPark = a => { const d = $("#asTpMap") && A._tp ? A._tp.d : null; parkSheet(a, d ? () => tagPlan(d) : null); };
   ACTS.asParkSet = a => parkSet(a); ACTS.asParkAus = a => parkAus(a);
-  return { wipeTrip, parkZeile, shareIn: t => handSheet(t), kasseHTML, mountKasse, entwurfHTML, mountEntwurf, withProg, planHTML, mountPlan, dayHTML, fillArrivals, tageHTML, mountTage, mehrHTML, mountMehr, buchHTML, mountBuch, routeHTML, mountRoute, ACT: ACTS };
+  return { wipeTrip, parkZeile, nachtZeile, shareIn: t => handSheet(t), kasseHTML, mountKasse, entwurfHTML, mountEntwurf, withProg, planHTML, mountPlan, dayHTML, fillArrivals, tageHTML, mountTage, mehrHTML, mountMehr, buchHTML, mountBuch, routeHTML, mountRoute, ACT: ACTS };
 })();
