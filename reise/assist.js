@@ -195,7 +195,19 @@ const ASSIST = (() => {
       ${set.ende ? `<div class="mut small" style="text-align:center;margin:8px 0">${set.offline ? `${set.items.length} Ziele aus dem Reisepaket im Umkreis von ${Math.round((set.radius || 25000) / 1000)} km.` : "Keine weiteren passenden Vorschläge gefunden."}</div>` : `<button class="btn big sec" data-act="asMore" data-a="${set.id}" ${A.busy ? "disabled" : ""}>${A.busy ? "⏳ lädt …" : "＋ Weitere laden"}</button>`}
       <div class="mut small" style="margin-top:12px">Daten: © OpenStreetMap-Mitwirkende (ODbL), ersatzweise Wikipedia/Wikidata · Fahrzeiten: openrouteservice (wie für einen Pkw) · Sterne: Google Maps, nur mit Netz (dürfen nicht gespeichert werden) · Recherche: KI mit Websuche – jede Angabe mit Quelle und Abrufdatum.</div>`;
   }
-  function dayOptions(sel) { return days().map(d => `<option value="${d}" ${d === sel ? "selected" : ""}>${fmtDay(d, { weekday: "short", day: "numeric", month: "short" })}</option>`).join(""); }
+  // Platz, der die Nacht nach Tag d schon belegt (ohne = eigene Buchung beim Bearbeiten)
+  const belegtAm = (d, ohne) => S.plan.find(p => p.k === "buch" && p.spot && !p.del && p.id !== ohne && p.d && p.d <= d && d < plusTage(p.d, Math.max(1, +p.nights || 1))) || null;
+  function dayOptions(sel, belegt, ohne) {
+    const ds = days();
+    if (belegt && sel && belegtAm(sel, ohne)) sel = ds.find(d => d >= sel && !belegtAm(d, ohne)) || ds.find(d => !belegtAm(d, ohne)) || sel; // Vorauswahl: erster freier Tag
+    return ds.map(d => { const b = belegt ? belegtAm(d, ohne) : null, t = fmtDay(d, { weekday: "short", day: "numeric", month: "short" });
+      return `<option value="${d}" ${d === sel ? "selected" : ""} style="color:${b ? "#c0392b" : "#000"}">${b ? `${t} – belegt: ${esc(b.spot.name)}${(+b.nights || 1) > 1 ? ` (Nacht ${diffDays(b.d, d) + 1}/${b.nights})` : ""}` : t}</option>`; }).join("");
+  }
+  // Prüft vor dem Übernehmen, ob Nächte schon belegt sind
+  function belegtOk(d, n, ohne) {
+    const k = []; for (let i = 0; i < n; i++) { const t = plusTage(d, i), b = belegtAm(t, ohne); if (b) k.push(`${fmtShort(t)}: ${b.spot.name}`); }
+    return !k.length || confirm("Diese Nächte sind schon belegt:\n\n" + k.join("\n") + "\n\nTrotzdem übernehmen?");
+  }
   function linksHTML(it, extra = "") {
     const off = it.offiziell ? `<a href="${esc(it.offiziell)}" target="_blank" rel="noopener">🔗 Offizielle Seite</a> · <a href="${esc(tr(it.offiziell))}" target="_blank" rel="noopener">🇩🇪 Auf Deutsch öffnen</a>` : `<span class="mut">Offizielle Seite: nicht gefunden</span>`;
     const wp = it.osm && it.osm.wikipedia && /^[a-z-]{2,10}:/.test(it.osm.wikipedia) ? (() => { const [l, ...t] = it.osm.wikipedia.split(":"); const u = `https://${l}.wikipedia.org/wiki/${encodeURIComponent(t.join(":").replace(/ /g, "_"))}`; return ` · <a href="${esc(l === "de" ? u : tr(u))}" target="_blank" rel="noopener">📖 Wikipedia${l === "de" ? "" : " (übersetzt)"}</a>`; })() : "";
@@ -404,7 +416,7 @@ const ASSIST = (() => {
   function pickSheet(setId, id) {
     const it = itemOf(setId, id), set = SETS.find(s => s.id === setId); if (!it) return;
     openSheet("✅ Platz auswählen", `<div class="card"><h3>${esc(it.name)}</h3>
-      <label>Ankunftstag</label><select id="asPD">${dayOptions(set.day || A.day || defaultDay())}</select>
+      <label>Ankunftstag</label><select id="asPD">${dayOptions(set.day || A.day || defaultDay(), true)}</select>
       <label>Nächte</label><input id="asPN" type="number" min="1" max="30" value="1" inputmode="numeric">
       <button class="btn big" style="margin-top:14px" data-act="asPickGo" data-a="${setId}" data-b="${esc(id)}">✅ In „Buchung“ übernehmen</button>
       <div class="mut small" style="margin-top:8px">Der Platz landet bei Planen → Buchung. Danach kannst du den Buchungstext erstellen – abschicken tust du ihn selbst.</div></div>`);
@@ -412,6 +424,7 @@ const ASSIST = (() => {
   async function pickGo(setId, id) {
     const it = itemOf(setId, id); if (!it) return;
     const d = $("#asPD").value, n = Math.max(1, Math.min(30, +$("#asPN").value || 1));
+    if (!belegtOk(d, n)) return;
     const note = [it.preis && it.preis.wert ? "Preis: " + it.preis.wert : "", it.rezeption && it.rezeption.wert ? "Rezeption: " + it.rezeption.wert : "", n > 1 ? n + " Nächte" : ""].filter(Boolean).join(" · ");
     const spot = { ...it }; delete spot.gid; if (!spot.cc) { const st = SETS.find(s => s.id === setId); spot.cc = st && st.center ? st.center.cc : ""; }
     const p = await addPlan({ k: "buch", ti: "🏕️ " + it.name, d, note, t: Date.now(), src: "assist", aid: it.id, nights: n, spot });
@@ -437,7 +450,7 @@ const ASSIST = (() => {
         ${!em && !tel ? `<div class="mut small" style="margin-top:6px">Keine E-Mail oder Telefonnummer gefunden – Text kopieren und über die Webseite schicken.</div>` : ""}</div>`; };
     openSheet("✉️ Buchungstext", `<div class="card"><h3>${esc(s.name)}</h3>
       <div class="mut small">Sprache: ${{ en: "Englisch", de: "Deutsch", fr: "Französisch", it: "Italienisch", es: "Spanisch", nl: "Niederländisch" }[s.sprache] || s.sprache || "Landessprache"} · Vorlaufzeit: ${s.vorlauf && s.vorlauf.wert ? esc(s.vorlauf.wert) : "unbekannt"} · Rezeption bis: ${s.rezeption_bis || "unbekannt"}</div>
-      <div class="row" style="margin-top:8px"><div class="grow"><label style="margin:0 0 4px">Ankunftstag</label><select id="asTD">${dayOptions(p.d)}</select></div><div><label style="margin:0 0 4px">Nächte</label><input id="asTN" type="number" min="1" max="30" value="${p.nights || 1}" style="width:80px"></div></div>
+      <div class="row" style="margin-top:8px"><div class="grow"><label style="margin:0 0 4px">Ankunftstag</label><select id="asTD">${dayOptions(p.d, true, p.id)}</select></div><div><label style="margin:0 0 4px">Nächte</label><input id="asTN" type="number" min="1" max="30" value="${p.nights || 1}" style="width:80px"></div></div>
       <div class="row"><div class="grow"><label style="margin:8px 0 4px">Ankunft ca.</label><input id="asTU" type="time" style="width:150px;min-height:46px" value="${esc((bt && bt.uhrzeit) || est || "")}"></div><div><label style="margin:8px 0 4px">Personen</label><input id="asTP" type="number" min="1" max="9" value="${f.personen}" style="width:80px"></div></div>
       <div class="mut small" style="margin-top:6px">Fahrzeug: ${esc(f.art)}${f.laenge ? ", " + m2(f.laenge) + " m lang" : ""}${f.hoehe ? ", " + m2(f.hoehe) + " m hoch" : ""}${f.kennzeichen ? ", " + esc(f.kennzeichen) : ""} – ändern unter Mehr → Reiseassistent → Fahrzeugprofil.</div>
       <button class="btn big" style="margin-top:12px" data-act="asTextGo" data-a="${p.id}">✍️ ${bt && !bt.vorlage ? "Neu erstellen" : "Text erstellen"} (KI, Landessprache)</button>
@@ -2052,7 +2065,7 @@ const ASSIST = (() => {
       <div class="chips" style="margin-top:10px"><label class="ck"><input type="checkbox" class="check" id="asHD"> 🚿 Dusche</label><label class="ck"><input type="checkbox" class="check" id="asHW"> 💧 Frischwasser</label><label class="ck"><input type="checkbox" class="check" id="asHG"> 🚽 Abwasser</label><label class="ck"><input type="checkbox" class="check" id="asHS"> ⚡ Strom</label></div>
       <div class="row"><div class="grow"><label>Telefon</label><input id="asHT" inputmode="tel" placeholder="+44 …"></div><div class="grow"><label>E-Mail</label><input id="asHE" inputmode="email"></div></div>
       <label>Webseite des Platzes (optional)</label><input id="asHWeb" placeholder="https://…">
-      <div class="row"><div class="grow"><label>Ankunftstag</label><select id="asHDay">${dayOptions(A.day || defaultDay())}</select></div><div><label>Nächte</label><input id="asHNi" type="number" min="1" max="30" value="1" inputmode="numeric" style="width:90px"></div></div>
+      <div class="row"><div class="grow"><label>Ankunftstag</label><select id="asHDay">${dayOptions(A.day || defaultDay(), true)}</select></div><div><label>Nächte</label><input id="asHNi" type="number" min="1" max="30" value="1" inputmode="numeric" style="width:90px"></div></div>
       <button class="btn big" style="margin-top:14px" data-act="asHSave">✅ In „Buchung“ übernehmen</button>
       <div class="mut small" style="margin-top:6px">Telefon und E-Mail brauchst du für die Knöpfe „E-Mail“, „WhatsApp“, „SMS“ beim Buchungstext.</div></div>`);
   }
@@ -2066,6 +2079,7 @@ const ASSIST = (() => {
       preis: v(g("asHP")), rezeption: v(g("asHR") ? "bis " + g("asHR") : ""), rezeption_bis: g("asHR") || null, vorlauf: v(g("asHV")), vorlauf_tage: tage ? +tage[1] : null,
       dusche: ja("asHD"), frischwasser: ja("asHW"), grauwasser: ja("asHG"), strom: ja("asHS"), telefon: v(g("asHT")), email: v(g("asHE")), offiziell: web, adresse: g("asHAd").replace(/\s*\n\s*/g, ", ") || null, osm: { "addr:city": A._hand.li.ort || (g("asHAd").match(/\d{4,5}\s*,?\s*([^,\d]+?)\s*(,|$)/) || [])[1] || "" } };
     const d = $("#asHDay").value, n = Math.max(1, Math.min(30, +g("asHNi") || 1));
+    if (!belegtOk(d, n)) return;
     const note = [spot.preis.wert ? "Preis: " + spot.preis.wert : "", spot.rezeption_bis ? "Rezeption bis " + spot.rezeption_bis : "", n > 1 ? n + " Nächte" : "", link ? hostOf(link) : ""].filter(Boolean).join(" · ");
     const p = await addPlan({ k: "buch", ti: (spot.art === "stellplatz" ? "🚐 " : spot.art === "frei" ? "🌄 " : "🏕️ ") + name, d, note, t: Date.now(), src: "hand", nights: n, spot, url: link || web || null });
     A.arr = {}; toast("✅ Übernommen – jetzt den Buchungstext erstellen"); textSheet(p.id);
