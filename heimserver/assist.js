@@ -1063,6 +1063,8 @@ const istSight = (t, typ) => t.name && (/^(attraction|museum|viewpoint|gallery|z
   || (t.wikidata && (/^(monument|memorial|church|tower)$/.test(t.historic || "") || /^(park|garden|nature_reserve)$/.test(t.leisure || "") || t.amenity === "place_of_worship" || /^(peak|waterfall|beach|cave_entrance|cliff|bay|arch)$/.test(t.natural || "") || (typ === "node" && /^(town|village)$/.test(t.place || "")))));
 const istMarkt = t => t.shop === "supermarket" && t.name;
 const istWerk = t => /^(car_repair|truck_repair)$/.test(t.shop || "") || t.craft === "car_repair";
+// öffentliche Parkplätze (für „Parkplatz beim Ziel“) – private, Kunden- und Anrainerparkplätze, Garagenboxen nicht
+const istPark = t => t.amenity === "parking" && !/^(private|customers|no|delivery|permit|employees|residents|permissive_customers)$/.test(t.access || "") && !/^(garage_boxes|carports|sheds|garages)$/.test(t.parking || "");
 // Region ausschneiden, filtern und als Elemente (wie von Overpass) zurückgeben
 async function osmLokal(id, b, step) {
   let poly, pruef;
@@ -1093,7 +1095,7 @@ async function osmLokal(id, b, step) {
     await sh("osmium", ["extract", "-p", path.join(w, "region.geojson"), pbf, "-o", path.join(w, "region.pbf"), "--overwrite"]);
     step("Sehenswürdigkeiten, Supermärkte und Werkstätten werden herausgesucht …");
     await sh("osmium", ["tags-filter", path.join(w, "region.pbf"), "nwr/tourism=attraction,museum,viewpoint,gallery,zoo,aquarium,theme_park", "nwr/historic=castle,palace,manor,fort,ruins,monastery,abbey,archaeological_site,monument,memorial,church,tower",
-      "nwr/leisure=park,garden,nature_reserve", "nwr/amenity=place_of_worship", "nwr/natural=peak,waterfall,beach,cave_entrance,cliff,bay,arch", "n/place=town,village", "nwr/shop=supermarket,car_repair,truck_repair", "nwr/craft=car_repair", "-o", path.join(w, "filter.pbf"), "--overwrite"]);
+      "nwr/leisure=park,garden,nature_reserve", "nwr/amenity=place_of_worship", "nwr/natural=peak,waterfall,beach,cave_entrance,cliff,bay,arch", "n/place=town,village", "nwr/shop=supermarket,car_repair,truck_repair", "nwr/craft=car_repair", "nwr/amenity=parking", "-o", path.join(w, "filter.pbf"), "--overwrite"]);
     await sh("osmium", ["export", path.join(w, "filter.pbf"), "-f", "geojsonseq", "-a", "type,id", "-x", "print_record_separator=false", "-o", path.join(w, "out.geojsonseq"), "--overwrite"]);
     step("Ergebnis wird ausgewertet …");
     const els = [], seen = new Set();
@@ -1102,7 +1104,7 @@ async function osmLokal(id, b, step) {
       if (!line.trim()) continue; let ft; try { ft = JSON.parse(line); } catch (e) { continue; }
       const pr = ft.properties || {}, typ = pr["@type"], oid = pr["@id"]; if (!typ || oid == null) continue;
       const tags = {}; for (const [k, v] of Object.entries(pr)) if (k[0] !== "@") tags[k] = v;
-      if (!(istSight(tags, typ) || istMarkt(tags) || istWerk(tags))) continue;
+      if (!(istSight(tags, typ) || istMarkt(tags) || istWerk(tags) || istPark(tags))) continue;
       const key = typ + oid; if (seen.has(key)) continue; seen.add(key); // Flächen können als Weg und Relation auftauchen
       const g = ft.geometry; let lat, lon;
       if (g.type === "Point") [lon, lat] = g.coordinates;
@@ -1110,7 +1112,7 @@ async function osmLokal(id, b, step) {
       els.push({ type: typ, id: oid, tags, center: { lat, lon } });
     }
     engstellenListe(pbf).catch(e => log("Engstellen-Liste", e.message)); // für die Routenprüfung schon mal vorbereiten
-    return { sights: els.filter(e => istSight(e.tags, e.type)), markt: els.filter(e => istMarkt(e.tags)), werk: els.filter(e => istWerk(e.tags)), quelle: wahl.name };
+    return { sights: els.filter(e => istSight(e.tags, e.type)), markt: els.filter(e => istMarkt(e.tags)), werk: els.filter(e => istWerk(e.tags)), park: els.filter(e => istPark(e.tags)), quelle: wahl.name };
   } finally { try { fs.rmSync(w, { recursive: true, force: true }); } catch (e) {} }
 }
 
@@ -1133,7 +1135,8 @@ async function paketBauen(id, b) {
     // kaputte Kartendatei (z. B. abgebrochener Download) → einmal frisch laden, statt gleich auf Overpass auszuweichen
     if (/uncompress|data error|pbf|protobuf|Prüfsumme/i.test(e0.message)) { log("Reisepaket lokal", e0.message, "→ Kartendatei wird neu geladen"); step("Kartendatei war beschädigt – wird neu geladen …"); }
     try { if (!/uncompress|data error|pbf|protobuf|Prüfsumme/i.test(e0.message)) throw e0; lokal = await osmLokal(id, { ...b, neuLaden: true }, step); } catch (e) { log("Reisepaket lokal", e.message); step("Kartendatei ging nicht (" + e.message.slice(0, 80) + ") – OpenStreetMap-Server wird gefragt …"); } } }
-  if (lokal) { sights = lokal.sights; markt = lokal.markt; werk = lokal.werk; osmQuelle = `OpenStreetMap über Geofabrik („${lokal.quelle}“)`; step(`${sights.length} Sehenswürdigkeiten, ${markt.length} Supermärkte, ${werk.length} Werkstätten gefunden …`); }
+  let park = [];
+  if (lokal) { sights = lokal.sights; markt = lokal.markt; werk = lokal.werk; park = lokal.park || []; osmQuelle = `OpenStreetMap über Geofabrik („${lokal.quelle}“)`; step(`${sights.length} Sehenswürdigkeiten, ${markt.length} Supermärkte, ${werk.length} Werkstätten gefunden …`); }
   else {
   step("Sehenswürdigkeiten werden bei OpenStreetMap geholt …");
   sights = await overpassBig(`${head}(
@@ -1163,11 +1166,16 @@ node${sel}["place"~"^(town|village)$"]["name"]["wikidata"];
   const markts = markt.map(e => { const t = e.tags || {}, p = pt(e); return p && { n: t.name, m: t.brand || undefined, oh: t.opening_hours || undefined, ...p }; }).filter(Boolean);
   const werks = werk.map(e => { const t = e.tags || {}, p = pt(e); if (!p) return null; const text = [t.name, t.brand, t.operator, Object.keys(t).filter(k => /^service:vehicle:/.test(k) && t[k] === "yes").join(" ")].join(" ");
     return { n: t.name || "Werkstatt ohne Namen", oh: t.opening_hours || undefined, tel: t.phone || t["contact:phone"] || undefined, w: webOf(t) || undefined, ford: /ford|transit/i.test(text) || undefined, lkw: (t.shop === "truck_repair" || /truck|lkw|transporter|van/i.test(text)) || undefined, ...p }; }).filter(Boolean);
+  // Parkplätze kompakt: [lat, lon, Art (s offen / m Parkhaus / u Tiefgarage / r Straßenrand), Höhe m oder 0, Wohnmobil (1 ja, 0 nein, -1 unbekannt), Gebühr (1 ja, 0 nein, -1 unbekannt), Plätze, Name]
+  const parks = park.map(e => { const t = e.tags || {}, p = pt(e); if (!p) return null; const pk = t.parking || "";
+    const art = /^(multi-storey|rooftop)$/.test(pk) ? "m" : pk === "underground" ? "u" : /^(street_side|lane|on_kerb|half_on_kerb)$/.test(pk) ? "r" : "s";
+    const mh = parseMeter(t.maxheight) || 0, wm = /^(yes|designated)$/.test(t.motorhome || t.caravan || "") ? 1 : t.motorhome === "no" ? 0 : -1, fee = t.fee === "yes" ? 1 : t.fee === "no" ? 0 : -1;
+    return [p.la, p.lo, art, mh, wm, fee, Math.min(+t.capacity || 0, 9999), (t.name || "").slice(0, 60)]; }).filter(Boolean);
   const la = items.map(x => x.la).concat(markts.map(x => x.la)), lo = items.map(x => x.lo).concat(markts.map(x => x.lo));
-  const data = { id, name: b.name, at: Date.now(), abruf: ymd(), bbox: la.length ? [Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)] : null, quelle: `OpenStreetMap-Mitwirkende (ODbL) – ${osmQuelle}, Wikipedia (CC BY-SA), Wikidata`, items, markt: markts, werk: werks };
+  const data = { id, name: b.name, at: Date.now(), abruf: ymd(), bbox: la.length ? [Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)] : null, quelle: `OpenStreetMap-Mitwirkende (ODbL) – ${osmQuelle}, Wikipedia (CC BY-SA), Wikidata`, items, markt: markts, werk: werks, park: parks };
   writeJson(paketFile(id), data);
   const size = fs.statSync(paketFile(id)).size;
-  paketSet(id, { status: "fertig", phase: fehlt.length ? `${fehlt.join(" und ")} nicht geholt (OpenStreetMap ausgelastet) – mit „Neu holen“ nachholen.` : "", fehlt, fertig: Date.now(), abruf: data.abruf, bbox: data.bbox, counts: { sights: items.length, texte: items.filter(x => x.tx).length, markt: markts.length, werk: werks.length }, size });
+  paketSet(id, { status: "fertig", phase: fehlt.length ? `${fehlt.join(" und ")} nicht geholt (OpenStreetMap ausgelastet) – mit „Neu holen“ nachholen.` : "", fehlt, fertig: Date.now(), abruf: data.abruf, bbox: data.bbox, counts: { sights: items.length, texte: items.filter(x => x.tx).length, markt: markts.length, werk: werks.length, park: parks.length }, size });
   log("Reisepaket fertig", b.name, items.length, "Ziele", Math.round(size / 1024) + " KB");
   try { paketSet(id, { grenze: await grenzeVon(b) }); } catch (e) { log("Paket-Grenze", e.message); }
 }

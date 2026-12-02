@@ -519,12 +519,13 @@ const ASSIST = (() => {
     const sights = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del && !(isToday && p.done)).sort((a, b) => ordCmp(a, b));
     if (!sights.length) return null;
     const start = (isToday && lastPos()) || h;
-    let legs; try { legs = await legTimes([start, ...sights, h]); } catch (e) { return { heim: true, state: "unknown", why: e.message }; }
+    let legs; try { legs = await legTimes([start, ...sights.map(navPt), h]); } catch (e) { return { heim: true, state: "unknown", why: e.message }; }
     if (!legs || legs.some(x => !x)) return { heim: true, state: "unknown", why: "Fahrzeit unbekannt (Fahrzeitdienst nicht eingerichtet oder Strecke nicht berechenbar)" };
     const visit = Math.max(0, +fz().besuch || 0); let t0 = toMin(LS.get(`rt_as_abf_${S.trip.id}_${d}`, "09:30")) || 570;
     if (isToday) { const n = new Date(); t0 = Math.max(t0, n.getHours() * 60 + n.getMinutes()); }
     const drive = legs.reduce((a, x) => a + x.min, 0), pz = pausen(drive);
-    return { heim: true, state: "ok", d, at: t0 + drive + pz + visit * sights.length, drive, pz, n: sights.length, visit };
+    const walk = sights.reduce((a, p) => a + 2 * fussMin(p), 0);
+    return { heim: true, state: "ok", d, at: t0 + drive + pz + visit * sights.length + walk, drive, pz, n: sights.length, visit, walk };
   }
   async function arrival(d) {
     if (S.trip.typ === "ausflug") return heimkehr(d);
@@ -537,22 +538,23 @@ const ASSIST = (() => {
     let start = isToday ? lastPos() : null; if (!start && prev) start = prev.spot; if (!start && an) start = an.ziel; if (!start) { const e = entryOf(d); if (e && e.pl && e.pl.lat != null) start = e.pl; }
     const base = { planId: spotP.id, name: s.name, bis, d };
     if (!start) return { ...base, state: "unknown", why: "Startpunkt unbekannt (kein Platz für die Nacht davor eingetragen)" };
-    let legs; try { legs = await legTimes([start, ...sights, s]); } catch (e) { return { ...base, state: "unknown", why: e.message }; }
+    let legs; try { legs = await legTimes([start, ...sights.map(navPt), s]); } catch (e) { return { ...base, state: "unknown", why: e.message }; }
     if (!legs || legs.some(x => !x)) return { ...base, state: "unknown", why: "Fahrzeit unbekannt (Fahrzeitdienst nicht eingerichtet oder Strecke nicht berechenbar)" };
     const f = fz(), visit = Math.max(0, +f.besuch || 0);
     let t0 = toMin(LS.get(`rt_as_abf_${S.trip.id}_${d}`, "09:30")) || 570;
     if (an && start === an.ziel && toMin(an.ankunftZeit) != null) t0 = Math.max(t0, toMin(an.ankunftZeit) + 30); // nach der Fähre: Ankunft + 30 Min zum Ausschiffen
     if (isToday) { const n = new Date(); t0 = Math.max(t0, n.getHours() * 60 + n.getMinutes()); }
-    const drive = legs.reduce((a, x) => a + x.min, 0), pz = pausen(drive), at = t0 + drive + pz + visit * sights.length;
-    const res = { ...base, at, drive, pz, n: sights.length, visit };
+    const walk = sights.reduce((a, p) => a + 2 * fussMin(p), 0);
+    const drive = legs.reduce((a, x) => a + x.min, 0), pz = pausen(drive), at = t0 + drive + pz + visit * sights.length + walk;
+    const res = { ...base, at, drive, pz, n: sights.length, visit, walk };
     if (bis == null) return { ...res, state: "nobis" };
     return { ...res, state: at > toMin(bis) ? "warn" : "ok" };
   }
   function arrHTML(r, big) {
     if (!r) return "";
-    if (r.heim) { if (r.state === "unknown") return `<div class="aline mut">🏠 Zurück zu Hause: unbekannt – ${esc(r.why)}</div>`; return `<div class="aline">🏠 <b>Zurück zu Hause ca. ${hm(r.at)}</b> <span class="asrc">(${fmtMin(r.drive)} Fahrt${r.pz ? ` + ${r.pz} Min Pausen` : ""}${r.n ? ` + ${r.n} × ${r.visit} Min Besuch` : ""}, Fahrzeiten openrouteservice, höchstens ${fz().vmax || 115} km/h)</span></div>`; }
+    if (r.heim) { if (r.state === "unknown") return `<div class="aline mut">🏠 Zurück zu Hause: unbekannt – ${esc(r.why)}</div>`; return `<div class="aline">🏠 <b>Zurück zu Hause ca. ${hm(r.at)}</b> <span class="asrc">(${fmtMin(r.drive)} Fahrt${r.pz ? ` + ${r.pz} Min Pausen` : ""}${r.n ? ` + ${r.n} × ${r.visit} Min Besuch` : ""}${r.walk ? ` + ${r.walk} Min zu Fuß vom Parkplatz` : ""}, Fahrzeiten openrouteservice, höchstens ${fz().vmax || 115} km/h)</span></div>`; }
     if (r.state === "unknown") return `<div class="aline mut">🕐 Ankunft am Platz: unbekannt – ${esc(r.why)}</div>`;
-    const how = `<span class="asrc">(${fmtMin(r.drive)} Fahrt${r.pz ? ` + ${r.pz} Min Pausen` : ""}${r.n ? ` + ${r.n} × ${r.visit} Min Besuch` : ""}, Fahrzeiten openrouteservice, höchstens ${fz().vmax || 115} km/h)</span>`;
+    const how = `<span class="asrc">(${fmtMin(r.drive)} Fahrt${r.pz ? ` + ${r.pz} Min Pausen` : ""}${r.n ? ` + ${r.n} × ${r.visit} Min Besuch` : ""}${r.walk ? ` + ${r.walk} Min zu Fuß vom Parkplatz` : ""}, Fahrzeiten openrouteservice, höchstens ${fz().vmax || 115} km/h)</span>`;
     if (r.state === "nobis") return `<div class="aline">🕐 Ankunft am Platz ca. ${hm(r.at)} ${how} · <span class="mut">Rezeptionsschluss unbekannt</span></div>`;
     if (r.state === "ok") return `<div class="aline">🕐 Ankunft ca. ${hm(r.at)}, Rezeption bis ${r.bis} ✓ ${how}</div>`;
     return `<div class="${big ? "card note" : "aline aswarn"}">⚠️ <b>Ankunft ca. ${hm(r.at)} – Rezeption ${esc(r.name)} nur bis ${r.bis}.</b> ${how}<div class="row" style="margin-top:6px"><button class="btn sm warn" data-act="asLate" data-a="${r.planId}">🌙 Spätankunfts-Text</button></div></div>`;
@@ -569,8 +571,9 @@ const ASSIST = (() => {
     return h;
   }
   async function fillArrivals(list) {
-    mountRoute();
+    mountRoute(); let neuPark = false;
     for (const d of list) {
+      if (await parkAuto(d).catch(() => false)) neuPark = true;
       for (const f of ferryOn(d)) { const r = await ferryCheck(f).catch(() => null); const w = f.hafen && f.hafen.lat != null ? await wxGet(f.hafen.lat, f.hafen.lon, d) : null; const e = document.getElementById("asFD_" + f.id); if (e) e.innerHTML = ferryHTML(r) + ferryWindHTML(f, w); }
       { const loc = dayLoc(d); if (loc && document.getElementById("asWx_" + d)) { const w = await wxGet(loc.lat, loc.lon, d); const e2 = document.getElementById("asWx_" + d); if (e2) e2.innerHTML = wxHTML(w, "bei " + loc.name) + (loc.stadt ? uzHTML(uzCheck(loc.stadt, loc.cc), loc.stadt) : ""); } }
       const el = () => document.getElementById("asArr_" + d);
@@ -578,6 +581,7 @@ const ASSIST = (() => {
       try { A.arr[d] = await arrival(d); } catch (e) { A.arr[d] = null; }
       const x = el(); if (x) x.innerHTML = arrHTML(A.arr[d]) || "";
     }
+    if (neuPark && !busy()) render(); // neue Parkplatz-Vorschläge in der Liste zeigen
   }
   function tageHTML() { return S.trip && phase() === "waehrend" ? `<div id="asTop"></div>` : ""; }
   async function mountTage() {
@@ -734,6 +738,59 @@ const ASSIST = (() => {
       <select data-vg="${i}|art" style="width:auto">${VIGN_ART.map(a => `<option ${v.art === a ? "selected" : ""}>${a}</option>`).join("")}</select>
       <span class="small">von</span><input type="date" data-vg="${i}|von" value="${esc(v.von || "")}" style="width:auto"><span class="small">bis</span><input type="date" data-vg="${i}|bis" value="${esc(v.bis || "")}" style="width:auto"><button class="x" data-act="asVignDel" data-a="${i}">✕</button></div>`).join("") || '<div class="mut small" style="margin-top:6px">Noch nichts eingetragen.</div>';
   }
+  /* ---------- Parkplatz beim Ziel (aus den Reisepaketen) ---------- */
+  const PARK_ART = { s: "Parkplatz", m: "Parkhaus", u: "Tiefgarage", r: "Parken am Straßenrand" };
+  // passt der Parkplatz für das Fahrzeug? "ja" (Höhe eingetragen und passt), "wohl" (offen, keine Höhe eingetragen), "nein"
+  function parkOk(x) { const h = +fz().hoehe || 0;
+    if (x.wm === 0) return "nein"; if (x.mh && h && x.mh < h + 0.05) return "nein";
+    if (x.art === "m" || x.art === "u") return x.mh && h && x.mh >= h + 0.05 ? "ja" : "nein";
+    return x.mh && h ? "ja" : "wohl"; }
+  async function parksNah(lat, lon, R = 1000) {
+    const out = [], c = { lat: +lat, lon: +lon };
+    for (const p of await paketeHandy()) { if (!p.park || (p.bbox && !inBox(c, p.bbox, 0.05))) continue;
+      for (const a of p.park) { const m = dist(c, { lat: a[0], lon: a[1] }); if (m <= R) out.push({ la: a[0], lo: a[1], art: a[2], mh: a[3], wm: a[4], fee: a[5], cap: a[6], n: a[7], m: Math.round(m) }); } }
+    for (const x of out) x.ok = parkOk(x);
+    return out.sort((a, b) => a.m - b.m);
+  }
+  const parkScore = x => x.m + (x.art === "r" ? 150 : 0) - (x.wm === 1 ? 200 : 0) - (x.cap >= 20 ? 60 : 0) + (x.ok === "wohl" ? 40 : 0);
+  const parkBest = l => l.filter(x => x.ok !== "nein" && x.m <= 800).sort((a, b) => parkScore(a) - parkScore(b))[0] || null;
+  const parkKurz = x => ({ la: x.la, lo: x.lo, n: x.n, art: x.art, mh: x.mh, wm: x.wm, fee: x.fee, cap: x.cap, m: x.m, ok: x.ok });
+  // Navigationspunkt eines Stopps: der gewählte Parkplatz, sonst das Ziel selbst
+  const navPt = p => p.park ? { lat: p.park.la, lon: p.park.lo, ti: p.ti } : p;
+  const fussMin = p => p.park ? Math.round(p.park.m / 75) : 0; // ca. 4,5 km/h, eine Richtung
+  // fehlende Parkplätze für die Stopps eines Tages automatisch vorschlagen (nur wenn ein Reisepaket da ist)
+  async function parkAuto(d) {
+    const stops = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del && p.park === undefined && !p.parkAus);
+    if (!stops.length || !(await paketeHandy()).some(p => p.park)) return false;
+    for (const p of stops) { const b = parkBest(await parksNah(p.lat, p.lon)); p.park = b ? parkKurz(b) : null; await put("plan", p); }
+    return true;
+  }
+  function parkZeile(p) {
+    if (p.parkAus) return `<div class="small mut">🅿️ ohne Parkplatz – Navigation direkt zum Ziel <button class="btn sm sec" data-act="asPark" data-a="${p.id}">🅿️ Parkplatz wählen</button></div>`;
+    if (p.park === undefined) return "";
+    if (!p.park) return `<div class="small mut">🅿️ kein passender Parkplatz bis 800 m in OpenStreetMap <button class="btn sm sec" data-act="asPark" data-a="${p.id}">Karte ansehen</button></div>`;
+    const x = p.park; return `<div class="small">🅿️ <b>${esc(x.n || PARK_ART[x.art])}</b> · ${x.m} m (${Math.max(1, fussMin(p))} Min zu Fuß)${x.fee === 1 ? " · kostenpflichtig" : x.fee === 0 ? " · kostenlos" : ""}${x.ok === "wohl" ? ' · <span class="mut">Höhe nicht eingetragen</span>' : x.mh ? ` · bis ${num(x.mh, 2)} m ✓` : ""}${x.wm === 1 ? " · 🚐 Wohnmobile erlaubt" : ""} <button class="btn sm sec" data-act="asPark" data-a="${p.id}">Anderen wählen</button></div>`;
+  }
+  async function parkSheet(id, back) {
+    const p = S.plan.find(x => x.id === id); if (!p || p.lat == null) return;
+    const l = await parksNah(p.lat, p.lon, 1200), h = +fz().hoehe || 0, farbe = { ja: "#2e8b57", wohl: "#7a8a99", nein: "#c0392b" };
+    A._pk2 = { id, l, back };
+    openSheet("🅿️ Parken bei " + esc(p.ti), `<div class="small mut" style="margin-bottom:6px">Parkplätze bis 1,2 km aus OpenStreetMap. <b style="color:#2e8b57">Grün</b> = passt (Höhe eingetragen), <b style="color:#7a8a99">grau</b> = offener Parkplatz, Höhe nicht eingetragen, <b style="color:#c0392b">rot</b> = zu niedrig, Parkhaus/Tiefgarage ohne passende Höhe oder Wohnmobile verboten (dein Bus: ${h ? num(h, 2) + " m" : "Höhe unbekannt"}).</div>
+      <div id="asPkMap2" style="height:50vh;border-radius:14px"></div>
+      <div class="list" style="margin-top:10px">${l.slice(0, 40).map((x, i) => `<div class="it"><b style="color:${farbe[x.ok]};font-size:20px">🅿️</b><div class="grow"><b>${esc(x.n || PARK_ART[x.art])}</b><div class="mut small">${PARK_ART[x.art]} · ${x.m} m${x.cap ? ` · ${x.cap} Plätze` : ""}${x.fee === 1 ? " · kostenpflichtig" : x.fee === 0 ? " · kostenlos" : ""}${x.mh ? ` · Höhe bis ${num(x.mh, 2)} m` : ""}${x.wm === 1 ? " · Wohnmobile erlaubt" : x.wm === 0 ? " · Wohnmobile verboten" : ""}</div></div>${x.ok !== "nein" ? `<button class="btn sm" data-act="asParkSet" data-a="${i}">Hier parken</button>` : '<span class="small asbad">passt nicht</span>'}</div>`).join("") || '<div class="mut small">Keine Parkplätze in OpenStreetMap bis 1,2 km (oder kein Reisepaket für diese Gegend am Handy).</div>'}</div>
+      <button class="btn sec" style="margin-top:10px" data-act="asParkAus" data-a="${id}">Ohne Parkplatz – direkt zum Ziel navigieren</button>
+      <div class="mut small" style="margin-top:6px">Quelle: OpenStreetMap. Gebühren, Höhen und Wohnmobil-Regeln nur, soweit eingetragen – vor Ort Schilder beachten.</div>`,
+      () => setTimeout(() => { try { const m = L.map("asPkMap2"); L.tileLayer(TILE, { maxZoom: 19, attribution: OSM_ATTR }).addTo(m);
+        m.on("popupopen", e => { const el = e.popup.getElement(); if (el) el.querySelectorAll("[data-act]").forEach(btn => { btn.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); const f = ACTS[btn.dataset.act]; if (f) f(btn.dataset.a, btn.dataset.b); }; }); });
+        L.marker([p.lat, p.lon], { icon: L.divIcon({ className: "asmk", html: "📍", iconSize: [30, 30], iconAnchor: [15, 28] }) }).addTo(m).bindPopup(`<b>${esc(p.ti)}</b>`);
+        const b = [[p.lat, p.lon]];
+        l.slice(0, 120).forEach((x, i) => { L.circleMarker([x.la, x.lo], { radius: 9, color: "#fff", weight: 2, fillColor: farbe[x.ok], fillOpacity: 0.95 }).addTo(m).bindPopup(`<b>${esc(x.n || PARK_ART[x.art])}</b><div class="small">${PARK_ART[x.art]} · ${x.m} m${x.mh ? ` · bis ${num(x.mh, 2)} m` : ""}${x.fee === 1 ? " · kostenpflichtig" : x.fee === 0 ? " · kostenlos" : ""}</div>${x.ok !== "nein" ? `<div style="margin-top:6px"><button class="btn sm" data-act="asParkSet" data-a="${i}">Hier parken</button></div>` : '<div class="small asbad">passt nicht für deinen Bus</div>'}`); if (i < 15) b.push([x.la, x.lo]); });
+        if (p.park) L.circleMarker([p.park.la, p.park.lo], { radius: 14, color: "#0e7c7b", weight: 3, fill: false }).addTo(m);
+        m.fitBounds(b, { padding: [30, 30], maxZoom: 17 }); } catch (e) {} }, 60), back || null);
+  }
+  async function parkSet(i) { const t = A._pk2, p = t && S.plan.find(x => x.id === t.id), x = t && t.l[+i]; if (!p || !x) return; p.park = parkKurz(x); delete p.parkAus; await put("plan", p); A.arr = {}; toast(`🅿️ ${x.n || PARK_ART[x.art]} – Navigation führt jetzt dorthin`); if (t.back) t.back(); else closeSheet(); }
+  async function parkAus(id) { const p = S.plan.find(x => x.id === id); if (!p) return; p.park = null; p.parkAus = true; await put("plan", p); A.arr = {}; const t = A._pk2; if (t && t.back) t.back(); else closeSheet(); }
+
   /* ---------- Tagesausflug: Gegend wählen ---------- */
   function gegendSheet(d) {
     const ideen = LS.get("rt_as_ideen", []);
@@ -1119,7 +1176,7 @@ const ASSIST = (() => {
     try { direct = await legTimes([start, f.hafen]); } catch (e) { return { state: "nozeit2", why: e.message }; }
     if (!direct || !direct[0]) return { state: "nozeit2", why: "Fahrzeit unbekannt" };
     const pz = pausen(direct[0].min), latest = dep - (f.checkin || 0) - (f.puffer || 0) - direct[0].min - pz;
-    if (sights.length) { try { const legs = await legTimes([start, ...sights, f.hafen]); if (legs && legs.every(Boolean)) { const t0 = toMin(LS.get(`rt_as_abf_${S.trip.id}_${f.d}`, "09:30")) || 570, visit = +fz().besuch || 90; plan = { at: t0 + legs.reduce((a, x) => a + x.min, 0) + pausen(legs.reduce((a, x) => a + x.min, 0)) + visit * sights.length, n: sights.length }; } } catch (e) {} }
+    if (sights.length) { try { const legs = await legTimes([start, ...sights.map(navPt), f.hafen]); if (legs && legs.every(Boolean)) { const t0 = toMin(LS.get(`rt_as_abf_${S.trip.id}_${f.d}`, "09:30")) || 570, visit = +fz().besuch || 90; plan = { at: t0 + legs.reduce((a, x) => a + x.min, 0) + pausen(legs.reduce((a, x) => a + x.min, 0)) + visit * sights.length, n: sights.length }; } } catch (e) {} }
     const now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
     return { state: "ok", f, latest, drive: direct[0].min, pz, from, isToday, knapp: isToday && nowMin > latest - 30, zuSpaet: isToday && nowMin > latest, plan, planZuSpaet: plan && plan.at > dep - (f.checkin || 0) };
   }
@@ -1182,13 +1239,13 @@ const ASSIST = (() => {
 
   /* ---------- Funktion 5: Route des Tages prüfen ---------- */
   function dayPts(d) {
-    if (S.trip.typ === "ausflug") { const h = zuhause(); if (!h) return []; const st = (d === today() && lastPos()) || h; const s = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del).sort((a, b) => ordCmp(a, b)); return s.length ? [st, ...s, h] : []; }
+    if (S.trip.typ === "ausflug") { const h = zuhause(); if (!h) return []; const st = (d === today() && lastPos()) || h; const s = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del).sort((a, b) => ordCmp(a, b)); return s.length ? [st, ...s.map(navPt), h] : []; }
     const spotP = S.plan.find(p => p.k === "buch" && p.spot && p.d === d && !p.del), prev = S.plan.find(p => p.k === "buch" && p.spot && p.d === prevDay(d) && !p.del);
     const sights = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del).sort((a, b) => ordCmp(a, b));
     const fs = ferryOn(d).filter(f => f.hafen && f.hafen.lat != null);
     let start = d === today() ? lastPos() : null; if (!start && prev) start = prev.spot;
     const an = ferryAn(d); if (!start && an && !fs.includes(an)) start = an.ziel; // Ankunftstag nach einer Nachtfähre: Start am Ankunftshafen
-    const pts = [start, ...sights, ...fs.flatMap(f => f.ziel && f.ziel.lat != null && (f.ankunftD || f.d) === d ? [f.hafen, f.ziel] : [f.hafen]), spotP && spotP.spot].filter(Boolean);
+    const pts = [start, ...sights.map(navPt), ...fs.flatMap(f => f.ziel && f.ziel.lat != null && (f.ankunftD || f.d) === d ? [f.hafen, f.ziel] : [f.hafen]), spotP && spotP.spot].filter(Boolean);
     return start ? pts : [];
   }
   // Google-Maps-Link mit Zwischenzielen; heute ohne Start, dann nimmt Google Maps den echten Standort
@@ -1907,6 +1964,7 @@ const ASSIST = (() => {
   const TP_IC = { ...Object.fromEntries(Object.entries(KAT).map(([k, v]) => [k, v[0]])), markt: "🛒" };
   function tpDraw(neu) {
     const t = A._tp; if (!t || !$("#asTpMap")) return;
+    parkAuto(t.d).then(ch => { if (ch && A._tp === t) { A.arr = {}; tpDraw(false); } }).catch(() => {});
     const stops = S.plan.filter(p => p.k === "ort" && p.d === t.d && !p.del && p.lat != null).sort(ordCmp), inTag = new Set(stops.map(p => p.aid));
     $("#asTpKm").innerHTML = `<span class="mut small" style="align-self:center">Umkreis:</span>` + [5, 10, 20, 30].map(k => `<button class="chip ${t.km === k ? "on" : ""}" data-act="asTpKm" data-a="${k}">${k} km</button>`).join("");
     const kats = [...new Set(t.cands.map(c => c.k))];
@@ -1933,9 +1991,10 @@ const ASSIST = (() => {
       mk(c.la, c.lo, TP_IC[c.k] || "📍").addTo(t.layer).bindPopup(`<b>${esc(c.n)}</b><div class="small">${c.k === "markt" ? "Supermarkt" : esc(KAT[c.k] ? KAT[c.k][1] : "")} · ${num(c.km, 1)} km neben der Route</div>${c.tx ? `<div class="small" style="margin-top:4px">${esc(c.tx.length > 180 ? c.tx.slice(0, 177) + " …" : c.tx)}</div>` : ""}${c.oh ? `<div class="small">🕐 ${esc(c.oh)}</div>` : ""}<div class="small" style="margin-top:6px">${web}${wp}<a href="${gmaps(c.la, c.lo)}" target="_blank" rel="noopener">🗺️ Google Maps</a></div><div style="margin-top:8px"><button class="btn sm" data-act="asTpAdd" data-a="${esc(c.i)}">➕ Zum Tag</button> ${c.k !== "markt" ? `<button class="btn sm sec" data-act="asIdeeAdd" data-a="${esc(c.i)}">💡 Idee</button>` : ""}</div>`, { maxWidth: 270 });
     }
     stops.forEach((p, i) => mk(p.lat, p.lon, `<span class="asnum">${i + 1}</span>`, 30).addTo(t.layer).bindPopup(`<b>${i + 1}. ${esc(p.ti)}</b><div style="margin-top:8px"><button class="btn sm sec" data-act="asTpDel" data-a="${p.id}">✕ Aus dem Tag nehmen</button></div>`));
+    stops.forEach(p => { if (p.park) mk(p.park.la, p.park.lo, "🅿️", 22).addTo(t.layer).bindPopup(`<b>🅿️ ${esc(p.park.n || PARK_ART[p.park.art])}</b><div class="small">für ${esc(p.ti)} · ${p.park.m} m zu Fuß</div>`); });
     // Liste, Ankunft, Google Maps
-    $("#asTpL").innerHTML = stops.map((p, i) => `<div class="it"><span class="asnum" style="flex:none">${i + 1}</span><div class="grow">${esc(p.ti)}${p.note ? `<div class="mut small">${esc(p.note.slice(0, 90))}</div>` : ""}</div>${p.url ? `<a class="btn sm sec" href="${esc(p.url)}" target="_blank" rel="noopener">🔗</a>` : ""}<button class="x" data-act="asTpDel" data-a="${p.id}">✕</button></div>`).join("") || '<div class="mut small">Noch keine Stopps – auf der Karte einen Punkt antippen und „➕ Zum Tag“.</div>';
-    const wp = stops.slice(0, 9).map(p => `${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)}`).join("|");
+    $("#asTpL").innerHTML = stops.map((p, i) => `<div class="it"><span class="asnum" style="flex:none">${i + 1}</span><div class="grow">${esc(p.ti)}${p.note ? `<div class="mut small">${esc(p.note.slice(0, 90))}</div>` : ""}${parkZeile(p)}</div>${p.url ? `<a class="btn sm sec" href="${esc(p.url)}" target="_blank" rel="noopener">🔗</a>` : ""}<button class="x" data-act="asTpDel" data-a="${p.id}">✕</button></div>`).join("") || '<div class="mut small">Noch keine Stopps – auf der Karte einen Punkt antippen und „➕ Zum Tag“.</div>';
+    const wp = stops.slice(0, 9).map(navPt).map(p => `${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)}`).join("|");
     $("#asTpGm").href = `https://www.google.com/maps/dir/?api=1&origin=${t.start.lat.toFixed(6)},${t.start.lon.toFixed(6)}&destination=${(t.heim || t.ziel).lat.toFixed(6)},${(t.heim || t.ziel).lon.toFixed(6)}${wp ? "&waypoints=" + encodeURIComponent(wp) : ""}&travelmode=driving`;
     $("#asTpGmH").textContent = stops.length > 9 ? "Google Maps nimmt höchstens 9 Zwischenziele – die ersten 9 sind dabei." : stops.length > 3 ? "Hinweis: Manche Google-Maps-Versionen am Handy zeigen nur die ersten Zwischenziele – dann in Google Maps „Stopp hinzufügen“." : "";
     arrival(t.d).then(a => { A.arr[t.d] = a; const el = $("#asTpArr"); if (el) el.innerHTML = arrHTML(a) || ""; }).catch(() => {});
@@ -2186,5 +2245,7 @@ textarea.astext{min-height:160px;font:15px/1.5 system-ui;margin-top:8px}
     if (S.trip && S.trip.id === id) { SETS = []; A.center = null; }
     if (mitServer && SRV && S.trip && S.trip.id === id) await fetch(aurl("reisedaten"), { method: "DELETE" }).catch(() => {});
   }
-  return { wipeTrip, shareIn: t => handSheet(t), kasseHTML, mountKasse, entwurfHTML, mountEntwurf, withProg, planHTML, mountPlan, dayHTML, fillArrivals, tageHTML, mountTage, mehrHTML, mountMehr, buchHTML, mountBuch, routeHTML, mountRoute, ACT: ACTS };
+  ACTS.asPark = a => { const d = $("#asTpMap") && A._tp ? A._tp.d : null; parkSheet(a, d ? () => tagPlan(d) : null); };
+  ACTS.asParkSet = a => parkSet(a); ACTS.asParkAus = a => parkAus(a);
+  return { wipeTrip, parkZeile, shareIn: t => handSheet(t), kasseHTML, mountKasse, entwurfHTML, mountEntwurf, withProg, planHTML, mountPlan, dayHTML, fillArrivals, tageHTML, mountTage, mehrHTML, mountMehr, buchHTML, mountBuch, routeHTML, mountRoute, ACT: ACTS };
 })();
