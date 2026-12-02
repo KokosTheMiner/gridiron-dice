@@ -877,9 +877,56 @@ const ASSIST = (() => {
   }
   // Filter „nur mit Wikipedia“ / „nur mit Webseite“ (Supermärkte bleiben immer sichtbar)
   const qF = () => Object.assign({ wp: false, w: false }, LS.get("rt_as_qf", {}));
-  const qOk = (c, q) => c.k === "markt" || ((!q.wp || c.wp) && (!q.w || c.w));
+  const qOk = (c, q) => c.k === "markt" || ((!q.wp || c.wp) && (!q.w || (c.w && !totIst(c.w))));
+
+  /* ---------- Tote Webseiten-Links: bei uns ausblenden, bei OpenStreetMap melden (Hinweis schreibt der Nutzer selbst ab) ---------- */
+  const TOTDB = () => `${SRV}/db/reisetot`;
+  const totKey = u => { let h = 0; for (const ch of String(u)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return "u" + h.toString(36); };
+  const totIst = u => !!LS.get("rt_as_tot", {})[totKey(u)];
+  async function totLaden() { try { const e = await (await fetch(TOTDB() + ".json")).json(); const m = {}; for (const [k, v] of Object.entries(e || {})) if (v && v.u) m[k] = v; LS.set("rt_as_tot", m); } catch (e) {} }
+  function webLink(c, wo) {
+    if (totIst(c.w)) return `<a href="https://www.google.com/search?q=${encodeURIComponent(c.n)}" target="_blank" rel="noopener">🔎 Suchen</a> <span class="mut">(Webseite geht nicht)</span>`;
+    return `<a href="${esc(c.w)}" target="_blank" rel="noopener">🔗 Webseite</a> <a href="#" data-act="asTot" data-a="${esc(c.i)}" data-b="${wo}" title="Link geht nicht">⚠️ geht nicht</a>`;
+  }
+  const TOT_TXT = {
+    de: (n, u, d) => `Hallo! Die eingetragene Webseite von „${n}“ funktioniert leider nicht mehr: ${u} (geprüft am ${d}). Vielleicht kann jemand mit Ortskenntnis die richtige Adresse eintragen oder den Link entfernen. Danke!`,
+    en: (n, u, d) => `Hello! The website listed for "${n}" no longer seems to work: ${u} (checked on ${d}). Perhaps someone with local knowledge could add the correct address or remove the link. Thank you!`,
+    fr: (n, u, d) => `Bonjour ! Le site web indiqué pour « ${n} » ne semble plus fonctionner : ${u} (vérifié le ${d}). Quelqu'un qui connaît l'endroit pourrait peut-être indiquer la bonne adresse ou supprimer le lien. Merci !`,
+    it: (n, u, d) => `Ciao! Il sito web indicato per «${n}» non sembra più funzionare: ${u} (controllato il ${d}). Forse qualcuno che conosce il posto può inserire l'indirizzo corretto o rimuovere il link. Grazie!`,
+    es: (n, u, d) => `¡Hola! La página web indicada para «${n}» ya no parece funcionar: ${u} (comprobado el ${d}). Quizás alguien que conozca el lugar pueda añadir la dirección correcta o eliminar el enlace. ¡Gracias!`,
+    nl: (n, u, d) => `Hallo! De vermelde website van '${n}' lijkt niet meer te werken: ${u} (gecontroleerd op ${d}). Misschien kan iemand met lokale kennis het juiste adres invullen of de link verwijderen. Bedankt!`,
+  };
+  const TOT_SPR = { de: "de", at: "de", ch: "de", li: "de", lu: "fr", fr: "fr", be: "fr", mc: "fr", it: "it", sm: "it", es: "es", nl: "nl" };
+  const SPR_NAME = { de: "Deutsch", en: "Englisch", fr: "Französisch", it: "Italienisch", es: "Spanisch", nl: "Niederländisch" };
+  async function totMelden(id, wo) {
+    const c = ((wo === "st" ? A._st : A._tp) || {}).cands?.find(x => x.i === id); if (!c || !c.w) return;
+    const o = { u: c.w, n: c.n, la: c.la, lo: c.lo, an: (me && me.name) || "", at: Date.now() }, k = totKey(c.w);
+    const m = LS.get("rt_as_tot", {}); m[k] = o; LS.set("rt_as_tot", m);
+    fetch(`${TOTDB()}/${k}.json`, { method: "PUT", body: JSON.stringify(o) }).catch(() => {});
+    const back = wo === "st" ? () => stoebern(A._st.c) : () => tagPlan(A._tp.d);
+    let cc = ""; try { cc = String((await call(`land?lat=${c.la}&lon=${c.lo}`)).cc || "").toLowerCase(); } catch (e) {}
+    const lang = TOT_SPR[cc] || "en", datum = new Date().toLocaleDateString(lang === "en" ? "en-GB" : lang), txt = TOT_TXT[lang](c.n, c.w, datum);
+    const osmEl = /^osm:([nwr])(\d+)$/.exec(c.i), elUrl = osmEl ? `https://www.openstreetmap.org/${{ n: "node", w: "way", r: "relation" }[osmEl[1]]}/${osmEl[2]}` : null;
+    openSheet("⚠️ Link geht nicht", `<div class="card"><h3 style="font-size:16px">${esc(c.n)}</h3>
+      <div class="aline asok">✓ Die Webseite wird bei euch ab jetzt ausgeblendet (Handy und PC) – statt dessen gibt es „🔎 Suchen“.</div>
+      <div class="mut small" style="margin:4px 0 10px">${esc(c.w)}</div>
+      <h3 style="font-size:16px">Bei OpenStreetMap melden (freiwillig)</h3>
+      <div class="small">Der Link stammt aus OpenStreetMap, einer freien Karte, die Freiwillige pflegen. Mit einem Kartenhinweis an dieser Stelle können Leute vor Ort den Link korrigieren oder entfernen – ohne Konto.</div>
+      <label>Text (${SPR_NAME[lang]}${cc ? "" : ", Land nicht erkannt"})</label><textarea id="asTotT" rows="5">${esc(txt)}</textarea>
+      ${lang !== "de" ? `<details class="small"><summary>Auf Deutsch (zum Verstehen)</summary>${esc(TOT_TXT.de(c.n, c.w, new Date().toLocaleDateString("de-AT")))}</details>` : ""}
+      <a class="btn big" style="margin-top:10px" id="asTotGo" href="https://www.openstreetmap.org/note/new#map=19/${c.la}/${c.lo}" target="_blank" rel="noopener">📋 Text kopieren und OpenStreetMap öffnen</a>
+      <div class="mut small" style="margin-top:6px">Dort ist die Karte schon an der richtigen Stelle: Text ins Feld einfügen (lange tippen → Einfügen) und selbst auf „Hinweis hinzufügen“ tippen. Die App schickt nichts selbst ab.${elUrl ? ` · <a href="${elUrl}" target="_blank" rel="noopener">Eintrag bei OpenStreetMap ansehen</a>` : ""}</div>
+      <button class="btn sec" style="margin-top:12px" data-act="asTotUndo" data-a="${k}">↩️ Doch nicht – Link wieder anzeigen</button></div>`,
+      () => { const a = $("#asTotGo"); if (a) a.onclick = () => { const t = $("#asTotT").value; try { navigator.clipboard.writeText(t); toast("📋 Text kopiert – bei OpenStreetMap einfügen"); } catch (e) {} }; }, back);
+  }
+  async function totUndo(k) {
+    const m = LS.get("rt_as_tot", {}); delete m[k]; LS.set("rt_as_tot", m);
+    fetch(`${TOTDB()}/${k}.json`, { method: "DELETE" }).catch(() => {});
+    toast("↩️ Link wird wieder angezeigt"); if (SHEET_BACK) SHEET_BACK(); else history.back();
+  }
   const qChips = q => `<button class="chip ${q.wp ? "on" : ""}" data-act="asQF" data-a="wp">📖 nur mit Wikipedia</button><button class="chip ${q.w ? "on" : ""}" data-act="asQF" data-a="w">🔗 nur mit Webseite</button>`;
   async function stoebern(c) {
+    await Promise.race([totLaden(), new Promise(r => setTimeout(r, 1500))]);
     A._st = Object.assign(A._st || { km: 20, filt: "" }, { c });
     const pk = await paketeHandy(), t = A._st, M = t.km * 1000, out = [];
     for (const p of pk) { if (p.bbox && !inBox(c, p.bbox, t.km / 80 + 0.1)) continue; for (const x of p.items) { const m = dist(c, { lat: x.la, lon: x.lo }); if (m <= M) out.push({ ...x, km: m / 1000 }); } }
@@ -899,7 +946,7 @@ const ASSIST = (() => {
         for (const x of zeig) {
           const wp = x.wp ? (() => { const [lg, ...r] = x.wp.split(":"); const u = `https://${lg}.wikipedia.org/wiki/${encodeURIComponent(r.join(":").replace(/ /g, "_"))}`; return ` · <a href="${esc(lg === "de" ? u : tr(u))}" target="_blank" rel="noopener">📖 Wikipedia</a>`; })() : "";
           L.marker([x.la, x.lo], { icon: L.divIcon({ className: "asmk", html: gem.has(x.i) ? `<span style="outline:2px solid #2e8b57;border-radius:50%">${KAT[x.k] ? KAT[x.k][0] : "📍"}</span>` : (KAT[x.k] ? KAT[x.k][0] : "📍"), iconSize: [28, 28], iconAnchor: [14, 14] }) }).addTo(m)
-            .bindPopup(`<b>${esc(x.n)}</b><div class="small">${esc(KAT[x.k] ? KAT[x.k][1] : "")} · ${num(x.km, 1)} km von ${esc(c.name)}</div>${x.tx ? `<div class="small" style="margin-top:4px">${esc(x.tx.length > 180 ? x.tx.slice(0, 177) + " …" : x.tx)}</div>` : ""}<div class="small" style="margin-top:6px"><a href="${gmaps(x.la, x.lo)}" target="_blank" rel="noopener">🗺️ Google Maps</a>${x.w ? ` · <a href="${esc(x.w)}" target="_blank" rel="noopener">🔗 Webseite</a>` : ""}${wp}</div><div style="margin-top:8px">${gem.has(x.i) ? '<span class="small asok">✓ schon bei den Ausflugsideen</span>' : `<button class="btn sm" data-act="asStMerk" data-a="${esc(x.i)}">💡 Merken</button>`}</div>`, { maxWidth: 270 });
+            .bindPopup(`<b>${esc(x.n)}</b><div class="small">${esc(KAT[x.k] ? KAT[x.k][1] : "")} · ${num(x.km, 1)} km von ${esc(c.name)}</div>${x.tx ? `<div class="small" style="margin-top:4px">${esc(x.tx.length > 180 ? x.tx.slice(0, 177) + " …" : x.tx)}</div>` : ""}<div class="small" style="margin-top:6px"><a href="${gmaps(x.la, x.lo)}" target="_blank" rel="noopener">🗺️ Google Maps</a>${x.w ? " · " + webLink(x, "st") : ""}${wp}</div><div style="margin-top:8px">${gem.has(x.i) ? '<span class="small asok">✓ schon bei den Ausflugsideen</span>' : `<button class="btn sm" data-act="asStMerk" data-a="${esc(x.i)}">💡 Merken</button>`}</div>`, { maxWidth: 270 });
         }
         m.fitBounds(kreis.getBounds(), { padding: [10, 10] });
       } catch (e) {} }, 60), () => ideenSheet(true));
@@ -1960,6 +2007,7 @@ const ASSIST = (() => {
     return { start, ziel: ziel ? { lat: ziel.spot.lat, lon: ziel.spot.lon, name: ziel.spot.name } : null };
   }
   async function tagPlan(d) {
+    await Promise.race([totLaden(), new Promise(r => setTimeout(r, 1500))]);
     const { start, ziel, heim } = tagStartZiel(d), aus = S.trip.typ === "ausflug";
     if (aus && !heim) { toast("Zuerst einmal „🏠 Zuhause“ eintragen – dann starten und enden Ausflüge dort. Danach nochmal „🚗 Ausflug planen“.", 8000); return fzSheet(); }
     if (aus && !ziel) return gegendSheet(d);
@@ -2017,7 +2065,7 @@ const ASSIST = (() => {
     if (t.heim && (t.heim.lat !== t.start.lat || t.heim.lon !== t.start.lon)) mk(t.heim.lat, t.heim.lon, "🏠").addTo(t.layer).bindPopup("<b>Zuhause</b>");
     for (const c of cs) {
       if (t.filt && c.k !== t.filt) continue; if (inTag.has(c.i)) continue;
-      const web = c.w ? `<a href="${esc(c.w)}" target="_blank" rel="noopener">🔗 Webseite</a> · ` : "", wp = c.wp ? (() => { const [l, ...x] = c.wp.split(":"); const u = `https://${l}.wikipedia.org/wiki/${encodeURIComponent(x.join(":").replace(/ /g, "_"))}`; return `<a href="${esc(l === "de" ? u : tr(u))}" target="_blank" rel="noopener">📖 Wikipedia</a> · `; })() : "";
+      const web = c.w ? webLink(c, "tp") + " · " : "", wp = c.wp ? (() => { const [l, ...x] = c.wp.split(":"); const u = `https://${l}.wikipedia.org/wiki/${encodeURIComponent(x.join(":").replace(/ /g, "_"))}`; return `<a href="${esc(l === "de" ? u : tr(u))}" target="_blank" rel="noopener">📖 Wikipedia</a> · `; })() : "";
       mk(c.la, c.lo, TP_IC[c.k] || "📍").addTo(t.layer).bindPopup(`<b>${esc(c.n)}</b><div class="small">${c.k === "markt" ? "Supermarkt" : esc(KAT[c.k] ? KAT[c.k][1] : "")} · ${num(c.km, 1)} km neben der Route</div>${c.tx ? `<div class="small" style="margin-top:4px">${esc(c.tx.length > 180 ? c.tx.slice(0, 177) + " …" : c.tx)}</div>` : ""}${c.oh ? `<div class="small">🕐 ${esc(c.oh)}</div>` : ""}<div class="small" style="margin-top:6px">${web}${wp}<a href="${gmaps(c.la, c.lo)}" target="_blank" rel="noopener">🗺️ Google Maps</a></div><div style="margin-top:8px"><button class="btn sm" data-act="asTpAdd" data-a="${esc(c.i)}">➕ Zum Tag</button> ${c.k !== "markt" ? `<button class="btn sm sec" data-act="asIdeeAdd" data-a="${esc(c.i)}">💡 Idee</button>` : ""}</div>`, { maxWidth: 270 });
     }
     stops.forEach((p, i) => mk(p.lat, p.lon, `<span class="asnum">${i + 1}</span>`, 30).addTo(t.layer).bindPopup(`<b>${i + 1}. ${esc(p.ti)}</b><div style="margin-top:8px"><button class="btn sm sec" data-act="asTpDel" data-a="${p.id}">✕ Aus dem Tag nehmen</button></div>`));
@@ -2181,6 +2229,7 @@ const ASSIST = (() => {
     asIdNeu: async a => { const x = a[0] === "p" ? (A._idR || [])[+a.slice(1)] : (A._idW || [])[+a.slice(1)]; if (x) { await ideeAdd(x); ideenSheet(true); } },
     asIdeeAdd: a => { const c = A._tp && A._tp.cands.find(x => x.i === a); if (c) ideeAdd({ n: c.n, la: c.la, lo: c.lo, k: c.k, tx: c.tx, w: c.w, wp: c.wp, aid: c.i }); }, asTpDel: a => tpDel(a),
     async asTpKm(a) { A._tp.km = +a; LS.set("rt_as_korridor", +a); await tpKandidaten(); if (A._tp.map) A._tp.map.closePopup(); tpDraw(false); },
+    asTot: (a, b) => totMelden(a, b), asTotUndo: a => totUndo(a),
     asQF: a => { const q = qF(); q[a] = !q[a]; LS.set("rt_as_qf", q); if (A._tp && $("#asTpMap")) tpDraw(false); else if (A._st && $("#asStMap")) stoebern(A._st.c); },
     asTpF: a => { A._tp.filt = a || ""; LS.set("rt_as_tpfilt", A._tp.filt); tpDraw(false); },
     asGoCard: a => { const el = document.getElementById("asC_" + a); if (!el) return; el.scrollIntoView({ behavior: "smooth", block: "start" }); el.style.outline = "3px solid var(--acc)"; setTimeout(() => { el.style.outline = ""; }, 2500); },

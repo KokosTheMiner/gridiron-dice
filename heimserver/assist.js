@@ -1288,6 +1288,7 @@ async function handle(req, res, url, p, h) {
     // Reisepakete (für alle Reisen gemeinsam, keine KI-Kosten)
     if (p[0] === "pakete" && M === "GET") return h.json(res, 200, paketList().map(({ grenze, ...m }) => m));
     if (p[0] === "paketkarte" && M === "GET") return h.json(res, 200, await paketKarte());
+    if (p[0] === "land" && M === "GET") { const la = +q.get("lat"), lo = +q.get("lon"); if (!isFinite(la) || !isFinite(lo)) return h.json(res, 400, { error: "lat/lon fehlt" }); try { return h.json(res, 200, await nominatimCC(la.toFixed(3), lo.toFixed(3))); } catch (e) { return h.json(res, 200, { cc: "", name: "" }); } }
     if (p[0] === "paket") {
       const id = q.get("id") || "";
       if (M === "POST" && q.get("nur") === "texte") { // nur Wikipedia-Texte nachholen
