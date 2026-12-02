@@ -1634,7 +1634,7 @@ const ASSIST = (() => {
   // Übersichtskarte aller Pakete: Umriss eingefärbt nach Alter + Liste mit Datum + Kartendateien am Heimserver
   async function paketKarteSheet() {
     let r; try { r = await withProg("🗺️ Übersichtskarte", "Gebiete werden vom Heimserver geladen …", () => call("paketkarte"), 20, "beim ersten Mal ein paar Sekunden"); } catch (e) { toast(e.message, 5000); return; }
-    const handy = await paketeHandy(), tage = m => { const t = m.fertig || (m.abruf ? new Date(m.abruf + "T12:00").getTime() : null); return t ? Math.floor((Date.now() - t) / 864e5) : null; };
+    const handy = await paketeHandy(), tage = m => { const d = m.fertig ? ymd(m.fertig) : m.abruf; return d ? diffDays(d, today()) : null; }; // nach Kalendertagen, nicht 24-h-Schritten
     const farbe = n => n == null ? "#888" : n <= 30 ? "#2e8b57" : n <= 180 ? "#d4a017" : "#c0392b";
     const alt = n => n == null ? "" : n === 0 ? "heute" : n === 1 ? "gestern" : n < 60 ? `vor ${n} Tagen` : n < 730 ? `vor ${Math.round(n / 30)} Monaten` : `vor ${Math.round(n / 365)} Jahren`;
     const ps = r.pakete.slice().sort((a, b) => a.name.localeCompare(b.name, "de"));
@@ -1642,7 +1642,7 @@ const ASSIST = (() => {
       <div class="row small" style="gap:12px;margin:8px 0 12px;flex-wrap:wrap"><span><b style="color:#2e8b57">■</b> bis 1 Monat alt</span><span><b style="color:#d4a017">■</b> bis 6 Monate</span><span><b style="color:#c0392b">■</b> älter – vor der Reise „Neu holen“</span><span><b style="color:#888">■</b> noch nicht gebaut</span></div>
       <div class="list">${ps.map(m => { const n = m.status === "fertig" ? tage(m) : null, h = handy.find(p => p.id === m.id);
         return `<div class="it"><b style="color:${farbe(n)};font-size:20px">■</b><div class="grow"><b>${esc(m.name)}</b><div class="mut small">${m.status === "fertig" ? `Stand ${fmtDate(m.abruf)} · ${alt(n)} · ${num((m.counts || {}).sights || 0)} Ziele${h ? (h.abruf === m.abruf ? " · ✓ am Handy" : " · am Handy älterer Stand") : " · nicht am Handy"}` : m.status === "geplant" ? "🌙 " + esc(m.phase || "wird nachts geholt") : m.status === "laeuft" ? "⏳ wird gerade gebaut" : "⚠️ Fehler beim Bauen"}</div></div></div>`; }).join("")}</div>
-      ${r.dateien && r.dateien.length ? `<div class="card small" style="margin-top:12px"><b>Kartendateien am Heimserver</b> (Geofabrik, für Pakete und Routenprüfung)${r.dateien.map(f => `<div>🗂️ ${esc(f.name)} · ${num(f.mb)} MB · geladen ${fmtDate(ymd(new Date(f.datum)))} (${alt(Math.floor((Date.now() - f.datum) / 864e5))})</div>`).join("")}<div class="mut">Ist eine Datei älter als 7 Tage, holt der Server beim nächsten Paket automatisch eine neue.</div></div>` : ""}
+      ${r.dateien && r.dateien.length ? `<div class="card small" style="margin-top:12px"><b>Kartendateien am Heimserver</b> (Geofabrik, für Pakete und Routenprüfung)${r.dateien.map(f => `<div>🗂️ ${esc(f.name)} · ${num(f.mb)} MB · geladen ${fmtDate(ymd(new Date(f.datum)))} (${alt(diffDays(ymd(f.datum), today()))})</div>`).join("")}<div class="mut">Ist eine Datei älter als 7 Tage, holt der Server beim nächsten Paket automatisch eine neue.</div></div>` : ""}
       <div class="mut small">Karte: © OpenStreetMap-Mitwirkende. Gebiete ohne Umriss sind als Rechteck gezeichnet.</div>`);
     setTimeout(() => { try {
       const map = L.map("asPkMap", { scrollWheelZoom: false }); L.tileLayer(TILE, { maxZoom: 19, attribution: OSM_ATTR }).addTo(map);
