@@ -1,5 +1,5 @@
 // Reisetagebuch – Offline-Speicher (App, Karten) und Benachrichtigungen
-const APP = "rt-app-v44", TILES = "rt-tiles-v1", MAX_TILES = 3000;
+const APP = "rt-app-v45", TILES = "rt-tiles-v1", MAX_TILES = 3000;
 const CORE = ["./", "index.html", "assist.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
   "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css", "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js",
   "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png", "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png"];
