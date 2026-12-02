@@ -910,21 +910,23 @@ function tripForm(id){
   if (!me) return askName(()=>tripForm(id));
   const t=id?S.trips.find(x=>x.id===id):null, d=today();
   openSheet(t?"Reise bearbeiten":"Neue Reise",`
-   <label>Name der Reise</label><input id="tTi" value="${esc(t?t.title:"")}" placeholder="z. B. Reise an die Mosel 2027">
-   <div class="row"><div class="grow"><label>Von</label><input type="date" id="tA" value="${t?t.start:d}"></div><div class="grow"><label>Bis</label><input type="date" id="tB" value="${t?t.end:ymd(Date.now()+13*864e5)}"></div></div>
+   <label class="ck"><input type="checkbox" class="check" id="tAus" ${t&&t.typ==="ausflug"?"checked":""}> 🚗 Tagesausflug (ein Tag, Start und Ende zu Hause)</label>
+   <label>Name</label><input id="tTi" value="${esc(t?t.title:"")}" placeholder="z. B. Reise an die Mosel 2027 – oder Ausflug Wachau">
+   <div class="row"><div class="grow"><label id="tAL">${t&&t.typ==="ausflug"?"Datum":"Von"}</label><input type="date" id="tA" value="${t?t.start:d}"></div><div class="grow" id="tBW" ${t&&t.typ==="ausflug"?'style="display:none"':""}><label>Bis</label><input type="date" id="tB" value="${t?t.end:ymd(Date.now()+13*864e5)}"></div></div>
    <div class="mut small">Geplant werden kann nur an diesen Tagen. Fahrt ihr früher los oder später heim, einfach hier ändern – Einträge bleiben auf ihrem Tag.</div>
    <label>Budget in € (optional)</label><input type="number" inputmode="decimal" id="tBud" value="${t&&t.budget||""}">
    <label class="ck"><input type="checkbox" class="check" id="tProbe" ${t&&t.probe?"checked":""}> 🧪 Probe-Reise (zum Ausprobieren, kann jederzeit geleert werden)</label>
    <button class="btn big" style="margin-top:18px" data-act="tripSave" data-a="${id||""}">Speichern</button>
-   ${t?`<div class="card" style="margin-top:22px"><h3 style="font-size:16px">📅 Ganze Reise verschieben</h3><div class="mut small">Alle Tage rücken mit – Orte, Plätze, Buchungen, Abfahrtszeiten und Notizen. Die Reise bleibt ${diffDays(t.start,t.end)+1} Tage lang. Gebuchte Plätze werden als „Buchung prüfen“ markiert, umbuchen musst du selbst.</div>
-     <div class="row" style="margin-top:8px;align-items:flex-end"><div class="grow"><label>Neuer erster Tag</label><input type="date" id="tShift" value="${t.start}"></div><button class="btn sec" data-act="tripShift" data-a="${id}">Verschieben</button></div></div>
+   ${t?`${t.typ!=="ausflug"?`<div class="card" style="margin-top:22px"><h3 style="font-size:16px">📅 Ganze Reise verschieben</h3><div class="mut small">Alle Tage rücken mit – Orte, Plätze, Buchungen, Abfahrtszeiten und Notizen. Die Reise bleibt ${diffDays(t.start,t.end)+1} Tage lang. Gebuchte Plätze werden als „Buchung prüfen“ markiert, umbuchen musst du selbst.</div>
+     <div class="row" style="margin-top:8px;align-items:flex-end"><div class="grow"><label>Neuer erster Tag</label><input type="date" id="tShift" value="${t.start}"></div><button class="btn sec" data-act="tripShift" data-a="${id}">Verschieben</button></div></div>`:""}
      ${t.probe?`<button class="btn sec" style="margin-top:12px" data-act="tripLeeren" data-a="${id}">🧹 Probe leeren (alle Einträge weg, Reise bleibt)</button>`:""}
      <div class="card" style="margin-top:12px"><h3 style="font-size:16px">Reise absagen oder löschen</h3>
      <button class="btn sec" data-act="tripAbsagen" data-a="${id}">🚫 Reise absagen</button><div class="mut small" style="margin:4px 0 12px">Kommt in den Papierkorb (unter Mehr → Reisen) und kann 30 Tage lang mit einem Klick zurückgeholt werden. Danach wird sie endgültig gelöscht.</div>
      <button class="btn warn" data-act="tripPurgeAsk" data-a="${id}">🗑️ Endgültig löschen …</button><div class="mut small" style="margin-top:4px">Sofort und überall: dieses Handy, Heimserver, das Handy der anderen und die Freunde-Seite.</div></div>
-     <button class="btn sm sec" style="margin-top:16px" data-act="tripDel" data-a="${id}">Nur von diesem Handy entfernen (bleibt am Heimserver, später wieder holbar)</button>`:""}`);
+     <button class="btn sm sec" style="margin-top:16px" data-act="tripDel" data-a="${id}">Nur von diesem Handy entfernen (bleibt am Heimserver, später wieder holbar)</button>`:""}`, ()=>{ const c=$("#tAus"); if (c) c.onchange=()=>{ $("#tBW").style.display=c.checked?"none":""; $("#tAL").textContent=c.checked?"Datum":"Von"; }; });
 }
 function tripStatus(x){ const d=today();
+  if (x.typ==="ausflug") return ["🚗", d<x.start?(diffDays(d,x.start)===1?"Ausflug morgen":`Ausflug in ${diffDays(d,x.start)} Tagen`):d>x.end?"Ausflug, vorbei":"Ausflug heute"];
   if (x.probe) return ["🧪","Probe-Reise"];
   if (d<x.start){ const n=diffDays(d,x.start); return ["🗓️", n===1?"geplant, morgen geht's los":`geplant, in ${n} Tagen`]; }
   if (d>x.end) return ["✓","vorbei"];
@@ -1286,9 +1288,10 @@ const ACT={
   rename:()=>askName(()=>render()),
   tripForm:a=>tripForm(a),
   async tripSave(a){
-    const ti=$("#tTi").value.trim(), s=$("#tA").value, e=$("#tB").value, bud=+$("#tBud").value||0;
+    const ti=$("#tTi").value.trim(), s=$("#tA").value, e=($("#tAus")&&$("#tAus").checked)?s:$("#tB").value, bud=+$("#tBud").value||0;
     if (!ti||!s||!e) return toast("Bitte Name und beide Daten ausfüllen"); if (e<s) return toast("„Bis“ liegt vor „Von“");
     const probe=!!($("#tProbe")&&$("#tProbe").checked);
+    const aus=!!($("#tAus")&&$("#tAus").checked);
     let t=a?S.trips.find(x=>x.id===a):null, moved=0;
     if (t&&(s!==t.start||e!==t.end)&&S.trip&&S.trip.id===t.id){
       // Einträge, die außerhalb des neuen Zeitraums lägen, auf den ersten bzw. letzten Tag legen
@@ -1296,7 +1299,8 @@ const ACT={
       if (raus.length){ if (!confirm(`${raus.length} Einträge liegen dann außerhalb der Reise (${raus.slice(0,3).map(p=>p.ti).join(", ")}${raus.length>3?" …":""}).\n\nOK = auf den ersten bzw. letzten Reisetag legen (Buchungen werden als „prüfen“ markiert)\nAbbrechen = Zeitraum nicht ändern`)) return;
         moved=await moveDays(d=>d<s?s:d>e?e:d, false); }
     }
-    if (t) Object.assign(t,{title:ti,start:s,end:e,budget:bud,probe}); else t={id:uid(),key:uid(24),title:ti,start:s,end:e,budget:bud,probe,created:Date.now()};
+    if (t) Object.assign(t,{title:ti,start:s,end:e,budget:bud,probe,typ:aus?"ausflug":""}); else t={id:uid(),key:uid(24),title:ti,start:s,end:e,budget:bud,probe,typ:aus?"ausflug":"",created:Date.now()};
+    if (aus&&AS&&!(LS.get("rt_as_fz2",{})||{}).zuhause) setTimeout(()=>toast("Tipp: „🏠 Zuhause“ im Fahrzeugprofil eintragen (Mehr → Reiseassistent) – dann starten und enden Ausflüge automatisch dort.",7000),1500);
     await put("trips",t); await loadTrips(); await loadTrip(t.id); closeSheet(); toast(moved?`✅ Gespeichert – ${moved} Einträge auf den Rand der Reise gelegt`:"✅ Gespeichert", 5000); markDirty(); sync();
   },
   async tripShift(a){

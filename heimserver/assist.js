@@ -567,6 +567,8 @@ function fzPut(b) {
     const v = b && b[k]; if (v == null || v === "") continue;
     if (t === "n") { const n = parseFloat(String(v).replace(",", ".")); if (isFinite(n) && n >= 0 && n < 100000) o[k] = n; } else o[k] = str(v, t);
   }
+  // Zuhause (Start und Ziel von Tagesausflügen)
+  if (b && b.zuhause && isFinite(+b.zuhause.lat) && isFinite(+b.zuhause.lon) && Math.abs(+b.zuhause.lat) <= 90 && Math.abs(+b.zuhause.lon) <= 180) o.zuhause = { lat: +(+b.zuhause.lat).toFixed(6), lon: +(+b.zuhause.lon).toFixed(6), name: str(b.zuhause.name || "Zuhause", 120) };
   // bereits bezahlte Maut/Vignetten/Registrierungen (Funktion 5): Land, Art, gültig ab/bis
   if (Array.isArray(b && b.vign)) o.vign = b.vign.slice(0, 30).map(x => ({ cc: str(x.cc, 2).toLowerCase(), art: str(x.art, 60), von: /^\d{4}-\d\d-\d\d$/.test(x.von) ? x.von : "", bis: /^\d{4}-\d\d-\d\d$/.test(x.bis) ? x.bis : "", notiz: str(x.notiz, 120) })).filter(x => /^[a-z]{2}$/.test(x.cc) && x.art);
   writeJson(FZ_FILE, o); return o;
