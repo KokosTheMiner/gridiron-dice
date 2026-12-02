@@ -1643,7 +1643,7 @@ const ASSIST = (() => {
       <div class="list">${ps.map(m => { const n = m.status === "fertig" ? tage(m) : null, h = handy.find(p => p.id === m.id);
         return `<div class="it"><b style="color:${farbe(n)};font-size:20px">■</b><div class="grow"><b>${esc(m.name)}</b><div class="mut small">${m.status === "fertig" ? `Stand ${fmtDate(m.abruf)} · ${alt(n)} · ${num((m.counts || {}).sights || 0)} Ziele${h ? (h.abruf === m.abruf ? " · ✓ am Handy" : " · am Handy älterer Stand") : " · nicht am Handy"}` : m.status === "geplant" ? "🌙 " + esc(m.phase || "wird nachts geholt") : m.status === "laeuft" ? "⏳ wird gerade gebaut" : "⚠️ Fehler beim Bauen"}</div></div></div>`; }).join("")}</div>
       ${r.dateien && r.dateien.length ? `<div class="card small" style="margin-top:12px"><b>Kartendateien am Heimserver</b> (Geofabrik, für Pakete und Routenprüfung)${r.dateien.map(f => `<div>🗂️ ${esc(f.name)} · ${num(f.mb)} MB · geladen ${fmtDate(ymd(new Date(f.datum)))} (${alt(diffDays(ymd(f.datum), today()))})</div>`).join("")}<div class="mut">Neu geladen wird nur, wenn du ein Paket baust und die Datei älter als 7 Tage ist – sonst bleibt sie einfach liegen.</div></div>` : ""}
-      <div class="mut small">Karte: © OpenStreetMap-Mitwirkende. Gebiete ohne Umriss sind als Rechteck gezeichnet.</div>`);
+      <div class="mut small">Karte: © OpenStreetMap-Mitwirkende. Gebiete ohne Umriss sind als Rechteck gezeichnet.</div>`, null, () => paketSheet()); // Zurück → Paketliste
     setTimeout(() => { try {
       const map = L.map("asPkMap", { scrollWheelZoom: false }); L.tileLayer(TILE, { maxZoom: 19, attribution: OSM_ATTR }).addTo(map);
       const b = [];

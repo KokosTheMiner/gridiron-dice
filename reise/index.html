@@ -889,16 +889,20 @@ function statsHTML(){
 }
 
 /* ---- Sheets ---- */
-function openSheet(title, html, onMount){
-  const s=$("#sheet"); s.innerHTML=`<div class="shead"><button class="btn sm sec" data-act="closeSheet">‹ Zurück</button><h2>${title}</h2></div><div class="sbody">${html}</div>`;
+// back: Funktion, die beim „Zurück“ (Knopf oder Wischgeste) statt Schließen die übergeordnete Ansicht öffnet
+let SHEET_BACK=null;
+function openSheet(title, html, onMount, back){
+  SHEET_BACK=back||null;
+  const s=$("#sheet"); s.innerHTML=`<div class="shead"><button class="btn sm sec" data-act="sheetBack">‹ Zurück</button><h2>${title}</h2></div><div class="sbody">${html}</div>`;
   s.classList.add("open"); s.scrollTop=0; if (onMount) onMount();
   if (!history.state||!history.state.sheet) history.pushState({sheet:1},"");
 }
-function closeSheet(fromPop){ if (rec) rec.stop(); const s=$("#sheet"); if (!s.classList.contains("open")) return; s.classList.remove("open"); s.innerHTML=""; cur=null; if (!fromPop&&history.state&&history.state.sheet) history.back(); if (needReload) refreshIfNeeded(); else render(); }
+function closeSheet(fromPop){ SHEET_BACK=null; if (rec) rec.stop(); const s=$("#sheet"); if (!s.classList.contains("open")) return; s.classList.remove("open"); s.innerHTML=""; cur=null; if (!fromPop&&history.state&&history.state.sheet) history.back(); if (needReload) refreshIfNeeded(); else render(); }
 window.addEventListener("popstate",()=>{
   if ($("#pv").classList.contains("open")) { pvHidden(); return; }
   if ($("#show").classList.contains("open")) { stopShow(); return; }
   if ($("#print").classList.contains("open")) { $("#print").classList.remove("open"); refreshIfNeeded(); return; }
+  if (SHEET_BACK&&$("#sheet").classList.contains("open")){ const b=SHEET_BACK; SHEET_BACK=null; history.pushState({sheet:1},""); b(); return; }
   closeSheet(true);
 });
 
@@ -1325,7 +1329,7 @@ const ACT={
     openSheet("🗑️ Endgültig löschen",`<div class="card note"><b>„${esc(t.title)}“</b> (${fmtShort(t.start)} – ${fmtShort(t.end)}) wird überall gelöscht:<ul style="margin:8px 0 0 18px;padding:0">${(l.length?l:["keine Einträge"]).map(x=>`<li>${esc(x)}</li>`).join("")}<li>Tickets, Belege, Tagebuch-Entwürfe und Vorschläge</li>${t.share&&t.share.on?"<li>die Freunde-Seite (Link geht nicht mehr)</li>":""}</ul>
       <div class="small" style="margin-top:8px">Bleibt erhalten: Fahrzeug, Vignetten, Tankbuch, Reisepakete, Länder-Infos${SRV?" und der Fotos-Ordner am Heimserver":""}.</div></div>
       <label>Zur Sicherheit den Namen der Reise eintippen:</label><input id="pgName" placeholder="${esc(t.title)}" autocomplete="off">
-      <button class="btn big warn" style="margin-top:12px" data-act="tripPurgeGo" data-a="${a}">🗑️ Endgültig löschen – kann nicht rückgängig gemacht werden</button>`);
+      <button class="btn big warn" style="margin-top:12px" data-act="tripPurgeGo" data-a="${a}">🗑️ Endgültig löschen – kann nicht rückgängig gemacht werden</button>`, null, S.trips.some(x=>x.id===a)?()=>tripForm(a):null);
   },
   async tripPurgeGo(a){
     const t=S.trips.concat(S.korb).find(x=>x.id===a); if (!t) return;
@@ -1354,7 +1358,7 @@ const ACT={
     await DB.del("trips",a); localStorage.removeItem("rt_seq_"+a); localStorage.removeItem("rt_srvtrip_"+a); await loadTrips(); await loadTrip(S.trips[0]&&S.trips[0].id); closeSheet(); render(); },
   async openTrip(a){ await loadTrip(a); S.tab="tage"; closeSheet(); render(); pullComments(); sync(); pushRefresh(); },
   openDay:a=>{ if (map) map.closePopup(); openDay(a); },
-  closeDay:()=>closeSheet(), closeSheet:()=>closeSheet(),
+  closeDay:()=>closeSheet(), closeSheet:()=>closeSheet(), sheetBack:()=>{ if (SHEET_BACK){ const b=SHEET_BACK; SHEET_BACK=null; b(); } else closeSheet(); },
   mood:a=>{ const x=ensureText(cur.d); x.mood=x.mood===a?"":a; saveText(x); document.querySelectorAll("#moods .chip").forEach(c=>c.classList.toggle("on",c.dataset.a===x.mood)); },
   hl:(a,b)=>{ cur.hl=!cur.hl; saveEntry(cur); b.classList.toggle("on",cur.hl); },
   fetchMeta:()=>{ if (cur){ cur.pl=null; cur.w=null; } fetchMeta(false); },
