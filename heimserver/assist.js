@@ -1064,7 +1064,7 @@ const istSight = (t, typ) => t.name && (/^(attraction|museum|viewpoint|gallery|z
 const istMarkt = t => t.shop === "supermarket" && t.name;
 const istWerk = t => /^(car_repair|truck_repair)$/.test(t.shop || "") || t.craft === "car_repair";
 // öffentliche Parkplätze (für „Parkplatz beim Ziel“) – private, Kunden- und Anrainerparkplätze, Garagenboxen nicht
-const istPark = t => t.amenity === "parking" && !/^(private|customers|no|delivery|permit|employees|residents|permissive_customers)$/.test(t.access || "") && !/^(garage_boxes|carports|sheds|garages)$/.test(t.parking || "");
+const istPark = t => t.amenity === "parking" && !/^(private|no|delivery|permit|employees|residents)$/.test(t.access || "") && !/^(garage_boxes|carports|sheds|garages)$/.test(t.parking || "");
 // Region ausschneiden, filtern und als Elemente (wie von Overpass) zurückgeben
 async function osmLokal(id, b, step) {
   let poly, pruef;
@@ -1117,6 +1117,21 @@ async function osmLokal(id, b, step) {
 }
 
 // nur die Wikipedia-Texte eines fertigen Pakets nachholen (ohne OpenStreetMap)
+// Parkplätze kompakt: [lat, lon, Art (s offen / m Parkhaus / u Tiefgarage / r Straßenrand), Höhe m oder 0, Wohnmobil (1 ja, 0 nein, -1 unbekannt), Gebühr (1 ja, 0 nein, -1 unbekannt), Plätze, Name, nur für Kunden/Besucher (1)]
+function parkListe(park) {
+  return park.map(e => { const t = e.tags || {}, q = elPos(e); if (!q) return null; const pk = t.parking || "";
+    const art = /^(multi-storey|rooftop)$/.test(pk) ? "m" : pk === "underground" ? "u" : /^(street_side|lane|on_kerb|half_on_kerb)$/.test(pk) ? "r" : "s";
+    const mh = parseMeter(t.maxheight) || 0, wm = /^(yes|designated)$/.test(t.motorhome || t.caravan || "") ? 1 : t.motorhome === "no" ? 0 : -1, fee = t.fee === "yes" ? 1 : t.fee === "no" ? 0 : -1;
+    return [+q.lat.toFixed(5), +q.lon.toFixed(5), art, mh, wm, fee, Math.min(+t.capacity || 0, 9999), (t.name || "").slice(0, 60), /customers/.test(t.access || "") ? 1 : 0]; }).filter(Boolean);
+}
+// nur die Parkplätze eines Pakets neu holen (aus der gespeicherten Kartendatei, ohne Wikipedia – ein paar Minuten)
+async function paketPark(id) {
+  const d = readJsonFile(paketFile(id), null), m = readJsonFile(paketMeta(id), {}); if (!d || !m.job) throw new Error("Paket nicht gefunden");
+  const step = t => paketSet(id, { phase: t });
+  const lokal = await osmLokal(id, m.job, step);
+  d.park = parkListe(lokal.park || []); d.parkAt = Date.now(); writeJson(paketFile(id), d);
+  paketSet(id, { status: "fertig", phase: "", parkAt: d.parkAt, size: fs.statSync(paketFile(id)).size, counts: { ...(m.counts || {}), park: d.park.length } });
+}
 async function paketTexte(id) {
   const d = readJsonFile(paketFile(id), null); if (!d) throw new Error("Paket nicht gefunden");
   const step = t => paketSet(id, { phase: t });
@@ -1166,11 +1181,7 @@ node${sel}["place"~"^(town|village)$"]["name"]["wikidata"];
   const markts = markt.map(e => { const t = e.tags || {}, p = pt(e); return p && { n: t.name, m: t.brand || undefined, oh: t.opening_hours || undefined, ...p }; }).filter(Boolean);
   const werks = werk.map(e => { const t = e.tags || {}, p = pt(e); if (!p) return null; const text = [t.name, t.brand, t.operator, Object.keys(t).filter(k => /^service:vehicle:/.test(k) && t[k] === "yes").join(" ")].join(" ");
     return { n: t.name || "Werkstatt ohne Namen", oh: t.opening_hours || undefined, tel: t.phone || t["contact:phone"] || undefined, w: webOf(t) || undefined, ford: /ford|transit/i.test(text) || undefined, lkw: (t.shop === "truck_repair" || /truck|lkw|transporter|van/i.test(text)) || undefined, ...p }; }).filter(Boolean);
-  // Parkplätze kompakt: [lat, lon, Art (s offen / m Parkhaus / u Tiefgarage / r Straßenrand), Höhe m oder 0, Wohnmobil (1 ja, 0 nein, -1 unbekannt), Gebühr (1 ja, 0 nein, -1 unbekannt), Plätze, Name]
-  const parks = park.map(e => { const t = e.tags || {}, p = pt(e); if (!p) return null; const pk = t.parking || "";
-    const art = /^(multi-storey|rooftop)$/.test(pk) ? "m" : pk === "underground" ? "u" : /^(street_side|lane|on_kerb|half_on_kerb)$/.test(pk) ? "r" : "s";
-    const mh = parseMeter(t.maxheight) || 0, wm = /^(yes|designated)$/.test(t.motorhome || t.caravan || "") ? 1 : t.motorhome === "no" ? 0 : -1, fee = t.fee === "yes" ? 1 : t.fee === "no" ? 0 : -1;
-    return [p.la, p.lo, art, mh, wm, fee, Math.min(+t.capacity || 0, 9999), (t.name || "").slice(0, 60)]; }).filter(Boolean);
+  const parks = parkListe(park);
   const la = items.map(x => x.la).concat(markts.map(x => x.la)), lo = items.map(x => x.lo).concat(markts.map(x => x.lo));
   const data = { id, name: b.name, at: Date.now(), abruf: ymd(), bbox: la.length ? [Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)] : null, quelle: `OpenStreetMap-Mitwirkende (ODbL) – ${osmQuelle}, Wikipedia (CC BY-SA), Wikidata`, items, markt: markts, werk: werks, park: parks };
   writeJson(paketFile(id), data);
@@ -1291,6 +1302,13 @@ async function handle(req, res, url, p, h) {
     if (p[0] === "land" && M === "GET") { const la = +q.get("lat"), lo = +q.get("lon"); if (!isFinite(la) || !isFinite(lo)) return h.json(res, 400, { error: "lat/lon fehlt" }); try { return h.json(res, 200, await nominatimCC(la.toFixed(3), lo.toFixed(3))); } catch (e) { return h.json(res, 200, { cc: "", name: "" }); } }
     if (p[0] === "paket") {
       const id = q.get("id") || "";
+      if (M === "POST" && q.get("nur") === "park") { // nur Parkplätze neu holen
+        if (!/^[a-z0-9]{6,20}$/.test(id) || !fs.existsSync(paketFile(id))) return h.json(res, 404, { error: "Paket nicht gefunden" });
+        if (paketList().some(m => m.status === "laeuft")) return h.json(res, 409, { error: "Es wird gerade schon ein Reisepaket gebaut – bitte warten." });
+        paketSet(id, { status: "laeuft", phase: "Parkplätze werden neu geholt …" });
+        paketPark(id).catch(e => { log("Reisepaket Parkplätze", e.message); paketSet(id, { status: "fertig", phase: "Parkplätze neu holen fehlgeschlagen: " + e.message }); });
+        return h.json(res, 200, { id });
+      }
       if (M === "POST" && q.get("nur") === "texte") { // nur Wikipedia-Texte nachholen
         if (!/^[a-z0-9]{6,20}$/.test(id) || !fs.existsSync(paketFile(id))) return h.json(res, 404, { error: "Paket nicht gefunden" });
         if (paketList().some(m => m.status === "laeuft")) return h.json(res, 409, { error: "Es wird gerade schon ein Reisepaket gebaut – bitte warten." });

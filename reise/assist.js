@@ -771,20 +771,21 @@ const ASSIST = (() => {
   async function parksNah(lat, lon, R = 1000) {
     const out = [], c = { lat: +lat, lon: +lon };
     for (const p of await paketeHandy()) { if (!p.park || (p.bbox && !inBox(c, p.bbox, 0.05))) continue;
-      for (const a of p.park) { const m = dist(c, { lat: a[0], lon: a[1] }); if (m <= R) out.push({ la: a[0], lo: a[1], art: a[2], mh: a[3], wm: a[4], fee: a[5], cap: a[6], n: a[7], m: Math.round(m) }); } }
+      for (const a of p.park) { const m = dist(c, { lat: a[0], lon: a[1] }); if (m <= R) out.push({ la: a[0], lo: a[1], art: a[2], mh: a[3], wm: a[4], fee: a[5], cap: a[6], n: a[7], ku: a[8] === 1 ? 1 : 0, m: Math.round(m) }); } }
     for (const x of out) x.ok = parkOk(x);
     return out.sort((a, b) => a.m - b.m);
   }
-  const parkScore = x => x.m + (x.art === "r" ? 150 : 0) - (x.wm === 1 ? 200 : 0) - (x.cap >= 20 ? 60 : 0) + (x.ok === "wohl" ? 40 : 0);
-  const parkBest = l => l.filter(x => x.ok !== "nein" && x.m <= 800).sort((a, b) => parkScore(a) - parkScore(b))[0] || null;
-  const parkKurz = x => ({ la: x.la, lo: x.lo, n: x.n, art: x.art, mh: x.mh, wm: x.wm, fee: x.fee, cap: x.cap, m: x.m, ok: x.ok });
+  // Besucher-/Kundenparkplätze gehören meist zum Ziel daneben: bis 400 m bevorzugt, weiter weg nicht automatisch
+  const parkScore = x => x.m + (x.art === "r" ? 150 : 0) - (x.wm === 1 ? 200 : 0) - (x.cap >= 20 ? 60 : 0) + (x.ok === "wohl" ? 40 : 0) - (x.ku ? 150 : 0);
+  const parkBest = l => l.filter(x => x.ok !== "nein" && x.m <= 800 && !(x.ku && x.m > 400)).sort((a, b) => parkScore(a) - parkScore(b))[0] || null;
+  const parkKurz = x => ({ la: x.la, lo: x.lo, n: x.n, art: x.art, mh: x.mh, wm: x.wm, fee: x.fee, cap: x.cap, m: x.m, ok: x.ok, ku: x.ku });
   // Navigationspunkt eines Stopps: der gewählte Parkplatz, sonst das Ziel selbst
   const navPt = p => p.park ? { lat: p.park.la, lon: p.park.lo, ti: p.ti } : p;
   const fussMin = p => p.park ? Math.round(p.park.m / 75) : 0; // ca. 4,5 km/h, eine Richtung
   // fehlende Parkplätze für die Stopps eines Tages automatisch vorschlagen (nur wenn ein Reisepaket da ist)
   async function parkAuto(d) {
-    const pk = (await paketeHandy()).filter(x => x.park && x.park.length), dabei = p => pk.filter(x => !x.bbox || inBox({ lat: p.lat, lon: p.lon }, x.bbox, 0.02)).map(x => x.id + "@" + x.abruf).join(",");
-    const stops = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del && !p.parkAus && (p.park === undefined || (p.park === null && p.parkPk !== dabei(p))) && dabei(p));
+    const pk = (await paketeHandy()).filter(x => x.park && x.park.length), dabei = p => pk.filter(x => !x.bbox || inBox({ lat: p.lat, lon: p.lon }, x.bbox, 0.02)).map(x => x.id + "@" + x.abruf + "@" + (x.parkAt || 0)).join(",");
+    const stops = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del && !p.parkAus && (p.park === undefined || (p.parkPk !== "hand" && p.parkPk !== dabei(p))) && dabei(p));
     if (!stops.length) return false;
     for (const p of stops) { const b = parkBest(await parksNah(p.lat, p.lon)); p.park = b ? parkKurz(b) : null; p.parkPk = dabei(p); await put("plan", p); }
     return true;
@@ -793,7 +794,7 @@ const ASSIST = (() => {
     if (p.parkAus) return `<div class="small mut">🅿️ ohne Parkplatz – Navigation direkt zum Ziel <button class="btn sm sec" data-act="asPark" data-a="${p.id}">🅿️ Parkplatz wählen</button></div>`;
     if (p.park === undefined) return "";
     if (!p.park) return `<div class="small mut">🅿️ kein passender Parkplatz bis 800 m in OpenStreetMap <button class="btn sm sec" data-act="asPark" data-a="${p.id}">Karte ansehen</button></div>`;
-    const x = p.park; return `<div class="small">🅿️ <b>${esc(x.n || PARK_ART[x.art])}</b> · ${x.m} m (${Math.max(1, fussMin(p))} Min zu Fuß)${x.fee === 1 ? " · kostenpflichtig" : x.fee === 0 ? " · kostenlos" : ""}${x.ok === "wohl" ? ' · <span class="mut">Höhe nicht eingetragen</span>' : x.mh ? ` · bis ${num(x.mh, 2)} m ✓` : ""}${x.wm === 1 ? " · 🚐 Wohnmobile erlaubt" : ""} <button class="btn sm sec" data-act="asPark" data-a="${p.id}">Anderen wählen</button></div>`;
+    const x = p.park; return `<div class="small">🅿️ <b>${esc(x.n || PARK_ART[x.art])}</b> · ${x.m} m (${Math.max(1, fussMin(p))} Min zu Fuß)${x.ku ? " · für Besucher" : ""}${x.fee === 1 ? " · kostenpflichtig" : x.fee === 0 ? " · kostenlos" : ""}${x.ok === "wohl" ? ' · <span class="mut">Höhe nicht eingetragen</span>' : x.mh ? ` · bis ${num(x.mh, 2)} m ✓` : ""}${x.wm === 1 ? " · 🚐 Wohnmobile erlaubt" : ""} <button class="btn sm sec" data-act="asPark" data-a="${p.id}">Anderen wählen</button></div>`;
   }
   async function parkSheet(id, back) {
     const p = S.plan.find(x => x.id === id); if (!p || p.lat == null) return;
@@ -801,7 +802,7 @@ const ASSIST = (() => {
     A._pk2 = { id, l, back };
     openSheet("🅿️ Parken bei " + esc(p.ti), `<div class="small mut" style="margin-bottom:6px">Parkplätze bis 1,2 km aus OpenStreetMap. <b style="color:#2e8b57">Grün</b> = passt (Höhe eingetragen), <b style="color:#7a8a99">grau</b> = offener Parkplatz, Höhe nicht eingetragen, <b style="color:#c0392b">rot</b> = zu niedrig, Parkhaus/Tiefgarage ohne passende Höhe oder Wohnmobile verboten (dein Bus: ${h ? num(h, 2) + " m" : "Höhe unbekannt"}).</div>
       <div id="asPkMap2" style="height:50vh;border-radius:14px"></div>
-      <div class="list" style="margin-top:10px">${l.slice(0, 40).map((x, i) => `<div class="it"><b style="color:${farbe[x.ok]};font-size:20px">🅿️</b><div class="grow"><b>${esc(x.n || PARK_ART[x.art])}</b><div class="mut small">${PARK_ART[x.art]} · ${x.m} m${x.cap ? ` · ${x.cap} Plätze` : ""}${x.fee === 1 ? " · kostenpflichtig" : x.fee === 0 ? " · kostenlos" : ""}${x.mh ? ` · Höhe bis ${num(x.mh, 2)} m` : ""}${x.wm === 1 ? " · Wohnmobile erlaubt" : x.wm === 0 ? " · Wohnmobile verboten" : ""}</div></div>${x.ok !== "nein" ? `<button class="btn sm" data-act="asParkSet" data-a="${i}">Hier parken</button>` : '<span class="small asbad">passt nicht</span>'}</div>`).join("") || '<div class="mut small">Keine Parkplätze in OpenStreetMap bis 1,2 km (oder kein Reisepaket für diese Gegend am Handy).</div>'}</div>
+      <div class="list" style="margin-top:10px">${l.slice(0, 40).map((x, i) => `<div class="it"><b style="color:${farbe[x.ok]};font-size:20px">🅿️</b><div class="grow"><b>${esc(x.n || PARK_ART[x.art])}</b><div class="mut small">${PARK_ART[x.art]} · ${x.m} m${x.ku ? " · <b>für Besucher/Kunden</b>" : ""}${x.cap ? ` · ${x.cap} Plätze` : ""}${x.fee === 1 ? " · kostenpflichtig" : x.fee === 0 ? " · kostenlos" : ""}${x.mh ? ` · Höhe bis ${num(x.mh, 2)} m` : ""}${x.wm === 1 ? " · Wohnmobile erlaubt" : x.wm === 0 ? " · Wohnmobile verboten" : ""}</div></div>${x.ok !== "nein" ? `<button class="btn sm" data-act="asParkSet" data-a="${i}">Hier parken</button>` : '<span class="small asbad">passt nicht</span>'}</div>`).join("") || '<div class="mut small">Keine Parkplätze in OpenStreetMap bis 1,2 km (oder kein Reisepaket für diese Gegend am Handy).</div>'}</div>
       <button class="btn sec" style="margin-top:10px" data-act="asParkAus" data-a="${id}">Ohne Parkplatz – direkt zum Ziel navigieren</button>
       <div class="mut small" style="margin-top:6px">Quelle: OpenStreetMap. Gebühren, Höhen und Wohnmobil-Regeln nur, soweit eingetragen – vor Ort Schilder beachten.</div>`,
       () => setTimeout(() => { try { const m = L.map("asPkMap2"); L.tileLayer(TILE, { maxZoom: 19, attribution: OSM_ATTR }).addTo(m);
@@ -812,7 +813,7 @@ const ASSIST = (() => {
         if (p.park) L.circleMarker([p.park.la, p.park.lo], { radius: 14, color: "#0e7c7b", weight: 3, fill: false }).addTo(m);
         m.fitBounds(b, { padding: [30, 30], maxZoom: 17 }); } catch (e) {} }, 60), back || null);
   }
-  async function parkSet(i) { const t = A._pk2, p = t && S.plan.find(x => x.id === t.id), x = t && t.l[+i]; if (!p || !x) return; p.park = parkKurz(x); delete p.parkAus; await put("plan", p); A.arr = {}; toast(`🅿️ ${x.n || PARK_ART[x.art]} – Navigation führt jetzt dorthin`); if (t.back) t.back(); else closeSheet(); }
+  async function parkSet(i) { const t = A._pk2, p = t && S.plan.find(x => x.id === t.id), x = t && t.l[+i]; if (!p || !x) return; p.park = parkKurz(x); p.parkPk = "hand"; delete p.parkAus; await put("plan", p); A.arr = {}; toast(`🅿️ ${x.n || PARK_ART[x.art]} – Navigation führt jetzt dorthin`); if (t.back) t.back(); else closeSheet(); }
   async function parkAus(id) { const p = S.plan.find(x => x.id === id); if (!p) return; p.park = null; p.parkAus = true; await put("plan", p); A.arr = {}; const t = A._pk2; if (t && t.back) t.back(); else closeSheet(); }
 
   /* ---------- Tagesausflug: Gegend wählen ---------- */
@@ -1890,7 +1891,7 @@ const ASSIST = (() => {
     let list = []; try { list = await withProg("📦 Reisepakete", "Liste wird vom Heimserver geladen …", () => call("pakete")); } catch (e) { list = null; }
     const handy = await paketeHandy(), kb = n => n > 1048576 ? num(n / 1048576, 1) + " MB" : Math.round(n / 1024) + " KB";
     const rows = (list || handy.map(p => ({ id: p.id, name: p.name, status: "fertig", abruf: p.abruf, counts: { sights: p.items.length, markt: p.markt.length, werk: p.werk.length } }))).map(m => {
-      const h = handy.find(p => p.id === m.id), aktuell = h && m.abruf && h.abruf === m.abruf;
+      const h = handy.find(p => p.id === m.id), aktuell = h && m.abruf && h.abruf === m.abruf && (m.parkAt || 0) === (h.parkAt || 0);
       return `<div class="card"><div class="row"><b class="grow">📦 ${esc(m.name)}</b>${m.status === "laeuft" ? '<span class="akat">⏳ wird gebaut</span>' : m.status === "geplant" ? '<span class="akat">🌙 heute Nacht</span>' : m.status === "fehler" ? '<span class="akat">⚠️ Fehler</span>' : h ? `<span class="akat">✓ am Handy</span>` : ""}</div>
         ${m.status === "laeuft" ? `<div class="small" data-pkph="${m.id}">⏳ ${esc(m.phase || "")}</div><div class="mut small">Aktualisiert sich von selbst alle 5 Sekunden. Läuft am Heimserver weiter, auch wenn du die App schließt.</div>`
         : m.status === "geplant" ? `<div class="small">${esc(m.phase || "")} – du musst nichts tun, morgen hier „Aufs Handy laden“.</div>`
