@@ -875,15 +875,20 @@ const ASSIST = (() => {
       box.innerHTML = l.map((x, i) => `<div class="it"><div class="grow"><b>${esc(x.name || x.display_name.split(",")[0])}</b><div class="mut small">${esc(x.display_name)}</div></div><button class="btn sm" data-act="asStGo" data-a="${i}">🗺️ Stöbern</button></div>`).join("") || '<div class="mut small">Nichts gefunden.</div>'; }
     catch (e) { box.innerHTML = '<div class="mut small">Suche braucht Netz.</div>'; }
   }
+  // Filter „nur mit Wikipedia“ / „nur mit Webseite“ (Supermärkte bleiben immer sichtbar)
+  const qF = () => Object.assign({ wp: false, w: false }, LS.get("rt_as_qf", {}));
+  const qOk = (c, q) => c.k === "markt" || ((!q.wp || c.wp) && (!q.w || c.w));
+  const qChips = q => `<button class="chip ${q.wp ? "on" : ""}" data-act="asQF" data-a="wp">📖 nur mit Wikipedia</button><button class="chip ${q.w ? "on" : ""}" data-act="asQF" data-a="w">🔗 nur mit Webseite</button>`;
   async function stoebern(c) {
     A._st = Object.assign(A._st || { km: 20, filt: "" }, { c });
     const pk = await paketeHandy(), t = A._st, M = t.km * 1000, out = [];
     for (const p of pk) { if (p.bbox && !inBox(c, p.bbox, t.km / 80 + 0.1)) continue; for (const x of p.items) { const m = dist(c, { lat: x.la, lon: x.lo }); if (m <= M) out.push({ ...x, km: m / 1000 }); } }
-    t.cands = out.sort((a, b) => a.km - b.km); t.pakete = pk.filter(p => !p.bbox || inBox(c, p.bbox, 0.3)).map(p => p.name);
+    const q = qF(); t.cands = out.filter(x => qOk(x, q)).sort((a, b) => a.km - b.km); t.pakete = pk.filter(p => !p.bbox || inBox(c, p.bbox, 0.3)).map(p => p.name);
     const gem = new Set(LS.get("rt_as_ideen", []).map(x => x.aid).filter(Boolean)), kats = [...new Set(t.cands.map(x => x.k))];
     const zeig = t.cands.filter(x => !t.filt || x.k === t.filt).slice(0, 700);
     openSheet("🗺️ Stöbern: " + esc(c.name), `<div class="chips"><span class="mut small" style="align-self:center">Umkreis:</span>${[5, 10, 20, 30, 50].map(k => `<button class="chip ${t.km === k ? "on" : ""}" data-act="asStKm" data-a="${k}">${k} km</button>`).join("")}</div>
       <div class="chips" style="margin-top:4px"><button class="chip ${t.filt ? "" : "on"}" data-act="asStF" data-a="">Alle (${t.cands.length})</button>${kats.map(k => `<button class="chip ${t.filt === k ? "on" : ""}" data-act="asStF" data-a="${k}">${KAT[k] ? KAT[k][0] + " " + KAT[k][1] : k} (${t.cands.filter(x => x.k === k).length})</button>`).join("")}</div>
+      <div class="chips" style="margin-top:4px">${qChips(q)}</div>
       <div id="asStMap" style="height:60vh;border-radius:14px;margin:8px 0"></div>
       <div class="small mut">${!t.pakete.length ? "⚠️ Für diese Gegend ist kein Reisepaket am Handy – Mehr → Reiseassistent → Reisepakete." : `${num(t.cands.length)} Ziele bis ${t.km} km aus „${esc(t.pakete.join(", "))}“${zeig.length < t.cands.filter(x => !t.filt || x.k === t.filt).length ? ` – die nächsten ${zeig.length} sind auf der Karte, Filter oder kleineren Umkreis wählen` : ""}. Grün umrandet = schon gemerkt.`}</div>`,
       () => setTimeout(() => { try {
@@ -1968,7 +1973,7 @@ const ASSIST = (() => {
     A._tp = { d, start, ziel, heim: aus ? heim : null, r, cum, km: LS.get("rt_as_korridor", 10), filt: LS.get("rt_as_tpfilt", ""), cands: null };
     await tpKandidaten();
     openSheet((aus ? "🚗 Ausflug planen · " : "🗺️ Tag planen · ") + fmtShort(d), `<div class="small" style="margin-bottom:6px">${aus ? `<b>${esc(start.name)}</b> → <b>${esc(ziel.name)}</b> <button class="btn sm sec" data-act="asGegend" data-a="${d}">✏️ Gegend ändern</button> → <b>🏠 zurück</b> · Hinfahrt ` : rund ? `🏕️ Ausflug ab <b>${esc(ziel.name)}</b> und zurück · Ziele im Umkreis` : `🏕️ <b>${esc(start.name)}</b> → 🏁 <b>${esc(ziel.name)}</b> · `}${rund ? "" : `${num(r.km, 1)} km · ${fmtMin(r.min)} Fahrt${pausen(r.min) ? ` + ${pausen(r.min)} Min Pausen` : ""}`}${r.massenFehler ? ' · <b class="asbad">⚠️ mit deinen Maßen keine Route – Engstelle?</b>' : r.massen ? ' · <span class="asok">mit deinen Maßen</span>' : ""}</div>
-      <div class="chips" id="asTpKm"></div><div class="chips" id="asTpF" style="margin-top:4px"></div>
+      <div class="chips" id="asTpKm"></div><div class="chips" id="asTpF" style="margin-top:4px"></div><div class="chips" id="asTpQ" style="margin-top:4px"></div>
       <div id="asTpMap" style="height:56vh;border-radius:14px;margin:8px 0"></div>
       <div id="asTpInfo" class="small mut"></div>
       <div class="card" style="margin-top:10px"><h3 style="font-size:16px">Stopps für ${fmtShort(d)}</h3><div id="asTpL"></div><div id="asTpArr" class="small"></div>
@@ -1991,9 +1996,10 @@ const ASSIST = (() => {
     parkAuto(t.d).then(ch => { if (ch && A._tp === t) { A.arr = {}; tpDraw(false); } }).catch(() => {});
     const stops = S.plan.filter(p => p.k === "ort" && p.d === t.d && !p.del && p.lat != null).sort(ordCmp), inTag = new Set(stops.map(p => p.aid));
     $("#asTpKm").innerHTML = `<span class="mut small" style="align-self:center">Umkreis:</span>` + [5, 10, 20, 30].map(k => `<button class="chip ${t.km === k ? "on" : ""}" data-act="asTpKm" data-a="${k}">${k} km</button>`).join("");
-    const kats = [...new Set(t.cands.map(c => c.k))];
-    $("#asTpF").innerHTML = `<button class="chip ${t.filt ? "" : "on"}" data-act="asTpF" data-a="">Alle (${t.cands.length})</button>` + kats.map(k => `<button class="chip ${t.filt === k ? "on" : ""}" data-act="asTpF" data-a="${k}">${TP_IC[k]} ${k === "markt" ? "Supermarkt" : KAT[k][1]} (${t.cands.filter(c => c.k === k).length})</button>`).join("");
-    $("#asTpInfo").innerHTML = !t.pakete.length ? '⚠️ Für diese Strecke ist kein Reisepaket am Handy – Mehr → Reiseassistent → Reisepakete. (Route und Stopps gehen trotzdem.)' : `${t.cands.length} Ziele bis ${t.km} km neben der Route (Supermärkte bis 3 km) aus „${esc(t.pakete.join(", "))}“. Punkt antippen → Infos und „➕ Zum Tag“.`;
+    const q = qF(), cs = t.cands.filter(c => qOk(c, q)), kats = [...new Set(cs.map(c => c.k))];
+    $("#asTpF").innerHTML = `<button class="chip ${t.filt ? "" : "on"}" data-act="asTpF" data-a="">Alle (${cs.length})</button>` + kats.map(k => `<button class="chip ${t.filt === k ? "on" : ""}" data-act="asTpF" data-a="${k}">${TP_IC[k]} ${k === "markt" ? "Supermarkt" : KAT[k][1]} (${cs.filter(c => c.k === k).length})</button>`).join("");
+    $("#asTpQ").innerHTML = qChips(q);
+    $("#asTpInfo").innerHTML = !t.pakete.length ? '⚠️ Für diese Strecke ist kein Reisepaket am Handy – Mehr → Reiseassistent → Reisepakete. (Route und Stopps gehen trotzdem.)' : `${cs.length} Ziele${q.wp || q.w ? ` mit ${[q.wp && "Wikipedia", q.w && "Webseite"].filter(Boolean).join(" und ")}` : ""} bis ${t.km} km neben der Route (Supermärkte bis 3 km) aus „${esc(t.pakete.join(", "))}“. Punkt antippen → Infos und „➕ Zum Tag“.`;
     // Karte
     if (neu || !t.map) {
       if (t.map) t.map.remove();
@@ -2009,7 +2015,7 @@ const ASSIST = (() => {
     mk(t.start.lat, t.start.lon, t.heim ? "🏠" : "🏕️").addTo(t.layer).bindPopup(`<b>Start:</b> ${esc(t.start.name)}`);
     mk(t.ziel.lat, t.ziel.lon, t.heim ? "📍" : "🏁").addTo(t.layer).bindPopup(t.heim ? `<b>Gegend:</b> ${esc(t.ziel.name)}<br><span class="small">Ziele rundherum und entlang der Hinfahrt</span>` : `<b>Ziel:</b> ${esc(t.ziel.name)}`);
     if (t.heim && (t.heim.lat !== t.start.lat || t.heim.lon !== t.start.lon)) mk(t.heim.lat, t.heim.lon, "🏠").addTo(t.layer).bindPopup("<b>Zuhause</b>");
-    for (const c of t.cands) {
+    for (const c of cs) {
       if (t.filt && c.k !== t.filt) continue; if (inTag.has(c.i)) continue;
       const web = c.w ? `<a href="${esc(c.w)}" target="_blank" rel="noopener">🔗 Webseite</a> · ` : "", wp = c.wp ? (() => { const [l, ...x] = c.wp.split(":"); const u = `https://${l}.wikipedia.org/wiki/${encodeURIComponent(x.join(":").replace(/ /g, "_"))}`; return `<a href="${esc(l === "de" ? u : tr(u))}" target="_blank" rel="noopener">📖 Wikipedia</a> · `; })() : "";
       mk(c.la, c.lo, TP_IC[c.k] || "📍").addTo(t.layer).bindPopup(`<b>${esc(c.n)}</b><div class="small">${c.k === "markt" ? "Supermarkt" : esc(KAT[c.k] ? KAT[c.k][1] : "")} · ${num(c.km, 1)} km neben der Route</div>${c.tx ? `<div class="small" style="margin-top:4px">${esc(c.tx.length > 180 ? c.tx.slice(0, 177) + " …" : c.tx)}</div>` : ""}${c.oh ? `<div class="small">🕐 ${esc(c.oh)}</div>` : ""}<div class="small" style="margin-top:6px">${web}${wp}<a href="${gmaps(c.la, c.lo)}" target="_blank" rel="noopener">🗺️ Google Maps</a></div><div style="margin-top:8px"><button class="btn sm" data-act="asTpAdd" data-a="${esc(c.i)}">➕ Zum Tag</button> ${c.k !== "markt" ? `<button class="btn sm sec" data-act="asIdeeAdd" data-a="${esc(c.i)}">💡 Idee</button>` : ""}</div>`, { maxWidth: 270 });
@@ -2175,6 +2181,7 @@ const ASSIST = (() => {
     asIdNeu: async a => { const x = a[0] === "p" ? (A._idR || [])[+a.slice(1)] : (A._idW || [])[+a.slice(1)]; if (x) { await ideeAdd(x); ideenSheet(true); } },
     asIdeeAdd: a => { const c = A._tp && A._tp.cands.find(x => x.i === a); if (c) ideeAdd({ n: c.n, la: c.la, lo: c.lo, k: c.k, tx: c.tx, w: c.w, wp: c.wp, aid: c.i }); }, asTpDel: a => tpDel(a),
     async asTpKm(a) { A._tp.km = +a; LS.set("rt_as_korridor", +a); await tpKandidaten(); if (A._tp.map) A._tp.map.closePopup(); tpDraw(false); },
+    asQF: a => { const q = qF(); q[a] = !q[a]; LS.set("rt_as_qf", q); if (A._tp && $("#asTpMap")) tpDraw(false); else if (A._st && $("#asStMap")) stoebern(A._st.c); },
     asTpF: a => { A._tp.filt = a || ""; LS.set("rt_as_tpfilt", A._tp.filt); tpDraw(false); },
     asGoCard: a => { const el = document.getElementById("asC_" + a); if (!el) return; el.scrollIntoView({ behavior: "smooth", block: "start" }); el.style.outline = "3px solid var(--acc)"; setTimeout(() => { el.style.outline = ""; }, 2500); },
     async asPkTexte(a) { try { await call("paket?id=" + a + "&nur=texte", {}); toast("📝 Wikipedia-Texte werden am Heimserver nachgeholt – dauert ein paar Minuten, danach nochmal „Aufs Handy laden“.", 7000); paketSheet(); } catch (e) { toast(e.message, 6000); } }, asPkFind: () => paketFind(), asPkKarte: () => paketKarteSheet(), asPaketLaden: a => paketLaden(a), asPaketVor: () => paketVorschlaege(),
