@@ -1607,7 +1607,7 @@ const ASSIST = (() => {
     const rows = (list || handy.map(p => ({ id: p.id, name: p.name, status: "fertig", abruf: p.abruf, counts: { sights: p.items.length, markt: p.markt.length, werk: p.werk.length } }))).map(m => {
       const h = handy.find(p => p.id === m.id), aktuell = h && m.abruf && h.abruf === m.abruf;
       return `<div class="card"><div class="row"><b class="grow">📦 ${esc(m.name)}</b>${m.status === "laeuft" ? '<span class="akat">⏳ wird gebaut</span>' : m.status === "geplant" ? '<span class="akat">🌙 heute Nacht</span>' : m.status === "fehler" ? '<span class="akat">⚠️ Fehler</span>' : h ? `<span class="akat">✓ am Handy</span>` : ""}</div>
-        ${m.status === "laeuft" ? `<div class="small">${esc(m.phase || "")}</div><div class="mut small">Läuft am Heimserver weiter, auch wenn du die App schließt.</div><button class="btn sm sec" style="margin-top:6px" data-act="asPaket">🔄 Stand ansehen</button>`
+        ${m.status === "laeuft" ? `<div class="small" data-pkph="${m.id}">⏳ ${esc(m.phase || "")}</div><div class="mut small">Aktualisiert sich von selbst alle 5 Sekunden. Läuft am Heimserver weiter, auch wenn du die App schließt.</div>`
         : m.status === "geplant" ? `<div class="small">${esc(m.phase || "")} – du musst nichts tun, morgen hier „Aufs Handy laden“.</div>`
         : m.status === "fehler" ? `<div class="small aswarn">${esc(m.phase || "")}</div>`
         : `<div class="small">${num(m.counts.sights)} Sehenswürdigkeiten${m.counts.texte != null ? ` (${num(m.counts.texte)} mit Wikipedia-Text)` : ""} · ${num(m.counts.markt)} Supermärkte · ${num(m.counts.werk)} Werkstätten${m.size ? " · " + kb(m.size) : ""}</div><div class="mut small">Stand ${fmtDate(m.abruf)}${h && !aktuell ? " · am Handy ist ein älterer Stand" : ""}</div>${m.fehlt && m.fehlt.length ? `<div class="small aswarn">${esc(m.phase)}</div>` : ""}`}
@@ -1621,6 +1621,15 @@ const ASSIST = (() => {
         <div class="row" style="align-items:center;margin-top:8px"><label class="ck grow" style="margin:0"><input type="checkbox" class="check" id="asPkNacht" checked> 🌙 Nachts holen um</label><input type="time" id="asPkZeit" value="${esc(LS.get("rt_as_pkzeit", "02:30"))}" style="width:120px;min-height:46px"></div>
         <div class="mut small">Nachts ist OpenStreetMap weniger ausgelastet (empfohlen). Ist die Uhrzeit heute schon vorbei, startet es morgen um diese Zeit.</div><div id="asPkR" class="list"></div></div>` : ""}
       <div class="mut small">Daten: © OpenStreetMap-Mitwirkende (ODbL), Wikipedia (CC BY-SA), Wikidata.</div>`);
+    // läuft ein Paket: Stand alle 5 s still nachladen (ohne Ladefenster); ist es fertig, Liste einmal neu aufbauen
+    clearInterval(A._pkPoll);
+    if (list && list.some(m => m.status === "laeuft")) A._pkPoll = setInterval(async () => {
+      const els = document.querySelectorAll("[data-pkph]"); if (!els.length) { clearInterval(A._pkPoll); return; }
+      try { const l = await call("pakete");
+        for (const el of els) { const m = l.find(x => x.id === el.dataset.pkph); if (!m) continue;
+          if (m.status !== "laeuft") { clearInterval(A._pkPoll); paketSheet(); return; }
+          el.textContent = "⏳ " + (m.phase || ""); } } catch (e) {}
+    }, 5000);
   }
   // Übersichtskarte aller Pakete: Umriss eingefärbt nach Alter + Liste mit Datum + Kartendateien am Heimserver
   async function paketKarteSheet() {
