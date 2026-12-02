@@ -956,11 +956,26 @@ async function geofabrikWahl(pruef, anteil = 1) {
 }
 async function geofabrikLaden(wahl, step, neu) {
   const f = path.join(OSM_DIR, wahl.id.replace(/[^a-z0-9-]/gi, "_") + ".osm.pbf");
-  try { if (!neu && Date.now() - fs.statSync(f).mtimeMs < 7 * 864e5) return f; } catch (e) {}
-  const r = await fetch(wahl.url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(60 * 60e3) }); if (!r.ok) throw new Error("Geofabrik-Download " + r.status);
-  const total = +r.headers.get("content-length") || 0, tmp = f + ".tmp", out = fs.createWriteStream(tmp); let n = 0, last = 0;
-  for await (const chunk of r.body) { n += chunk.length; if (!out.write(chunk)) await new Promise(res => out.once("drain", res)); if (Date.now() - last > 3000) { last = Date.now(); step(`Kartendaten „${wahl.name}“ werden geladen: ${Math.round(n / 1048576)}${total ? " von " + Math.round(total / 1048576) : ""} MB …`); } }
-  await new Promise((res, rej) => out.end(e => e ? rej(e) : res())); fs.renameSync(tmp, f); return f;
+  let alt = false; try { const age = Date.now() - fs.statSync(f).mtimeMs; if (!neu && age < 7 * 864e5) return f; alt = true; } catch (e) {}
+  // Download mit Fortsetzen: bricht die Verbindung ab, geht es nach kurzer Pause an derselben Stelle weiter (bis zu 8 Versuche)
+  const tmp = f + ".tmp"; let total = 0, last = 0, fehler = null;
+  for (let v = 1; v <= 8; v++) {
+    let n = 0; try { n = fs.statSync(tmp).size; } catch (e) {}
+    try {
+      const r = await fetch(wahl.url, { headers: { "User-Agent": UA, ...(n ? { Range: `bytes=${n}-` } : {}) }, signal: AbortSignal.timeout(90 * 60e3) });
+      if (r.status === 416) break; // schon vollständig
+      if (!r.ok) throw new Error("Geofabrik-Download " + r.status);
+      if (n && r.status !== 206) n = 0; // Server kann nicht fortsetzen → von vorne
+      total = n + (+r.headers.get("content-length") || 0);
+      const out = fs.createWriteStream(tmp, { flags: n ? "a" : "w" });
+      try { for await (const chunk of r.body) { n += chunk.length; if (!out.write(chunk)) await new Promise(res => out.once("drain", res)); if (Date.now() - last > 3000) { last = Date.now(); step(`Kartendaten „${wahl.name}“ werden geladen: ${Math.round(n / 1048576)}${total ? " von " + Math.round(total / 1048576) : ""} MB${v > 1 ? ` (Versuch ${v})` : ""} …`); } } }
+      finally { await new Promise(res => out.end(res)); }
+      if (!total || n >= total) { fehler = null; break; }
+      throw new Error("unvollständig");
+    } catch (e) { fehler = e; log("Geofabrik-Download", wahl.name, "Versuch " + v, e.message); step(`Verbindung zu Geofabrik unterbrochen – geht in 1 Minute weiter (Versuch ${v + 1}) …`); await new Promise(res => setTimeout(res, 60e3)); }
+  }
+  if (fehler) { if (alt) { step(`Neue Kartendatei ging nicht – nehme die vorhandene vom ${new Date(fs.statSync(f).mtimeMs).toLocaleDateString("de-AT")}`); return f; } throw fehler; }
+  fs.renameSync(tmp, f); return f;
 }
 /* Engstellen (Höhe/Breite/Gewicht, Ausweichstellen, einspurig) aus einer schon geladenen Geofabrik-Datei statt Overpass.
    Pro Datei wird einmal eine kleine Liste gebaut (osm/<datei>.grenzen.json), danach ist die Prüfung sofort fertig. */
