@@ -86,6 +86,16 @@ label.ck{display:flex;gap:10px;align-items:center;color:var(--ink);font-size:15p
 .seg button{flex:1;border:0;background:none;padding:6px 2px;border-radius:10px;font:600 12px/1.25 system-ui;color:var(--mut);white-space:normal;min-width:0;overflow-wrap:normal}
 .seg button.cc{hyphens:manual;font-size:11px}
 .seg button i{display:block;font-style:normal;font-size:18px}
+.rcsum{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px}
+.rc{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:10px;margin-bottom:6px}
+.rcnav{display:flex;gap:6px;align-items:center;margin-bottom:6px}.rcnav select{flex:1;width:auto;padding:6px 8px}.rcnav .btn{min-width:44px;font-size:20px;padding:4px 10px}
+.rcms{display:flex;gap:18px}.rcm{flex:1;min-width:0}.rch{text-align:center;font-weight:600;margin:4px 0 6px;text-transform:capitalize}
+.rcg{display:grid;grid-template-columns:repeat(7,1fr);row-gap:4px;text-align:center}.rcg b{font:600 12px system-ui;color:var(--mut);padding:4px 0}
+.rcg button{border:0;background:none;height:40px;font:15px system-ui;color:var(--ink);cursor:pointer;padding:0;border-radius:0}
+.rcg button.we{color:var(--acc2)}.rcg button.t{font-weight:700;text-decoration:underline}
+.rcg button.in{background:#d7ecea}
+.rcg button.s,.rcg button.e{background:var(--acc);color:#fff;font-weight:700}
+.rcg button.s{border-radius:20px 0 0 20px}.rcg button.e{border-radius:0 20px 20px 0}.rcg button.s.e{border-radius:20px}
 .seg button.on{background:#fff;color:var(--ink)}
 .pmark img{width:42px;height:42px;object-fit:cover;border:2px solid #fff;border-radius:8px;box-shadow:0 1px 5px #0007;background:#eee7db}
 .emark{background:var(--acc2);color:#fff;border:2px solid #fff;border-radius:50%;display:grid!important;place-items:center;font:700 12px system-ui;box-shadow:0 1px 4px #0006}
@@ -926,7 +936,10 @@ function tripForm(id){
   openSheet(t?"Reise bearbeiten":"Neue Reise",`
    <label class="ck"><input type="checkbox" class="check" id="tAus" ${t&&t.typ==="ausflug"?"checked":""}> 🚗 Tagesausflug (ein Tag, Start und Ende zu Hause)</label>
    <label>Name</label><input id="tTi" value="${esc(t?t.title:"")}" placeholder="z. B. Reise an die Mosel 2027 – oder Ausflug Wachau">
-   <div class="row"><div class="grow"><label id="tAL">${t&&t.typ==="ausflug"?"Datum":"Von"}</label><input type="date" id="tA" value="${t?t.start:d}"></div><div class="grow" id="tBW" ${t&&t.typ==="ausflug"?'style="display:none"':""}><label>Bis</label><input type="date" id="tB" value="${t?t.end:ymd(Date.now()+13*864e5)}"></div></div>
+   <label id="tAL">${t&&t.typ==="ausflug"?"Datum":"Reisezeitraum"}</label>
+   <input type="hidden" id="tA" value="${t?t.start:d}"><input type="hidden" id="tB" value="${t?t.end:ymd(Date.now()+13*864e5)}">
+   <div id="tSum" class="rcsum"></div>
+   <div id="tCal" class="rc"></div>
    <div class="mut small">Geplant werden kann nur an diesen Tagen. Fahrt ihr früher los oder später heim, einfach hier ändern – Einträge bleiben auf ihrem Tag.</div>
    <label>Budget in € (optional)</label><input type="number" inputmode="decimal" id="tBud" value="${t&&t.budget||""}">
    <label class="ck"><input type="checkbox" class="check" id="tProbe" ${t&&t.probe?"checked":""}> 🧪 Probe-Reise (zum Ausprobieren, kann jederzeit geleert werden)</label>
@@ -937,7 +950,41 @@ function tripForm(id){
      <div class="card" style="margin-top:12px"><h3 style="font-size:16px">Reise absagen oder löschen</h3>
      <button class="btn sec" data-act="tripAbsagen" data-a="${id}">🚫 Reise absagen</button><div class="mut small" style="margin:4px 0 12px">Kommt in den Papierkorb (unter Mehr → Reisen) und kann 30 Tage lang mit einem Klick zurückgeholt werden. Danach wird sie endgültig gelöscht.</div>
      <button class="btn warn" data-act="tripPurgeAsk" data-a="${id}">🗑️ Endgültig löschen …</button><div class="mut small" style="margin-top:4px">Sofort und überall: dieses Handy, Heimserver, das Handy der anderen und die Freunde-Seite.</div></div>
-     <button class="btn sm sec" style="margin-top:16px" data-act="tripDel" data-a="${id}">Nur von diesem Handy entfernen (bleibt am Heimserver, später wieder holbar)</button>`:""}`, ()=>{ const c=$("#tAus"); if (c) c.onchange=()=>{ $("#tBW").style.display=c.checked?"none":""; $("#tAL").textContent=c.checked?"Datum":"Von"; }; });
+     <button class="btn sm sec" style="margin-top:16px" data-act="tripDel" data-a="${id}">Nur von diesem Handy entfernen (bleibt am Heimserver, später wieder holbar)</button>`:""}`, ()=>{ const c=$("#tAus"); rcInit($("#tA").value,$("#tB").value,!!(c&&c.checked),!t); if (c) c.onchange=()=>{ $("#tAL").textContent=c.checked?"Datum":"Reisezeitraum"; RC.aus=c.checked; if (c.checked){ RC.b=RC.a; RC.wait=false; } rcDraw(); }; });
+}
+/* ---- Kalender mit Zeitraum: 1. Tipp = erster Tag, 2. Tipp = letzter Tag ---- */
+const RC={};
+const rcD=(y,m,i)=>`${y}-${String(m+1).padStart(2,"0")}-${String(i).padStart(2,"0")}`;
+function rcInit(a,b,aus,neu){ Object.assign(RC,{a,b,aus,wait:false,neu}); const d=new Date(a+"T12:00"); RC.y=d.getFullYear(); RC.m=d.getMonth(); rcDraw();
+  const el=$("#tCal"); if (el) el.onchange=e=>{ if (e.target.id==="rcM") RC.m=+e.target.value; if (e.target.id==="rcY") RC.y=+e.target.value; rcDraw(); }; }
+function rcMonth(y,m){
+  const first=new Date(y,m,1,12), off=(first.getDay()+6)%7, n=new Date(y,m+1,0).getDate(), td=today();
+  let h=`<div class="rcm"><div class="rch">${first.toLocaleDateString("de-AT",{month:"long",year:"numeric"})}</div><div class="rcg">${["Mo","Di","Mi","Do","Fr","Sa","So"].map(x=>`<b>${x}</b>`).join("")}${"<i></i>".repeat(off)}`;
+  for (let i=1;i<=n;i++){ const d=rcD(y,m,i), b=RC.wait?RC.a:RC.b;
+    const cls=[d===RC.a?"s":"",d===b?"e":"",d>RC.a&&d<b?"in":"",d===td?"t":"",(off+i-1)%7>4?"we":""].filter(Boolean).join(" ");
+    h+=`<button type="button" class="${cls}" data-act="rcPick" data-a="${d}">${i}</button>`; }
+  return h+"</div></div>";
+}
+function rcDraw(){
+  const el=$("#tCal"); if (!el) return;
+  const two=el.clientWidth>=560, y0=new Date().getFullYear(), m2=(RC.m+1)%12, y2=RC.m===11?RC.y+1:RC.y;
+  el.innerHTML=`<div class="rcnav"><button type="button" class="btn sm sec" data-act="rcNav" data-a="-1">‹</button>
+    <select id="rcM">${Array.from({length:12},(_,i)=>`<option value="${i}" ${i===RC.m?"selected":""}>${new Date(2000,i,1).toLocaleDateString("de-AT",{month:"long"})}</option>`).join("")}</select>
+    <select id="rcY">${[...new Set([...Array.from({length:8},(_,i)=>y0-2+i),RC.y])].sort().map(y=>`<option ${y===RC.y?"selected":""}>${y}</option>`).join("")}</select>
+    <button type="button" class="btn sm sec" data-act="rcNav" data-a="1">›</button></div>
+    <div class="rcms">${rcMonth(RC.y,RC.m)}${two?rcMonth(y2,m2):""}</div>`;
+  $("#tA").value=RC.a; $("#tB").value=RC.wait?RC.a:RC.b;
+  const n=diffDays(RC.a,RC.wait?RC.a:RC.b)+1, kurz=d=>new Date(d+"T12:00").toLocaleDateString("de-AT",{weekday:"short",day:"numeric",month:"short",year:"numeric"});
+  $("#tSum").innerHTML=RC.aus?`📅 <b>${kurz(RC.a)}</b>`
+    :RC.wait?`📅 <b>${kurz(RC.a)}</b> – <span class="mut">jetzt den letzten Tag antippen</span>`
+    :`📅 <b>${kurz(RC.a)}</b> – <b>${kurz(RC.b)}</b> · ${n} ${n===1?"Tag":"Tage"}${n>1?`, ${n-1} ${n===2?"Nacht":"Nächte"}`:""}<div class="mut small">Neuen Zeitraum wählen: ersten Tag antippen, dann den letzten.</div>`;
+}
+function rcPick(d){
+  if (RC.aus){ RC.a=RC.b=d; RC.wait=false; }
+  else if (!RC.wait){ RC.a=d; RC.b=d; RC.wait=true; }
+  else if (d<RC.a){ RC.a=d; }
+  else { RC.b=d; RC.wait=false; }
+  rcDraw();
 }
 function tripStatus(x){ const d=today();
   if (x.typ==="ausflug") return ["🚗", d<x.start?(diffDays(d,x.start)===1?"Ausflug morgen":`Ausflug in ${diffDays(d,x.start)} Tagen`):d>x.end?"Ausflug, vorbei":"Ausflug heute"];
@@ -1369,8 +1416,11 @@ const ACT={
   saveName:()=>{ const n=$("#meName").value.trim(); if (!n) return toast("Bitte Namen eingeben"); setMe(n); const th=askName.then; askName.then=null; closeSheet(); if (th) setTimeout(th,50); pushRefresh(); },
   rename:()=>askName(()=>render()),
   tripForm:a=>tripForm(a),
+  rcPick:a=>rcPick(a),
+  rcNav:a=>{ RC.m+=+a; if (RC.m<0){ RC.m=11; RC.y--; } if (RC.m>11){ RC.m=0; RC.y++; } rcDraw(); },
   async tripSave(a){
     const ti=$("#tTi").value.trim(), s=$("#tA").value, e=($("#tAus")&&$("#tAus").checked)?s:$("#tB").value, bud=+$("#tBud").value||0;
+    if (RC.wait&&!($("#tAus")&&$("#tAus").checked)) return toast("Bitte im Kalender noch den letzten Tag antippen");
     if (!ti||!s||!e) return toast("Bitte Name und beide Daten ausfüllen"); if (e<s) return toast("„Bis“ liegt vor „Von“");
     const probe=!!($("#tProbe")&&$("#tProbe").checked);
     const aus=!!($("#tAus")&&$("#tAus").checked);
