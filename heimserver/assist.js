@@ -612,7 +612,7 @@ async function routeCheck(b) {
   if (!keys().ors) return { off: true };
   const pts = (b.pts || []).slice(0, 12).map(x => [+x.lon, +x.lat]).filter(x => isFinite(x[0]) && isFinite(x[1]));
   if (pts.length < 2) throw httpErr(400, "Punkte fehlen");
-  const f = await orsDirections(pts, ["steepness", "waycategory", "tollways", "countryinfo"]);
+  const of = !!b.ohneFaehre, f = await orsDirections(pts, ["steepness", "waycategory", "tollways", "countryinfo"], true, false, of);
   const sum = f.properties.summary || {}, ex = f.properties.extras || {}, line = f.geometry.coordinates;
   const steig = Math.max(0, ...((ex.steepness && ex.steepness.summary) || []).map(s => Math.abs(s.value)));
   const STEIG = ["unter 1 %", "1–3 %", "4–6 %", "7–9 %", "10–15 %", "über 16 %"];
@@ -622,7 +622,7 @@ async function routeCheck(b) {
   // vereinfachte Linie für die Karte in der App (höchstens ~400 Punkte)
   { const st = Math.max(1, Math.ceil(line.length / 400)); out.linie = line.filter((_, i) => i % st === 0 || i === line.length - 1).map(([lo, la]) => [+la.toFixed(5), +lo.toFixed(5)]); }
   // Fahrzeit wie ein Pkw mit deiner Höchstgeschwindigkeit (die Route mit Maßen läuft sonst mit Lkw-Tempo)
-  try { const fc = await orsDirections(pts, [], false, true); out.min = Math.round((fc.properties.summary.duration || 0) / 60); } catch (e) {}
+  try { const fc = await orsDirections(pts, [], false, true, of); out.min = Math.round((fc.properties.summary.duration || 0) / 60); } catch (e) {}
   out.vmax = vmax();
   try { const laender = await routeCountries(ex, line); out.laender = laender.map(l => ({ cc: l.cc, name: l.name, km: Math.round(l.km) })); out.maut = routeTolls(ex, line, laender); } catch (e) { out.laender = null; out.maut = null; }
   // Grenzen und Single-Track entlang der Strecke aus OpenStreetMap (soweit eingetragen)
@@ -690,16 +690,16 @@ function routeTolls(ex, line, countries) {
 function fzMasse() { const f = fzGet(), R = {}; if (f.hoehe) R.height = f.hoehe; if (f.breite) R.width = f.breite; if (f.laenge) R.length = f.laenge; if (f.gewicht) R.weight = Math.round(f.gewicht / 100) / 10; return Object.keys(R).length ? R : null; }
 const vmax = () => { const v = +fzGet().vmax || 115; return Math.max(80, Math.min(130, Math.round(v))); }; // openrouteservice erlaubt 80–130 km/h
 // eine Strecke als Pkw mit Höchstgeschwindigkeit laut Fahrzeugprofil (für Ankunft, Fähre)
-async function orsLeg(a, b) {
+async function orsLeg(a, b, ohneFaehre) {
   const k = keys().ors; if (!k) return null; const dr = dayRec(); if (dr.ors >= ST.cfg.orsLimit) return null; dr.ors++; save();
   try {
     const r = await fetch("https://api.heigit.org/openrouteservice/v2/directions/driving-car", { method: "POST", signal: AbortSignal.timeout(30000), headers: { Authorization: k, "Content-Type": "application/json", "User-Agent": UA },
-      body: JSON.stringify({ coordinates: [[a.lon, a.lat], [b.lon, b.lat]], radiuses: [3000, 3000], instructions: false, maximum_speed: vmax() }) });
+      body: JSON.stringify({ coordinates: [[a.lon, a.lat], [b.lon, b.lat]], radiuses: [3000, 3000], instructions: false, maximum_speed: vmax(), ...(ohneFaehre ? { options: { avoid_features: ["ferries"] } } : {}) }) });
     if (!r.ok) { log("ors leg", r.status, (await r.text()).slice(0, 200)); return null; }
     const s = ((await r.json()).routes || [])[0]; return s ? { km: Math.round(s.summary.distance / 100) / 10, min: Math.round(s.summary.duration / 60), vmax: vmax() } : null;
   } catch (e) { log("ors leg", e.message); return null; }
 }
-async function orsDirections(pts, extras, mitMassen = true, mitVmax = false) {
+async function orsDirections(pts, extras, mitMassen = true, mitVmax = false, ohneFaehre = false) { // ohneFaehre: Strecke vor/nach einer gebuchten Fähre – nie selbst eine Fähre nehmen
   const k = keys().ors; if (!k) return null;
   const dr = dayRec(); if (dr.ors >= ST.cfg.orsLimit) throw httpErr(429, "Tageslimit für Fahrzeit-Abfragen erreicht.");
   dr.ors++; save();
@@ -707,25 +707,51 @@ async function orsDirections(pts, extras, mitMassen = true, mitVmax = false) {
   const body = { coordinates: pts, radiuses: pts.map(() => 3000), extra_info: extras, instructions: false }; // Ziele im Wald o. ä.: bis 3 km zur nächsten Straße suchen
   if (R) body.options = { vehicle_type: "goods", profile_params: { restrictions: R } };
   else if (mitVmax) body.maximum_speed = vmax();
+  if (ohneFaehre) body.options = { ...(body.options || {}), avoid_features: ["ferries"] };
   const r = await fetch(`https://api.heigit.org/openrouteservice/v2/directions/${R ? "driving-hgv" : "driving-car"}/geojson`, { method: "POST", signal: AbortSignal.timeout(45000),
     headers: { Authorization: k, "Content-Type": "application/json", "User-Agent": UA }, body: JSON.stringify(body) });
   if (!r.ok) {
     const t = (await r.text()).slice(0, 300); log("ors route", r.status, t);
-    if (R && /"code":\s*2009|could not be found/i.test(t)) { const f = await orsDirections(pts, extras, false); f.massenFehler = true; return f; } // mit den Maßen keine Route → Pkw-Route zeigen, aber warnen
+    if (R && /"code":\s*2009|could not be found/i.test(t)) {
+      const f = await orsDirections(pts, extras, false, false, ohneFaehre);
+      if (ohneFaehre) { // Fährhafen: der Punkt am Anleger ist mit dem Lkw-Profil oft nur „per Fähre“ erreichbar – Maße bis ca. 600 m vor dem Hafen prüfen, das letzte Stück Pkw-Route
+        try {
+          const c = f.geometry.coordinates, innen = (vonEnde) => { let m = 0; const n = c.length; for (let i = 1; i < n; i++) { const a = vonEnde ? c[n - i] : c[i - 1], b = vonEnde ? c[n - 1 - i] : c[i]; m += dist({ lat: a[1], lon: a[0] }, { lat: b[1], lon: b[0] }); if (m >= 600) return b; } return null; };
+          const p2 = pts.slice(), a = innen(false), z = innen(true); if (a) p2[0] = a; if (z) p2[p2.length - 1] = z;
+          const body2 = { ...body, coordinates: p2, extra_info: [] };
+          const r2 = await fetch(`https://api.heigit.org/openrouteservice/v2/directions/driving-hgv/geojson`, { method: "POST", signal: AbortSignal.timeout(45000), headers: { Authorization: k, "Content-Type": "application/json", "User-Agent": UA }, body: JSON.stringify(body2) });
+          if (r2.ok) { f.mitMassen = R; f.hafenPkw = true; return f; }
+        } catch (e) { log("ors hafen", e.message); }
+      }
+      f.massenFehler = true; return f;
+    } // mit den Maßen keine Route → Pkw-Route zeigen, aber warnen
     throw httpErr(502, /routable point/i.test(t) ? "Ein Punkt liegt zu weit von einer Straße entfernt." : "Die Route konnte nicht berechnet werden.");
   }
   const g = await r.json(), f = (g.features || [])[0]; if (!f) throw httpErr(502, "Keine Route gefunden.");
   f.mitMassen = R; return f;
 }
+// Punkt ca. 600 m vor dem Fähranleger auf der Straße vom Nachbarpunkt her (Pkw-Route ohne Fähren); bei Fehlern bleibt der Hafenpunkt
+async function hafenZufahrt(hafen, nachbar) {
+  try {
+    const f = await orsDirections([nachbar, hafen], [], false, false, true), c = f.geometry.coordinates;
+    let m = 0; for (let i = c.length - 1; i > 0; i--) { m += dist({ lat: c[i][1], lon: c[i][0] }, { lat: c[i - 1][1], lon: c[i - 1][0] }); if (m >= 600) return c[i - 1]; }
+  } catch (e) { log("hafenZufahrt", e.message); }
+  return hafen;
+}
 // ganze Grobroute: mehrere Teilstrecken (bei Fähren unterbrochen), je Teilstrecke Länder und Mautstrecken
 async function korridor(b) {
   if (!keys().ors) return { off: true };
-  const segs = (b.segs || []).slice(0, 12).map(s => (s.pts || []).slice(0, 40).map(x => [+x.lon, +x.lat]).filter(x => isFinite(x[0]) && isFinite(x[1]))).filter(s => s.length >= 2);
-  if (!segs.length) throw httpErr(400, "Für die Route fehlen Punkte mit Position.");
+  const raw = (b.segs || []).slice(0, 12).filter(s => (s.pts || []).length >= 2);
+  const segs = raw.map(s => (s.pts || []).slice(0, 40).map(x => [+x.lon, +x.lat]).filter(x => isFinite(x[0]) && isFinite(x[1])));
+  if (!segs.some(s => s.length >= 2)) throw httpErr(400, "Für die Route fehlen Punkte mit Position.");
   const out = [];
   for (let i = 0; i < segs.length; i++) {
     phase(b, `Teilstrecke ${i + 1} von ${segs.length} wird berechnet …`);
     try {
+      if (segs[i].length < 2) throw httpErr(400, "zu wenige Punkte");
+      // gebuchte Fähre: Hafenpunkt durch einen Punkt auf der Zufahrt ersetzen, sonst „erreicht“ die Route den Anleger über die Fähre selbst
+      if (raw[i].hafenEnde) segs[i][segs[i].length - 1] = await hafenZufahrt(segs[i][segs[i].length - 1], segs[i][segs[i].length - 2]);
+      if (raw[i].hafenStart) segs[i][0] = await hafenZufahrt(segs[i][0], segs[i][1]);
       const f = await orsDirections(segs[i], ["tollways", "countryinfo"]), line = f.geometry.coordinates, ex = f.properties.extras || {}, sum = f.properties.summary || {};
       const laender = await routeCountries(ex, line);
       out.push({ i, km: Math.round((sum.distance || 0) / 1000), min: Math.round((sum.duration || 0) / 60), laender: laender.map(l => ({ cc: l.cc, name: l.name, km: Math.round(l.km) })), maut: routeTolls(ex, line, laender), massen: f.mitMassen || null, massenFehler: !!f.massenFehler });
@@ -1265,9 +1291,9 @@ async function handle(req, res, url, p, h) {
     if (p[0] === "linie" && M === "POST") {
       const b = await h.readJson(req) || {}; if (!keys().ors) return h.json(res, 200, { off: true });
       const pts = (b.pts || []).slice(0, 25).map(x => [+x.lon, +x.lat]).filter(x => isFinite(x[0]) && isFinite(x[1])); if (pts.length < 2) return h.json(res, 400, { error: "Start und Ziel fehlen" });
-      const f = await orsDirections(pts, []), line = f.geometry.coordinates, step = Math.max(1, Math.ceil(line.length / 500));
+      const of = !!b.ohneFaehre, f = await orsDirections(pts, [], true, false, of), line = f.geometry.coordinates, step = Math.max(1, Math.ceil(line.length / 500));
       const out = { line: line.filter((_, i) => i % step === 0 || i === line.length - 1).map(([lo, la]) => [+la.toFixed(5), +lo.toFixed(5)]), km: Math.round((f.properties.summary.distance || 0) / 100) / 10, min: Math.round((f.properties.summary.duration || 0) / 60), massen: f.mitMassen || null, massenFehler: !!f.massenFehler, abruf: ymd() };
-      try { const fc = await orsDirections(pts, [], false, true); out.min = Math.round((fc.properties.summary.duration || 0) / 60); out.vmax = vmax(); } catch (e) {}
+      try { const fc = await orsDirections(pts, [], false, true, of); out.min = Math.round((fc.properties.summary.duration || 0) / 60); out.vmax = vmax(); } catch (e) {}
       return h.json(res, 200, out);
     }
     // Stufe 3: ganze Grobroute (Länder + Maut), als Auftrag, weil die Länder-Zuordnung beim ersten Mal etwas dauert
@@ -1437,7 +1463,7 @@ async function handle(req, res, url, p, h) {
       if (pts.length < 2) return h.json(res, 400, { error: "Punkte fehlen" });
       if (!keys().ors) return h.json(res, 200, { off: true });
       const legs = [];
-      for (let i = 0; i < pts.length - 1; i++) legs.push(await orsLeg(pts[i], pts[i + 1]));
+      for (let i = 0; i < pts.length - 1; i++) legs.push(await orsLeg(pts[i], pts[i + 1], !!b.ohneFaehre));
       return h.json(res, 200, { legs, quelle: "openrouteservice", abruf: ymd() });
     }
     if (p[0] && p[0].startsWith("mail")) { const r = await mailHandle(p[0], M, M === "POST" ? (await h.readJson(req) || {}) : {}, tid, q); if (r) return h.json(res, 200, { ...r, status: status(tid) }); }

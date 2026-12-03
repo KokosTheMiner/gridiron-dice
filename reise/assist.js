@@ -632,10 +632,10 @@ const ASSIST = (() => {
   /* ---------- Funktion 4: Ankunftswarnung ---------- */
   A.arr = {};
   function lastPos() { const tp = S.track.filter(p => !p.stop && Date.now() - p.t < 3 * 3600e3); return tp.length ? tp[tp.length - 1] : null; }
-  async function legTimes(pts) {
-    const key = "legs_v" + (fz().vmax || 115) + "_" + pts.map(p => (+p.lat).toFixed(4) + "," + (+p.lon).toFixed(4)).join(";");
+  async function legTimes(pts, ohneFaehre) {
+    const key = "legs_v" + (fz().vmax || 115) + (ohneFaehre ? "_of" : "") + "_" + pts.map(p => (+p.lat).toFixed(4) + "," + (+p.lon).toFixed(4)).join(";");
     const hit = await ADB.get("kv", key).catch(() => null); if (hit) return hit.v;
-    const r = await call("times", { pts });
+    const r = await call("times", ohneFaehre ? { pts, ohneFaehre: true } : { pts });
     if (r.off) return null;
     if (r.legs.every(Boolean)) await ADB.put("kv", { id: key, v: r.legs, at: Date.now() });
     return r.legs;
@@ -668,7 +668,7 @@ const ASSIST = (() => {
     let start = ft && ft.an ? an.ziel : isToday ? lastPos() : null; if (!start && prev) start = prev.spot; if (!start && an) start = an.ziel; if (!start) { const e = entryOf(d); if (e && e.pl && e.pl.lat != null) start = e.pl; } if (!start) start = heimStart(d);
     const base = { planId: spotP.id, name: s.name, bis, d, bleib };
     if (!start) return { ...base, state: "unknown", why: d === S.trip.start ? "Startpunkt unbekannt – „🏠 Zuhause“ im Fahrzeugprofil eintragen oder einen Platz für die Nacht davor" : "Startpunkt unbekannt (kein Platz für die Nacht davor eingetragen)" };
-    let legs; try { legs = await legTimes([start, ...sights.map(navPt), s]); } catch (e) { return { ...base, state: "unknown", why: e.message }; }
+    let legs; try { legs = await legTimes([start, ...sights.map(navPt), s], !!(ft && ft.an)); } catch (e) { return { ...base, state: "unknown", why: e.message }; }
     if (!legs || legs.some(x => !x)) return { ...base, state: "unknown", why: "Fahrzeit unbekannt (Fahrzeitdienst nicht eingerichtet oder Strecke nicht berechenbar)" };
     const f = fz(), visit = Math.max(0, +f.besuch || 0);
     let t0 = toMin(LS.get(`rt_as_abf_${S.trip.id}_${d}`, "09:30")) || 570;
@@ -1365,10 +1365,10 @@ const ASSIST = (() => {
     if (!start) return { state: "nostart", f };
     const sights = S.plan.filter(p => p.k === "ort" && p.d === f.d && p.lat != null && !p.del && !(isToday && p.done)).sort((a, b) => ordCmp(a, b));
     let direct, plan = null;
-    try { direct = await legTimes([start, f.hafen]); } catch (e) { return { state: "nozeit2", why: e.message }; }
+    try { direct = await legTimes([start, f.hafen], true); } catch (e) { return { state: "nozeit2", why: e.message }; }
     if (!direct || !direct[0]) return { state: "nozeit2", why: "Fahrzeit unbekannt" };
     const pz = pausen(direct[0].min), latest = dep - (f.checkin || 0) - (f.puffer || 0) - direct[0].min - pz;
-    if (sights.length) { try { const legs = await legTimes([start, ...sights.map(navPt), f.hafen]); if (legs && legs.every(Boolean)) { const t0 = toMin(LS.get(`rt_as_abf_${S.trip.id}_${f.d}`, "09:30")) || 570, visit = +fz().besuch || 90; plan = { at: t0 + legs.reduce((a, x) => a + x.min, 0) + pausen(legs.reduce((a, x) => a + x.min, 0)) + visit * sights.length, n: sights.length }; } } catch (e) {} }
+    if (sights.length) { try { const legs = await legTimes([start, ...sights.filter(p => !nachFaehre(ferryTag(f.d), p)).map(navPt), f.hafen], true); if (legs && legs.every(Boolean)) { const t0 = toMin(LS.get(`rt_as_abf_${S.trip.id}_${f.d}`, "09:30")) || 570, visit = +fz().besuch || 90; plan = { at: t0 + legs.reduce((a, x) => a + x.min, 0) + pausen(legs.reduce((a, x) => a + x.min, 0)) + visit * sights.length, n: sights.length }; } } catch (e) {} }
     const now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
     return { state: "ok", f, latest, drive: direct[0].min, pz, from, isToday, knapp: isToday && nowMin > latest - 30, zuSpaet: isToday && nowMin > latest, plan, planZuSpaet: plan && plan.at > dep - (f.checkin || 0) };
   }
@@ -1441,7 +1441,7 @@ const ASSIST = (() => {
     if (ft) { // Fährtag: bis zum Hafen, dann (bei Ankunft am selben Tag) ab dem Ankunftshafen weiter – .brk = Stelle der Überfahrt
       const vor = [start, ...sights.filter(p => !nachFaehre(ft, p)).map(navPt), ft.hafen].filter(Boolean);
       const ende = (spotP && spotP.spot) || heimEnde(d), nach = ft.an && ende ? [ft.an, ...sights.filter(p => nachFaehre(ft, p)).map(navPt), ende] : [];
-      const pts = [...vor, ...nach]; if (nach.length) pts.brk = vor.length - 1; return start ? pts : [];
+      const pts = [...vor, ...nach]; pts.ft = true; if (nach.length) pts.brk = vor.length - 1; return start ? pts : [];
     }
     const pts = [start, ...sights.map(navPt), ...fs.map(f => f.hafen), (spotP && spotP.spot) || heimEnde(d)].filter(Boolean);
     return start ? pts : [];
@@ -1464,9 +1464,9 @@ const ASSIST = (() => {
   async function routeCheckDay(d) {
     const el = document.getElementById("asRC_" + d); if (!el) return;
     const pts = dayPts(d); if (pts.length < 2) { el.innerHTML = '<span class="mut">Für die Routenprüfung braucht es einen Start (Platz der Nacht davor) und mindestens ein Ziel oder einen Platz.</span>'; return; }
-    const key = "route4_" + pts.map(p => (+p.lat).toFixed(4) + "," + (+p.lon).toFixed(4)).join(";") + "_" + JSON.stringify([fz().hoehe, fz().breite, fz().laenge, fz().gewicht, fz().vmax || 115]);
+    const key = "route5_" + (pts.ft ? "of_" : "") + pts.map(p => (+p.lat).toFixed(4) + "," + (+p.lon).toFixed(4)).join(";") + "_" + JSON.stringify([fz().hoehe, fz().breite, fz().laenge, fz().gewicht, fz().vmax || 115]);
     let r = await ADB.get("kv", key).then(x => x && x.v).catch(() => null);
-    if (!r) { el.innerHTML = '<span class="mut">🛣️ Route wird geprüft …</span>'; try { const f = fz(), body = s => ({ pts: s.map(p => ({ lat: p.lat, lon: p.lon })), fz: { hoehe: +f.hoehe || null, breite: +f.breite || null, gewicht: +f.gewicht || null } });
+    if (!r) { el.innerHTML = '<span class="mut">🛣️ Route wird geprüft …</span>'; try { const f = fz(), body = s => ({ pts: s.map(p => ({ lat: p.lat, lon: p.lon })), fz: { hoehe: +f.hoehe || null, breite: +f.breite || null, gewicht: +f.gewicht || null }, ...(pts.ft ? { ohneFaehre: true } : {}) });
         const segs = pts.brk != null ? [pts.slice(0, pts.brk + 1), pts.slice(pts.brk + 1)].filter(s => s.length >= 2) : [pts];
         r = await withProg("🛣️ Route prüfen", "Route, Steigungen und Engstellen werden geprüft (openrouteservice + OpenStreetMap) …", async () => { const rs = []; for (const s of segs) rs.push(await call("route", body(s))); return rs.length === 1 ? rs[0] : routeMerge(rs); }, 40, "dauert meist unter einer Minute"); if (!r.off && r.osmOk) await ADB.put("kv", { id: key, v: r, at: Date.now() }); } catch (e) { el.innerHTML = `<span class="aswarn">${esc(e.message)}</span>`; return; } }
     if (r.off) { el.innerHTML = '<span class="mut">Routenprüfung braucht den openrouteservice-Schlüssel am Heimserver.</span>'; return; }
@@ -1675,10 +1675,10 @@ const ASSIST = (() => {
     for (const s of sections()) if (s.lat != null) ev.push({ d: s.von, o: 2, p: { lat: s.lat, lon: s.lon, name: s.ti } });
     for (const p of S.plan) if (p.k === "buch" && p.spot && p.d && !p.del && p.spot.lat != null) ev.push({ d: p.d, o: 3, p: { lat: p.spot.lat, lon: p.spot.lon, name: p.spot.name } });
     for (const f of ferries()) { if (!f.d) continue; if (f.start && f.start.lat != null) ev.push({ d: f.d, o: 0, p: { lat: f.start.lat, lon: f.start.lon, name: f.start.name } }); if (f.hafen && f.hafen.lat != null) ev.push({ d: f.d, o: 1, p: { lat: f.hafen.lat, lon: f.hafen.lon, name: f.hafen.name }, brk: true });
-      if (f.ziel && f.ziel.lat != null) { const ad = ankD(f); ev.push({ d: ad, o: ad > f.d ? -1 : 1.5, p: { lat: f.ziel.lat, lon: f.ziel.lon, name: f.ziel.name } }); } } // nach der Fähre geht es am Ankunftshafen weiter
+      if (f.ziel && f.ziel.lat != null) { const ad = ankD(f); ev.push({ d: ad, o: ad > f.d ? -1 : 1.5, p: { lat: f.ziel.lat, lon: f.ziel.lon, name: f.ziel.name }, an: true }); } } // nach der Fähre geht es am Ankunftshafen weiter
     ev.sort((a, b) => a.d.localeCompare(b.d) || a.o - b.o);
     const segs = [[]];
-    for (const e of ev) { const cur = segs[segs.length - 1]; const last = cur[cur.length - 1]; if (!last || Math.abs(last.lat - e.p.lat) + Math.abs(last.lon - e.p.lon) > 0.01) cur.push(e.p); if (e.brk) segs.push([]); }
+    for (const e of ev) { const cur = segs[segs.length - 1]; const last = cur[cur.length - 1]; if (!last || Math.abs(last.lat - e.p.lat) + Math.abs(last.lon - e.p.lon) > 0.01) { if (e.an && !cur.length) cur.hafenStart = true; cur.push(e.p); } if (e.brk) { cur.hafenEnde = true; segs.push([]); } }
     return segs.filter(s => s.length >= 2);
   }
   function korHTML() {
@@ -1692,7 +1692,7 @@ const ASSIST = (() => {
     if (!segs.length) return toast("Für die Routenprüfung braucht es mindestens zwei Punkte mit Position (Gebiet über „Suchen“, Fähre mit Hafen und „Losfahren von“, gebuchte Plätze).", 7000);
     try {
       await loadLaender();
-      const j = await call("korridor", { segs: segs.map(s => ({ pts: s.map(p => ({ lat: p.lat, lon: p.lon })) })) });
+      const j = await call("korridor", { segs: segs.map(s => ({ pts: s.map(p => ({ lat: p.lat, lon: p.lon })), hafenEnde: !!s.hafenEnde, hafenStart: !!s.hafenStart })) });
       const r = await pollJob(j.job, "🌍 Länder und Maut der Route", 30, "dauert meist unter einer Minute");
       if (r.off) return toast("Braucht den openrouteservice-Schlüssel am Heimserver.");
       const kor = { ...r, at: Date.now(), namen: segs.map(s => s[0].name + " → " + s[s.length - 1].name), tage: segs.map(() => null) };
@@ -2152,10 +2152,10 @@ const ASSIST = (() => {
     return { f, hafen: { lat: +f.hafen.lat, lon: +f.hafen.lon, name: "⛴️ " + f.hafen.name }, an };
   }
   const nachFaehre = (ft, p) => !!(ft && ft.an && dist(p, ft.an) < dist(p, ft.hafen)); // Stopp liegt auf der Seite des Ankunftshafens
-  async function linieLeg(a, b) {
-    const key = `linie_${(+a.lat).toFixed(4)},${(+a.lon).toFixed(4)}_${(+b.lat).toFixed(4)},${(+b.lon).toFixed(4)}_${[fz().hoehe, fz().breite, fz().laenge, fz().gewicht, fz().vmax].join(",")}`;
+  async function linieLeg(a, b, ohneFaehre) {
+    const key = `linie${ohneFaehre ? "of" : ""}_${(+a.lat).toFixed(4)},${(+a.lon).toFixed(4)}_${(+b.lat).toFixed(4)},${(+b.lon).toFixed(4)}_${[fz().hoehe, fz().breite, fz().laenge, fz().gewicht, fz().vmax].join(",")}`;
     let r = await ADB.get("kv", key).then(x => x && x.v).catch(() => null); if (r) return r;
-    r = await call("linie", { pts: [a, b] }); if (!r.off) await ADB.put("kv", { id: key, v: r, at: Date.now() }); return r;
+    r = await call("linie", ohneFaehre ? { pts: [a, b], ohneFaehre: true } : { pts: [a, b] }); if (!r.off) await ADB.put("kv", { id: key, v: r, at: Date.now() }); return r;
   }
   // Reihenfolge der Stopps so legen, dass die Fahrzeit am kürzesten ist (Start und Ziel bleiben fest)
   async function optimTag(d) {
@@ -2237,7 +2237,7 @@ Google Maps bekommt dann nur noch den Rest der Tour.`)) {
     const legs = ft ? [[start, ft.hafen], ...(ft.an && ziel !== ft.hafen ? [[ft.an, ziel]] : [])] : [[start, ziel]];
     let r;
     if (rund) r = { line: [[start.lat, start.lon], [ziel.lat, ziel.lon]], km: 0, min: 0 };
-    else { try { const rs = await withProg("🗺️ Tag planen", "Route mit deinen Fahrzeugmaßen wird berechnet …", () => Promise.all(legs.map(([a, b]) => linieLeg(a, b))), 15); if (rs.some(x => x.off)) return toast("Braucht den openrouteservice-Schlüssel am Heimserver.");
+    else { try { const rs = await withProg("🗺️ Tag planen", "Route mit deinen Fahrzeugmaßen wird berechnet …", () => Promise.all(legs.map(([a, b]) => linieLeg(a, b, !!ft))), 15); if (rs.some(x => x.off)) return toast("Braucht den openrouteservice-Schlüssel am Heimserver.");
         r = rs.length === 1 && !ft ? rs[0] : { line: rs.flatMap(x => x.line), teile: rs.map(x => x.line), km: Math.round(rs.reduce((a, x) => a + (x.km || 0), 0) * 10) / 10, min: rs.reduce((a, x) => a + (x.min || 0), 0), massen: rs.every(x => x.massen) ? rs[0].massen : null, massenFehler: rs.some(x => x.massenFehler), ferry: ft.an ? [[ft.hafen.lat, ft.hafen.lon], [ft.an.lat, ft.an.lon]] : null, ft };
       } catch (e) { return toast(e.message, 6000); } }
     const cum = [0]; for (let i = 1; i < r.line.length; i++) cum.push(cum[i - 1] + dist({ lat: r.line[i - 1][0], lon: r.line[i - 1][1] }, { lat: r.line[i][0], lon: r.line[i][1] }));
