@@ -573,7 +573,7 @@ function fzPut(b) {
   if (Array.isArray(b && b.vign)) o.vign = b.vign.slice(0, 30).map(x => ({ cc: str(x.cc, 2).toLowerCase(), art: str(x.art, 60), von: /^\d{4}-\d\d-\d\d$/.test(x.von) ? x.von : "", bis: /^\d{4}-\d\d-\d\d$/.test(x.bis) ? x.bis : "", notiz: str(x.notiz, 120) })).filter(x => /^[a-z]{2}$/.test(x.cc) && x.art);
   // Drohne (gilt für alle Reisen): Modell, Gewicht, Klasse, Betreibernummer, Versicherung, Kompetenznachweis, Registrierungen je Land
   if (b && b.drohne && typeof b.drohne === "object") { const d = b.drohne, n = v => { const x = parseFloat(String(v || "").replace(",", ".")); return isFinite(x) && x > 0 && x < 100000 ? x : null; }, dt = v => /^\d{4}-\d\d-\d\d$/.test(v || "") ? v : "";
-    const dr = { modell: str(d.modell, 60), gewicht: n(d.gewicht), klasse: str(d.klasse, 10), betreiber: str(d.betreiber, 40), versicherung: str(d.versicherung, 80), versicherung_bis: dt(d.versicherung_bis), nachweis: str(d.nachweis, 80), nachweis_bis: dt(d.nachweis_bis),
+    const dr = { modell: str(d.modell, 60), gewicht: n(d.gewicht), klasse: str(d.klasse, 40), betreiber: str(d.betreiber, 40), versicherung: str(d.versicherung, 120), versicherung_bis: dt(d.versicherung_bis), nachweis: str(d.nachweis, 80), nachweis_bis: dt(d.nachweis_bis),
       reg: Array.isArray(d.reg) ? d.reg.slice(0, 20).map(x => ({ cc: str(x.cc, 2).toLowerCase(), art: str(x.art, 60), nr: str(x.nr, 40), bis: dt(x.bis) })).filter(x => /^[a-z]{2}$/.test(x.cc)) : [] };
     if (dr.modell || dr.betreiber || dr.reg.length) o.drohne = dr; }
   writeJson(FZ_FILE, o); return o;
