@@ -91,6 +91,9 @@ const ASSIST = (() => {
   const nachtP = d => d ? S.plan.find(p => p.k === "buch" && p.spot && !p.del && p.d && p.d <= d && d < plusTage(p.d, Math.max(1, +p.nights || 1))) || null : null;
   // Start am ersten Reisetag ohne Platz davor: Zuhause aus dem Fahrzeugprofil
   const heimStart = d => S.trip && d === S.trip.start ? zuhause() : null;
+  // letzter Reisetag ohne Platz für die Nacht: Fahrt endet Zuhause
+  const heimEnde = d => S.trip && S.trip.typ !== "ausflug" && d === S.trip.end && !nachtP(d) ? zuhause() : null;
+  const tagLang = d => fmtDay(d, { weekday: "short", day: "numeric", month: "short" });
   const inPlan = id => S.plan.filter(p => p.aid === id && !p.del);
   function val(v, it, label) {
     if (v && v.wert) {
@@ -535,8 +538,9 @@ const ASSIST = (() => {
   async function heimkehr(d) {
     const h = zuhause(), isToday = d === today(); if (!h) return { heim: true, state: "unknown", why: "Zuhause noch nicht eingetragen (Fahrzeugprofil)" };
     const sights = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del && !(isToday && p.done)).sort((a, b) => ordCmp(a, b));
-    if (!sights.length) return null;
-    const start = (isToday && lastPos()) || h;
+    const aus = S.trip.typ === "ausflug", pn = aus ? null : nachtP(prevDay(d));
+    if (!sights.length && aus) return null;
+    const start = (isToday && lastPos()) || (pn && pn.spot) || h;
     let legs; try { legs = await legTimes([start, ...sights.map(navPt), h]); } catch (e) { return { heim: true, state: "unknown", why: e.message }; }
     if (!legs || legs.some(x => !x)) return { heim: true, state: "unknown", why: "Fahrzeit unbekannt (Fahrzeitdienst nicht eingerichtet oder Strecke nicht berechenbar)" };
     const visit = Math.max(0, +fz().besuch || 0); let t0 = toMin(LS.get(`rt_as_abf_${S.trip.id}_${d}`, "09:30")) || 570;
@@ -548,7 +552,7 @@ const ASSIST = (() => {
   async function arrival(d) {
     if (S.trip.typ === "ausflug") return heimkehr(d);
     const spotP = nachtP(d);
-    if (!spotP) return null;
+    if (!spotP) return heimEnde(d) ? heimkehr(d) : null;
     const bleib = spotP.d !== d; // Tag mitten im Aufenthalt: zurück zum selben Platz, keine Rezeption nötig
     const s = spotP.spot, bis = bleib ? null : s.rezeption_bis, isToday = d === today();
     const sights = S.plan.filter(p => p.k === "ort" && p.d === d && p.lat != null && !p.del && !(isToday && p.done)).sort((a, b) => ordCmp(a, b));
@@ -583,7 +587,7 @@ const ASSIST = (() => {
   // Tag mitten in einem mehrtägigen Aufenthalt: Zeile in der Tagesliste
   function nachtZeile(d) { const np = S.trip && S.trip.typ !== "ausflug" ? nachtP(d) : null; return np && np.d !== d ? `<div class="it"><div class="grow">🏕️ <b>${esc(np.spot.name)}</b><div class="mut small">Nacht ${diffDays(np.d, d) + 1} von ${np.nights} · gebucht ab ${fmtShort(np.d)}</div></div></div>` : ""; }
   function dayHTML(d) {
-    const np = S.trip.typ === "ausflug" ? null : nachtP(d), has = !!np || S.trip.typ === "ausflug", fs = ferryOn(d), sec = sectionOn(d);
+    const np = S.trip.typ === "ausflug" ? null : nachtP(d), has = !!np || S.trip.typ === "ausflug" || !!heimEnde(d), fs = ferryOn(d), sec = sectionOn(d);
     let h = sec ? `<div class="small mut" style="margin-top:6px">📍 Gebiet: ${esc(sec.ti)}</div>` : "";
     for (const f of fs) h += `<div class="aline">⛴️ <b>${esc(f.strecke || f.ti)}</b> ${esc(f.zeit || "")} <span class="akat">fix</span>${(f.tk || []).length ? ` <button class="btn sm" data-act="asShowTk" data-a="${f.id}">🎫</button>` : ""}<div id="asFD_${f.id}" class="small"></div></div>`;
     const an = ferryAn(d); if (an && an.d !== d) h += `<div class="aline">⛴️ Ankunft mit ${esc(an.strecke || "der Fähre")} in <b>${esc(an.ziel.name)}</b>${an.ankunftZeit ? " um " + esc(an.ankunftZeit) : ""} – von dort geht es weiter.</div>`;
@@ -1323,7 +1327,7 @@ const ASSIST = (() => {
     const fs = ferryOn(d).filter(f => f.hafen && f.hafen.lat != null);
     let start = d === today() ? lastPos() : null; if (!start && prev) start = prev.spot;
     const an = ferryAn(d); if (!start && an && !fs.includes(an)) start = an.ziel; if (!start) start = heimStart(d); // Ankunftstag nach einer Nachtfähre: Start am Ankunftshafen
-    const pts = [start, ...sights.map(navPt), ...fs.flatMap(f => f.ziel && f.ziel.lat != null && (f.ankunftD || f.d) === d ? [f.hafen, f.ziel] : [f.hafen]), spotP && spotP.spot].filter(Boolean);
+    const pts = [start, ...sights.map(navPt), ...fs.flatMap(f => f.ziel && f.ziel.lat != null && (f.ankunftD || f.d) === d ? [f.hafen, f.ziel] : [f.hafen]), (spotP && spotP.spot) || heimEnde(d)].filter(Boolean);
     return start ? pts : [];
   }
   // Google-Maps-Link mit Zwischenzielen; heute ohne Start, dann nimmt Google Maps den echten Standort
@@ -2006,7 +2010,7 @@ const ASSIST = (() => {
     if (S.trip.typ === "ausflug") { const h = zuhause(), g = S.trip.gegend; const lp = d === today() && lastPos(); return { start: lp ? { ...lp, name: "Standort" } : h, ziel: g ? { lat: +g.lat, lon: +g.lon, name: "📍 " + g.name } : null, heim: h }; }
     const z0 = nachtP(d), p0 = nachtP(prevDay(d)), ziel = z0 && z0.spot.lat != null ? z0 : null, prev = p0 && p0.spot.lat != null ? p0 : null, an = ferryAn(d);
     const start = prev ? { lat: prev.spot.lat, lon: prev.spot.lon, name: prev.spot.name } : an ? { lat: an.ziel.lat, lon: an.ziel.lon, name: an.ziel.name } : (d === today() || d === ymd(new Date(Date.now() + 864e5))) && lastPos() ? { ...lastPos(), name: "Standort" } : heimStart(d);
-    return { start, ziel: ziel ? { lat: ziel.spot.lat, lon: ziel.spot.lon, name: ziel.spot.name } : null };
+    return { start, ziel: ziel ? { lat: ziel.spot.lat, lon: ziel.spot.lon, name: ziel.spot.name } : heimEnde(d) };
   }
   // Reihenfolge der Stopps so legen, dass die Fahrzeit am kürzesten ist (Start und Ziel bleiben fest)
   async function optimTag(d) {
@@ -2075,11 +2079,11 @@ Google Maps bekommt dann nur noch den Rest der Tour.`)) {
     const cum = [0]; for (let i = 1; i < r.line.length; i++) cum.push(cum[i - 1] + dist({ lat: r.line[i - 1][0], lon: r.line[i - 1][1] }, { lat: r.line[i][0], lon: r.line[i][1] }));
     A._tp = { d, start, ziel, heim: aus ? heim : null, r, cum, km: LS.get("rt_as_korridor", 10), filt: LS.get("rt_as_tpfilt", ""), cands: null };
     await tpKandidaten();
-    openSheet((aus ? "🚗 Ausflug planen · " : "🗺️ Tag planen · ") + fmtShort(d), `<div class="small" style="margin-bottom:6px">${aus ? `<b>${esc(start.name)}</b> → <b>${esc(ziel.name)}</b> <button class="btn sm sec" data-act="asGegend" data-a="${d}">✏️ Gegend ändern</button> → <b>🏠 zurück</b> · Hinfahrt ` : rund ? `🏕️ Ausflug ab <b>${esc(ziel.name)}</b> und zurück · Ziele im Umkreis` : `🏕️ <b>${esc(start.name)}</b> → 🏁 <b>${esc(ziel.name)}</b> · `}${rund ? "" : `${num(r.km, 1)} km · ${fmtMin(r.min)} Fahrt${pausen(r.min) ? ` + ${pausen(r.min)} Min Pausen` : ""}`}${r.massenFehler ? ' · <b class="asbad">⚠️ mit deinen Maßen keine Route – Engstelle?</b>' : r.massen ? ' · <span class="asok">mit deinen Maßen</span>' : ""}</div>
+    openSheet((aus ? "🚗 Ausflug planen · " : "🗺️ Tag planen · ") + tagLang(d), `<div class="small" style="margin-bottom:6px">${aus ? `<b>${esc(start.name)}</b> → <b>${esc(ziel.name)}</b> <button class="btn sm sec" data-act="asGegend" data-a="${d}">✏️ Gegend ändern</button> → <b>🏠 zurück</b> · Hinfahrt ` : rund ? `🏕️ Ausflug ab <b>${esc(ziel.name)}</b> und zurück · Ziele im Umkreis` : `🏕️ <b>${esc(start.name)}</b> → 🏁 <b>${esc(ziel.name)}</b> · `}${rund ? "" : `${num(r.km, 1)} km · ${fmtMin(r.min)} Fahrt${pausen(r.min) ? ` + ${pausen(r.min)} Min Pausen` : ""}`}${r.massenFehler ? ' · <b class="asbad">⚠️ mit deinen Maßen keine Route – Engstelle?</b>' : r.massen ? ' · <span class="asok">mit deinen Maßen</span>' : ""}</div>
       <div class="chips" id="asTpKm"></div><div class="chips" id="asTpF" style="margin-top:4px"></div><div class="chips" id="asTpQ" style="margin-top:4px"></div>
       <div id="asTpMap" style="height:56vh;border-radius:14px;margin:8px 0"></div>
       <div id="asTpInfo" class="small mut"></div>
-      <div class="card" style="margin-top:10px"><h3 style="font-size:16px">Stopps für ${fmtShort(d)}</h3><div id="asTpL"></div><div id="asTpArr" class="small"></div>
+      <div class="card" style="margin-top:10px"><h3 style="font-size:16px">Stopps für ${tagLang(d)}</h3><div id="asTpL"></div><div id="asTpArr" class="small"></div>
         <div class="row" style="margin-top:10px"><button class="btn sec" id="asTpOpt" data-act="asOptim" data-a="${d}" style="display:none">🔀 Reihenfolge optimieren</button><button class="btn" id="asTpGm" data-act="asWeiter" data-a="${d}">🧭 ${d === today() ? "Weiter in Google Maps" : "In Google Maps öffnen"}</button></div><div id="asTpGmH" class="mut small"></div></div>
       <div class="mut small">Ziele aus dem Reisepaket (OpenStreetMap, Wikipedia) · Route: openrouteservice mit deinen Fahrzeugmaßen. Google Maps kennt dein Fahrzeug nicht und fährt vielleicht anders.</div>`, () => tpDraw(true));
   }
