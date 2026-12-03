@@ -83,7 +83,8 @@ label.ck{display:flex;gap:10px;align-items:center;color:var(--ink);font-size:15p
 .com b{font-size:13px}
 .com .mut{font-size:12px}
 .seg{display:flex;background:#ebe2d2;border-radius:12px;padding:3px;margin-bottom:12px;position:sticky;top:calc(var(--hh,57px) + 6px);z-index:40;box-shadow:0 -6px 0 6px var(--bg),0 2px 6px rgba(0,0,0,.08)}
-.seg button{flex:1;border:0;background:none;padding:6px 2px;border-radius:10px;font:600 12px/1.25 system-ui;color:var(--mut);white-space:nowrap}
+.seg button{flex:1;border:0;background:none;padding:6px 2px;border-radius:10px;font:600 12px/1.25 system-ui;color:var(--mut);white-space:normal;min-width:0;overflow-wrap:normal}
+.seg button.cc{hyphens:manual;font-size:11px}
 .seg button i{display:block;font-style:normal;font-size:18px}
 .seg button.on{background:#fff;color:var(--ink)}
 .pmark img{width:42px;height:42px;object-fit:cover;border:2px solid #fff;border-radius:8px;box-shadow:0 1px 5px #0007;background:#eee7db}
@@ -792,16 +793,27 @@ function rFotos(v){
 
 /* ---- Tab: Planen ---- */
 function rPlan(v){
+  if (S.planSeg==="todo") S.planSeg="pack";
   const seg=S.planSeg, items=S.plan.filter(p=>p.k===seg);
-  const segs=[["ort","<i>📍</i>Orte"],["tag","<i>🗓️</i>Tage"],["pack","<i>🧳</i>Packen"],["todo","<i>✅</i>To-dos"],["buch","<i>🎫</i>Buchung"]].concat(AS&&SRV?[["vor","<i>✨</i>Vorschläge"]]:[]);
+  const segs=[["ort","<i>📍</i>Orte"],["tag","<i>🗓️</i>Tage"],["pack","<i>🧳</i>Packen &amp; To-dos"],["buch","<i>🎫</i>Buchung"]].concat(AS&&SRV?[["vor","<i>✨</i>Vorschläge"]]:[]);
   let body="";
   if (seg==="vor"&&AS){ body=AS.planHTML(); }
   else if (seg==="ort"){
     body=`<div class="card"><div class="row"><input class="grow" id="pq" placeholder="Ort, Sehenswürdigkeit, Restaurant suchen …"><button class="btn" data-act="pSearch">Suchen</button></div><div id="pRes" class="list"></div>${AS?`<button class="btn sec" style="margin-top:8px" data-act="asMerkHier">📌 Hier merken (Standort)</button>`:""}</div>
     <div class="card"><h3>Ideen &amp; Ziele (${items.length})</h3><div class="list">${items.map(planRow).join("")||'<div class="mut">Noch nichts gemerkt. Such oben nach Orten, die ihr sehen wollt.</div>'}</div>${items.some(p=>p.lat!=null)?'<div id="pmap" class="minimap"></div>':""}</div>`;
   } else if (seg==="tag"){
-    body=(AS&&SRV?AS.routeHTML():"")+daysBetween(S.trip.start,S.trip.end).map(d=>{ const its=S.plan.filter(p=>p.d===d); return `<div class="card"><div class="row"><h3 class="grow" style="margin:0">${fmtDay(d)}</h3>${its.length?`<button class="btn sm sec" data-act="dayMove" data-a="${d}" title="Tag verschieben oder tauschen">↔️ Tag verschieben</button>`:""}</div><div class="list">${its.map(planRow).join("")+(AS&&SRV?AS.nachtZeile(d):"")||'<div class="mut small">Noch nichts geplant.</div>'}</div><div class="row" style="margin-top:6px"><input class="grow" placeholder="Programmpunkt hinzufügen …" data-add-day="${d}"><button class="btn sm" data-act="addDayItem" data-a="${d}">＋</button></div>${AS&&SRV?AS.dayHTML(d):""}</div>`; }).join("")
+    body=(AS&&SRV?AS.routeHTML():"")+daysBetween(S.trip.start,S.trip.end).map(d=>{ const its=S.plan.filter(p=>p.d===d); return `<div class="card"><h3 style="margin:0 0 6px">${fmtDay(d)}</h3><div class="row" style="flex-wrap:wrap;gap:6px">${its.length?`<button class="btn sm sec" data-act="dayMove" data-a="${d}" title="Tag verschieben oder tauschen">↔️ Tag verschieben</button>`:""}<button class="btn sm sec" data-act="dayIns" data-a="${d}" title="Einen Tag einfügen – spätere Tage rücken nach hinten">➕ Tag einfügen</button><button class="btn sm sec" data-act="dayDel" data-a="${d}" title="Diesen Tag aus der Reise nehmen">🗑️ Tag löschen</button></div><div class="list">${its.map(planRow).join("")+(AS&&SRV?AS.nachtZeile(d):"")||'<div class="mut small">Noch nichts geplant.</div>'}</div><div class="row" style="margin-top:6px"><input class="grow" placeholder="Programmpunkt hinzufügen …" data-add-day="${d}"><button class="btn sm" data-act="addDayItem" data-a="${d}">＋</button></div>${AS&&SRV?AS.dayHTML(d):""}</div>`; }).join("")
       + `<div class="mut small">Tipp: Bei „Orte“ kannst du jedem Ziel einen Tag zuweisen.</div>`;
+  } else if (seg==="pack"){
+    const blk=(k,ti,ph,extra)=>{ const its=S.plan.filter(p=>p.k===k), done=its.filter(p=>p.done).length, groups={};
+      for (const p of its) (groups[p.cat||""]=groups[p.cat||""]||[]).push(p);
+      const srt=l=>l.sort((a,b)=>(a.done-b.done)||(a.d||"").localeCompare(b.d||""));
+      return `<div class="card"><h3>${ti}</h3><div class="row"><input class="grow" id="pAdd_${k}" placeholder="${ph}"><button class="btn" data-act="pAdd" data-a="${k}">＋</button></div>${extra(its)}
+        ${its.length?`<div class="bar2" style="margin-top:12px"><i style="width:${Math.round(done/its.length*100)}%"></i></div><div class="mut small">${done} von ${its.length} erledigt</div>`:""}
+        ${groups[""]?`<div class="list" style="margin-top:8px">${srt(groups[""]).map(planRow).join("")}</div>`:""}</div>`
+        + Object.keys(groups).filter(g=>g).sort().map(g=>`<div class="card"><h3>${esc(g)}</h3><div class="list">${srt(groups[g]).map(planRow).join("")}</div></div>`).join(""); };
+    body=blk("todo","✅ To-dos","z. B. Katze zur Nachbarin bringen",()=>"")
+      + blk("pack","🧳 Packliste","Was muss mit? z. B. Taucherbrille",its=>`<div class="row" style="margin-top:10px;flex-wrap:wrap;gap:6px"><button class="btn sm sec" data-act="packWahl">📋 Packliste einfügen …</button>${its.length?`<button class="btn sm sec" data-act="packSave">💾 Liste speichern als …</button>`:""}</div>`);
   } else {
     const ph={pack:"Was muss mit? z. B. Taucherbrille",todo:"z. B. Katze zur Nachbarin bringen",buch:"z. B. Hotel Bella Vista, Check-in 15 Uhr"}[seg];
     const done=items.filter(p=>p.done).length;
@@ -812,9 +824,10 @@ function rPlan(v){
     body+=Object.keys(groups).sort().map(g=>`<div class="card">${g?`<h3>${esc(g)}</h3>`:""}<div class="list">${groups[g].sort((a,b)=>(a.done-b.done)||(a.d||"").localeCompare(b.d||"")).map(planRow).join("")}</div></div>`).join("");
     if (seg==="buch") body=(AS&&SRV?AS.buchHTML():"")+body+`<div class="mut small">🔒 Buchungen werden nie mit Freunden geteilt.</div>`;
   }
-  v.innerHTML=`<div class="seg">${segs.map(([k,l])=>`<button class="${seg===k?"on":""}" data-act="planSeg" data-a="${k}">${l}</button>`).join("")}</div>${body}`;
+  v.innerHTML=`<div class="seg">${segs.map(([k,l])=>`<button class="${seg===k?"on":""}" data-act="planSeg" data-a="${k}">${l}</button>`).join("")}<button class="cc" data-act="ccOpen" title="Campercontact öffnen (am Handy die App)"><i>🚐</i>Camper­contact</button></div>${body}`;
   const q=$("#pq"); if (q) q.onkeydown=e=>{ if (e.key==="Enter") ACT.pSearch(); };
   const a=$("#pAdd"); if (a) a.onkeydown=e=>{ if (e.key==="Enter") ACT.pAdd(); };
+  for (const k of ["todo","pack"]){ const i=$("#pAdd_"+k); if (i) i.onkeydown=e=>{ if (e.key==="Enter") ACT.pAdd(k); }; }
   document.querySelectorAll("[data-add-day]").forEach(i=>i.onkeydown=e=>{ if (e.key==="Enter") ACT.addDayItem(i.dataset.addDay); });
   if (AS&&SRV){ if (seg==="vor") AS.mountPlan(); if (seg==="tag") AS.fillArrivals(daysBetween(S.trip.start,S.trip.end)); if (seg==="buch") AS.mountBuch(); }
   if ($("#pmap")){ const m=L.map("pmap"); L.tileLayer(TILE,{maxZoom:19,attribution:OSM_ATTR}).addTo(m); const b=[]; for (const p of items.filter(p=>p.lat!=null)){ b.push([p.lat,p.lon]); L.marker([p.lat,p.lon]).addTo(m).bindPopup(esc(p.ti)); } m.fitBounds(b,{padding:[20,20],maxZoom:13}); }
@@ -987,6 +1000,74 @@ function dayMoveSheet(d){
     <label class="ck"><input type="radio" name="dmArt" value="dazu"> Dazulegen (der andere Tag bleibt, beides am Zieltag)</label>
     <button class="btn big" style="margin-top:12px" data-act="dayMoveGo" data-a="${d}">↔️ Verschieben</button>
     <div class="mut small" style="margin-top:8px">Gebuchte Plätze werden als „Buchung prüfen“ markiert – umbuchen musst du selbst.</div></div>`);
+}
+
+/* ---- Tag einfügen / Tag löschen (mehrtägige Aufenthalte: Buchung p deckt die Nächte p.d … p.d+nights-1) ---- */
+const addD=(d,n)=>ymd(new Date(d+"T12:00").getTime()+n*864e5);
+const naechte=p=>Math.max(1,+p.nights||1);
+const istAufenthalt=p=>p.k==="buch"&&p.d&&!p.del&&(p.spot||+p.nights>1);
+function dayInsSheet(d){
+  openSheet("➕ Tag einfügen",`<div class="card"><b>${fmtDay(d)}</b><div class="mut small" style="margin:6px 0 10px">Die Reise wird einen Tag länger (neu bis ${fmtDay(addD(S.trip.end,1))}). Alle späteren Tage rücken mit allen Einträgen um einen Tag nach hinten – <b>es wird nichts gelöscht</b>.<br>Steht ihr in der Nacht davor schon auf einem Platz und bleibt auch danach dort, wird der Aufenthalt um eine Nacht länger (als „Buchung prüfen“ markiert – verlängern musst du selbst).</div>
+    <button class="btn big" data-act="dayInsGo" data-a="${d}" data-b="vor">⬆️ Neuer Tag <b>vor</b> ${fmtShort(d)}</button>
+    <button class="btn big sec" style="margin-top:8px" data-act="dayInsGo" data-a="${d}" data-b="nach">⬇️ Neuer Tag <b>nach</b> ${fmtShort(d)}</button></div>`);
+}
+async function dayInsert(nd){
+  const t=S.trips.find(x=>x.id===S.trip.id)||S.trip; let lang=0;
+  for (const p of S.plan) if (istAufenthalt(p)&&p.d<nd&&addD(p.d,naechte(p))>nd){ p.nights=naechte(p)+1; p.pruefen=1; await put("plan",p); lang++; }
+  const n=await moveDays(x=>x>=nd?addD(x,1):x, true);
+  t.end=addD(t.end,1); await put("trips",t);
+  await loadTrips(); await loadTrip(t.id); closeSheet(); render(); markDirty(); sync();
+  toast(`➕ ${fmtDay(nd)} eingefügt – Reise jetzt bis ${fmtShort(t.end)}${n?` · ${n} Einträge nach hinten gerückt`:""}${lang?` · ${lang} Aufenthalt um 1 Nacht verlängert (Buchung prüfen)`:""}`, 7000);
+}
+const tbInhalt=d=>S.entries.some(e=>e.d===d&&(e.ti||"").trim())||S.texts.some(x=>x.d===d&&(x.x||"").trim());
+function dayDelSheet(d){
+  const t=S.trip; if (t.start===t.end) return toast("Die Reise hat nur diesen einen Tag – zum Absagen: Mehr → Reisen", 5000);
+  if (tbInhalt(d)) return toast("An diesem Tag steht schon etwas im Tagebuch – der Tag wird nicht gelöscht", 5000);
+  const kurz=S.plan.filter(p=>istAufenthalt(p)&&p.d<=d&&d<addD(p.d,naechte(p))&&naechte(p)>1);
+  const its=S.plan.filter(p=>p.d===d&&!kurz.includes(p)), ziel=d===t.start?addD(d,1):addD(d,-1);
+  const info=`Die Reise wird einen Tag kürzer (neu bis ${fmtDay(addD(t.end,-1))}). Alle späteren Tage rücken um einen Tag nach vorne.${kurz.length?`<br>🏕️ ${kurz.map(p=>esc(p.ti)).join(", ")}: eine Nacht weniger (als „Buchung prüfen“ markiert – stornieren/umbuchen musst du selbst).`:""}`;
+  openSheet("🗑️ Tag löschen",`<div class="card"><b>${fmtDay(d)}</b><div class="mut small" style="margin:6px 0 10px">${info}</div>
+    ${its.length?`<div class="small"><b>${its.length} ${its.length===1?"Eintrag":"Einträge"} an diesem Tag:</b> ${its.slice(0,6).map(p=>esc(p.ti)).join(", ")}${its.length>6?" …":""}</div>
+    <button class="btn big" style="margin-top:12px" data-act="dayDelGo" data-a="${d}" data-b="hin">↪️ Einträge auf ${fmtShort(ziel)} legen${d===t.start?" (der neue erste Tag)":""}</button>
+    <button class="btn big warn" style="margin-top:8px" data-act="dayDelGo" data-a="${d}" data-b="weg">🗑️ Einträge löschen</button>
+    <div class="mut small" style="margin-top:6px">Beim Löschen kommen Orte zurück zu „Ideen &amp; Ziele“ (ohne Tag), Programmpunkte und Buchungen sind weg.</div>`
+    :`<button class="btn big warn" data-act="dayDelGo" data-a="${d}" data-b="weg">🗑️ Tag löschen</button>`}</div>`);
+}
+async function dayDelete(d, art){
+  const t=S.trips.find(x=>x.id===S.trip.id)||S.trip; if (t.start===t.end||tbInhalt(d)) return;
+  const ziel=d===t.start?d:addD(d,-1); let n=0, kurz=0;
+  for (const p of S.plan) if (istAufenthalt(p)&&p.d<=d&&d<addD(p.d,naechte(p))&&naechte(p)>1){ p.nights=naechte(p)-1; p.pruefen=1; if (p.d===d) p.d=addD(d,1); await put("plan",p); kurz++; }
+  if (art==="weg"){
+    for (const p of S.plan.filter(x=>x.d===d)){ if (p.k==="ort"){ delete p.d; await put("plan",p); } else { S.plan=S.plan.filter(x=>x.id!==p.id); await remove("plan",p.id); } n++; }
+    localStorage.removeItem("rt_as_abf_"+t.id+"_"+d);
+  }
+  // leere Tagebuch-Hüllen des Tages weg, damit nichts überschrieben wird
+  for (const e of S.entries.filter(e=>e.d===d)){ S.entries=S.entries.filter(x=>x!==e); await remove("entries",e.id); }
+  for (const x of S.texts.filter(x=>x.d===d)){ S.texts=S.texts.filter(y=>y!==x); await remove("texts",x.id); }
+  const m=await moveDays(x=>x===d?ziel:x>d?addD(x,-1):x, true);
+  t.end=addD(t.end,-1); await put("trips",t);
+  await loadTrips(); await loadTrip(t.id); closeSheet(); render(); markDirty(); sync();
+  toast(`🗑️ ${fmtDay(d)} gelöscht – Reise jetzt bis ${fmtShort(t.end)}${art==="weg"&&n?` · ${n} Einträge entfernt`:""}${m?` · ${m} Einträge verschoben`:""}${kurz?` · ${kurz} Aufenthalt um 1 Nacht kürzer (Buchung prüfen)`:""}`, 7000);
+}
+
+/* ---- Gespeicherte Packlisten (für alle Geräte am Heimserver, Kopie im Gerät für offline) ---- */
+async function packListen(){
+  let m=LS.get("rt_packlisten",{});
+  if (SRV) try{ const r=await fetch(SRV+"/db/packlisten.json",{cache:"no-store"}); if (r.ok){ m={}; for (const [k,v] of Object.entries((await r.json())||{})) if (v&&v.name&&!v.del) m[k]=v; LS.set("rt_packlisten",m); } }catch(e){}
+  return Object.values(m).sort((a,b)=>a.name.localeCompare(b.name,"de"));
+}
+async function packListPut(o){
+  const m=LS.get("rt_packlisten",{}); if (o.del) delete m[o.id]; else m[o.id]=o; LS.set("rt_packlisten",m);
+  if (!SRV) return false;
+  try{ const r=await fetch(`${SRV}/db/packlisten/${o.id}.json`,o.del?{method:"DELETE"}:{method:"PUT",body:JSON.stringify(o)}); return r.ok; }catch(e){ return false; }
+}
+async function packWahl(){
+  openSheet("📋 Packliste einfügen",`<div class="card mut">⏳ Lade gespeicherte Listen …</div>`);
+  const l=await packListen(), std=Object.values(PACK).reduce((s,x)=>s+x.length,0);
+  openSheet("📋 Packliste einfügen",`<div class="card"><div class="mut small" style="margin-bottom:8px">Was schon auf der Liste steht, wird nicht doppelt eingefügt.</div><div class="list">
+    <div class="it"><div class="grow"><b>🧳 Standard-Packliste</b><div class="mut small">${std} Dinge</div></div><button class="btn sm" data-act="packIns" data-a="std">Einfügen</button></div>
+    ${l.map(x=>`<div class="it"><div class="grow"><b>${esc(x.name)}</b><div class="mut small">${x.items.length} Dinge${x.an?` · von ${esc(x.an)}`:""}${x.at?` · ${fmtShort(ymd(x.at))}`:""}</div></div><button class="btn sm" data-act="packIns" data-a="${x.id}">Einfügen</button><button class="x" data-act="packListDel" data-a="${x.id}" title="Gespeicherte Liste löschen">✕</button></div>`).join("")}
+    </div>${l.length?"":`<div class="mut small" style="margin-top:8px">Noch keine eigenen Listen. Tipp: Liste zusammenstellen und mit „💾 Liste speichern als …“ ablegen, z. B. „Packliste für UK“.</div>`}</div>`);
 }
 
 function moneySheet(){
@@ -1385,7 +1466,32 @@ const ACT={
   async pSearch(){ const q=$("#pq").value.trim(); if (!q) return; const box=$("#pRes"); box.innerHTML='<div class="mut">Suche …</div>';
     try{ const r=await (AS?AS.withProg("🔎 Ortssuche","Orte werden gesucht (OpenStreetMap) …",()=>placeSearch(q)):placeSearch(q)); S._res=r; box.innerHTML=r.map((x,i)=>`<div class="it"><div class="grow"><b>${esc(x.name||x.display_name.split(",")[0])}</b><div class="mut small">${esc(x.display_name)}</div></div><button class="btn sm" data-act="pPick" data-a="${i}">＋</button></div>`).join("")||'<div class="mut">Nichts gefunden.</div>'; }catch(e){ box.innerHTML='<div class="mut">Keine Verbindung.</div>'; } },
   async pPick(a){ const x=S._res[+a]; await addPlan({k:"ort",ti:x.name||x.display_name.split(",")[0],note:x.display_name.split(",").slice(1,3).join(",").trim(),lat:+x.lat,lon:+x.lon}); toast("📍 Gemerkt"); render(); },
-  async pAdd(){ const v=$("#pAdd").value.trim(); if (!v) return; await addPlan({k:S.planSeg,ti:v}); render(); $("#pAdd").focus(); },
+  async pAdd(a){ const k=a||S.planSeg, id=a?"#pAdd_"+a:"#pAdd", v=$(id).value.trim(); if (!v) return; await addPlan({k,ti:v}); render(); const i=$(id); if (i) i.focus(); },
+  ccOpen(){ // nur öffnen, nichts auslesen. Android: App (falls installiert), sonst Webseite
+    const web="https://www.campercontact.com/de";
+    if (/Android/i.test(navigator.userAgent)) location.href="intent://www.campercontact.com/de#Intent;scheme=https;package=nl.nkc.camperplaats;S.browser_fallback_url="+encodeURIComponent(web)+";end";
+    else window.open(web,"_blank","noopener"); },
+  packWahl:()=>packWahl(),
+  async packSave(){
+    const n=(prompt("Aktuelle Packliste speichern als … (z. B. „Packliste für UK“)",S.trip?"Packliste "+S.trip.title:"")||"").trim(); if (!n) return;
+    const items=S.plan.filter(p=>p.k==="pack").map(p=>({ti:p.ti,cat:p.cat||""}));
+    const l=await packListen(), alt=l.find(x=>x.name.toLowerCase()===n.toLowerCase());
+    if (alt&&!confirm(`„${alt.name}“ gibt es schon. Überschreiben?`)) return;
+    const o={id:alt?alt.id:uid(),name:n,items,an:(me&&me.name)||"",at:Date.now()};
+    const ok=await packListPut(o); toast(ok?`💾 „${n}“ gespeichert (${items.length} Dinge)`:`💾 „${n}“ nur auf diesem Gerät gespeichert (Heimserver nicht erreichbar)`, 4000); },
+  async packIns(a){
+    const l=a==="std"?{name:"Standard-Packliste",items:Object.entries(PACK).flatMap(([cat,its])=>its.map(ti=>({ti,cat})))}:(await packListen()).find(x=>x.id===a); if (!l) return;
+    const da=new Set(S.plan.filter(p=>p.k==="pack").map(p=>p.ti.trim().toLowerCase())); let n=0;
+    for (const it of l.items) if (!da.has(it.ti.trim().toLowerCase())){ await addPlan({k:"pack",ti:it.ti,cat:it.cat||undefined}); da.add(it.ti.trim().toLowerCase()); n++; }
+    closeSheet(); render(); toast(n?`🧳 ${n} Dinge aus „${l.name}“ eingefügt`:`Alles aus „${l.name}“ steht schon auf der Liste`, 4000); },
+  async packListDel(a){
+    const l=(await packListen()).find(x=>x.id===a); if (!l) return;
+    if (!confirm(`Gespeicherte Liste „${l.name}“ löschen? (Die Packliste dieser Reise bleibt, wie sie ist.)`)) return;
+    await packListPut({id:a,del:1}); packWahl(); },
+  dayIns:a=>dayInsSheet(a),
+  async dayInsGo(a,b){ await dayInsert(b==="vor"?a:addD(a,1)); },
+  dayDel:a=>dayDelSheet(a),
+  async dayDelGo(a,b){ await dayDelete(a,b); },
   async addDayItem(d){ const i=document.querySelector(`[data-add-day="${d}"]`), v=i.value.trim(); if (!v) return; await addPlan({k:"tag",ti:v,d}); render(); },
   async packTpl(){ for (const [cat,items] of Object.entries(PACK)) for (const ti of items) await addPlan({k:"pack",ti,cat}); render(); },
   async pDone(a,b){ const p=S.plan.find(x=>x.id===a); p.done=b.checked; await put("plan",p); render(); },
