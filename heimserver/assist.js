@@ -1540,7 +1540,17 @@ async function mailPoll(only) {
   })();
   return mailBusy;
 }
-setInterval(() => { mailPoll().catch(() => {}); }, 10 * 60e3).unref();
+// Keine Antwort: nach 5 Tagen Erinnerung (mit Nachfrage-Mail in der App), nach weiteren 5 Tagen Bescheid und aus der Liste entfernen
+function mailErinnern() {
+  const now = Date.now(), T = 5 * 864e5; let ch = false;
+  for (const w of Object.values(WATCH)) {
+    if (w.status !== "wartet" || !w.addr) continue;
+    if (!w.erinnert && now - w.at > T) { w.erinnert = now; ch = true; if (PUSH) try { PUSH(w.trip, w.au, { title: `⏰ Keine Antwort von ${w.platz}`, body: "Seit 5 Tagen keine Antwort – tippen: fertige Nachfrage-Mail in der Landessprache.", url: "./#mail=" + w.id, tag: "mail_" + w.id }); } catch (e) {} log("Erinnerung", w.trip, w.platz); }
+    else if (w.erinnert && now - w.erinnert > T) { delete WATCH[w.id]; try { fs.rmSync(mailFile(w.id), { force: true }); } catch (e) {} ch = true; if (PUSH) try { PUSH(w.trip, w.au, { title: `🗑️ ${w.platz}: keine Antwort`, body: "Auch nach der Erinnerung keine Antwort – die Anfrage ist aus der Liste entfernt. Am besten einen anderen Platz suchen.", url: "./", tag: "mail_" + w.id }); } catch (e) {} log("Anfrage ohne Antwort entfernt", w.trip, w.platz); }
+  }
+  if (ch) wSave();
+}
+setInterval(() => { mailPoll().catch(() => {}).finally(() => { try { mailErinnern(); } catch (e) { log("Erinnern", e.message); } }); }, 10 * 60e3).unref();
 setTimeout(() => { mailPoll().catch(() => {}); }, 90e3).unref();
 function watchOf(tid, id) { const w = WATCH[id]; if (!w || w.trip !== tid) throw httpErr(404, "Anfrage nicht gefunden"); return w; }
 async function mailHandle(p0, M, b, tid, q) {
@@ -1557,7 +1567,7 @@ async function mailHandle(p0, M, b, tid, q) {
     if (addr && !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(addr)) throw httpErr(400, "Das sieht nicht wie eine E-Mail-Adresse aus");
     WATCH[id] = { ...(alt || {}), id, trip: tid, plan: str(b.plan, 40), platz: str(b.platz, 120), addr, betreff: str(b.betreff, 200), text: str(b.text, 4000), sprache: str(b.sprache, 8),
       ankunft: /^\d{4}-\d\d-\d\d$/.test(b.ankunft || "") ? b.ankunft : null, nights: Math.max(1, Math.min(60, +b.nights || 1)), uhrzeit: str(b.uhrzeit, 5), personen: +b.personen || null, namen: str(b.namen, 80),
-      au: str(b.au, 40), an: str(b.an, 60), at: alt && b.behalten ? alt.at : Date.now(), status: alt && alt.status === "antwort" && b.behalten ? "antwort" : "wartet" };
+      au: str(b.au, 40), an: str(b.an, 60), at: alt && b.behalten ? alt.at : Date.now(), status: alt && alt.status === "antwort" && b.behalten ? "antwort" : "wartet", erinnert: b.behalten && alt ? alt.erinnert || null : null };
     wSave(); return mailsOf(tid);
   }
   if (p0 === "mailcheck" && M === "POST") { if (b.id) watchOf(tid, b.id); await mailPoll(b.id || null); for (const w of Object.values(WATCH).filter(x => x.trip === tid && x.status === "antwort")) await mailKiFill(w); return mailsOf(tid); }
@@ -1577,7 +1587,7 @@ async function mailHandle(p0, M, b, tid, q) {
     try { r2.ki = await mailKi(w, r2); } catch (e) { r2.kiFehler = e.message; } writeJson(mailFile(w.id), arr);
     return { ...mailsOf(tid), id: w.id };
   }
-  if (p0 === "mailstatus" && M === "POST") { const w = watchOf(tid, b.id); if (["erledigt", "wartet", "antwort"].includes(b.status)) w.status = b.status; wSave(); return mailsOf(tid); }
+  if (p0 === "mailstatus" && M === "POST") { const w = watchOf(tid, b.id); if (["erledigt", "wartet", "antwort"].includes(b.status)) { if (b.status === "wartet" && w.status !== "wartet") { w.at = Date.now(); w.erinnert = null; } w.status = b.status; } wSave(); return mailsOf(tid); }
   if (p0 === "mailweg" && M === "POST") { const w = watchOf(tid, b.id); delete WATCH[w.id]; try { fs.rmSync(mailFile(w.id), { force: true }); } catch (e) {} wSave(); return mailsOf(tid); }
   return null;
 }

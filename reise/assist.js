@@ -477,7 +477,23 @@ const ASSIST = (() => {
   function wStatus(w) {
     if (w.status === "erledigt") return "✅ erledigt";
     if (w.status === "antwort") { const l = (w.mails || [])[w.mails.length - 1], k = l && l.ki; return `📩 Antwort da${k && k.frei ? " · " + FREI_TXT[k.frei] : ""}`; }
+    if (w.erinnert) return `⏰ keine Antwort seit ${fmtDT(w.at)} – nachfragen? (wird am ${fmtShort(ymd(w.erinnert + 5 * 864e5))} ohne Antwort entfernt)`;
     return `⏳ wartet auf Antwort seit ${fmtDT(w.at)}${w.addr ? "" : " (keine Adresse – Antwort über „Teilen“)"}`;
+  }
+  // Nachfrage-Mail ohne KI: feste, höfliche Vorlage in der Sprache der Anfrage (sonst Englisch), mit der ursprünglichen Anfrage darunter
+  const NACHFRAGE = {
+    de: { b: "Erinnerung: ", n: n => n > 1 ? `für ${n} Nächte` : "für eine Nacht", t: (d, n, s, nm, txt) => `Guten Tag,\n\nvor einigen Tagen haben wir bei Ihnen wegen eines Stellplatzes angefragt (unsere Nachricht steht unten). Leider haben wir noch keine Antwort erhalten – vielleicht ist die Mail untergegangen.\n\nKönnten Sie uns bitte kurz mitteilen, ob ab ${d} ${n} noch ein Platz frei ist?\n\nVielen Dank und freundliche Grüße\n${nm}\n\n--- Unsere Anfrage vom ${s} ---\n${txt}` },
+    en: { b: "Reminder: ", n: n => n > 1 ? `for ${n} nights` : "for one night", t: (d, n, s, nm, txt) => `Dear Sir or Madam,\n\na few days ago we sent you an enquiry about a pitch (our message is below). Unfortunately we have not received a reply yet – perhaps the email got lost.\n\nCould you please let us know whether a pitch is still available from ${d} ${n}?\n\nMany thanks and kind regards\n${nm}\n\n--- Our enquiry of ${s} ---\n${txt}` },
+    fr: { b: "Rappel : ", n: n => n > 1 ? `pour ${n} nuits` : "pour une nuit", t: (d, n, s, nm, txt) => `Bonjour,\n\nil y a quelques jours, nous vous avons envoyé une demande pour un emplacement (notre message figure ci-dessous). Nous n'avons malheureusement pas encore reçu de réponse – peut-être que le message s'est perdu.\n\nPourriez-vous nous indiquer s'il reste un emplacement libre à partir du ${d} ${n} ?\n\nMerci beaucoup et cordialement\n${nm}\n\n--- Notre demande du ${s} ---\n${txt}` },
+    it: { b: "Promemoria: ", n: n => n > 1 ? `per ${n} notti` : "per una notte", t: (d, n, s, nm, txt) => `Buongiorno,\n\nalcuni giorni fa vi abbiamo inviato una richiesta per una piazzola (il nostro messaggio è qui sotto). Purtroppo non abbiamo ancora ricevuto risposta – forse l'e-mail è andata persa.\n\nPotreste gentilmente farci sapere se c'è ancora una piazzola libera dal ${d} ${n}?\n\nGrazie mille e cordiali saluti\n${nm}\n\n--- La nostra richiesta del ${s} ---\n${txt}` },
+    es: { b: "Recordatorio: ", n: n => n > 1 ? `para ${n} noches` : "para una noche", t: (d, n, s, nm, txt) => `Buenos días:\n\nhace unos días les enviamos una consulta sobre una parcela (nuestro mensaje está abajo). Lamentablemente todavía no hemos recibido respuesta; quizás el correo se haya perdido.\n\n¿Podrían indicarnos si aún queda una parcela libre a partir del ${d} ${n}?\n\nMuchas gracias y un cordial saludo\n${nm}\n\n--- Nuestra consulta del ${s} ---\n${txt}` },
+    nl: { b: "Herinnering: ", n: n => n > 1 ? `voor ${n} nachten` : "voor één nacht", t: (d, n, s, nm, txt) => `Goedendag,\n\nenkele dagen geleden hebben wij u een aanvraag voor een standplaats gestuurd (ons bericht staat hieronder). Helaas hebben wij nog geen antwoord ontvangen – misschien is de mail verloren gegaan.\n\nKunt u ons laten weten of er vanaf ${d} ${n} nog een plaats vrij is?\n\nHartelijk dank en vriendelijke groet\n${nm}\n\n--- Onze aanvraag van ${s} ---\n${txt}` },
+  };
+  function nachfrage(w) {
+    const l = NACHFRAGE[w.sprache] ? w.sprache : (w.sprache === "de" ? "de" : "en"), T = NACHFRAGE[l], f = fz(), loc = { de: "de-AT", en: "en-GB", fr: "fr-FR", it: "it-IT", es: "es-ES", nl: "nl-NL" }[l];
+    const d = w.ankunft ? dayDate(w.ankunft).toLocaleDateString(loc, { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : "", s = new Date(w.at).toLocaleDateString(loc);
+    const nm = (w.namen || f.namen || (me && me.name) || "").trim();
+    return { betreff: T.b + (w.betreff || ""), text: T.t(d, T.n(w.nights || 1), s, nm, w.text || ""), sprache: l };
   }
   function mailZeile(planId) {
     const w = watchFor(planId); if (!w) return "";
@@ -510,7 +526,7 @@ const ASSIST = (() => {
         <textarea class="astext" id="asMT_${m.i}_${j}">${esc(a.text)}</textarea>
         <details><summary class="small">Auf Deutsch (zum Verstehen)</summary><div class="small" style="white-space:pre-line;margin-top:6px">${esc(a.deutsch)}</div></details>
         ${/\[[^\]]+\]/.test(a.text) ? `<div class="small note" style="margin-top:6px">✏️ Bitte die Lücken in [eckigen Klammern] selbst ausfüllen.</div>` : ""}
-        <div class="row" style="margin-top:10px"><button class="btn sm" data-act="asMailCopy" data-a="${m.i}_${j}">📋 Kopieren</button>${m.addr || w.addr ? `<button class="btn sm sec" data-act="asMailSend" data-a="${m.i}_${j}" data-b="${esc(m.addr || w.addr)}">✉️ Im Mailprogramm öffnen</button>` : ""}</div></div>`).join("") : ""}`; };
+        <div class="row" style="margin-top:10px"><button class="btn sm" data-act="asMailCopy" data-a="${m.i}_${j}">📋 Kopieren</button>${m.addr || w.addr ? `<button class="btn sm sec" data-act="asMailSend" data-a="${m.i}_${j}" data-b="${esc(m.addr || w.addr)}">✉️ ${HANDY ? "Im Mailprogramm öffnen" : "In Gmail öffnen"}</button>` : ""}</div></div>`).join("") : ""}`; };
     openSheet("📬 " + w.platz, `<div class="card"><div><b>${wStatus(w)}</b></div>
       <div class="mut small">${w.addr ? "Adresse: " + esc(w.addr) + " · " : ""}${w.ankunft ? fmtShort(w.ankunft) + (w.nights > 1 ? `, ${w.nights} Nächte` : "") : ""}</div>
       ${w.text ? `<details style="margin-top:6px"><summary class="small">Unsere Anfrage</summary><div class="small" style="white-space:pre-line;margin-top:6px"><b>${esc(w.betreff || "")}</b>\n${esc(w.text)}</div></details>` : ""}
@@ -519,7 +535,10 @@ const ASSIST = (() => {
         ${w.status === "erledigt" ? `<button class="btn sm sec" data-act="asMailSt" data-a="${w.id}" data-b="wartet">↩️ Wieder beobachten</button>` : `<button class="btn sm sec" data-act="asMailSt" data-a="${w.id}" data-b="erledigt">✅ Erledigt</button>`}
         <button class="btn sm sec" data-act="asMailWeg" data-a="${w.id}">🗑️ Entfernen</button></div>
       <div class="mut small" style="margin-top:8px">Die App schickt nichts selbst ab – du kopierst die Antwort oder öffnest sie im Mailprogramm und sendest selbst.</div></div>
-      ${ms.map(mailHTML).join("") || `<div class="card mut small">Noch keine Antwort.${mailsLS().mail && mailsLS().mail.on ? " Der Heimserver schaut alle 10 Minuten nach." : " Kommt die Antwort, in Gmail auf „Teilen“ → Reisetagebuch tippen oder oben „Antwort einfügen“."}</div>`}`);
+      ${w.status === "wartet" && w.erinnert && w.addr ? (() => { const nf = nachfrage(w); return `<div class="card"><h3>📨 Freundlich nachfragen</h3><div class="mut small">Seit 5 Tagen keine Antwort. Fertige Nachfrage in der Sprache deiner Anfrage – bei Bedarf anpassen, dann selbst senden. Kommt bis ${fmtShort(ymd(w.erinnert + 5 * 864e5))} wieder nichts, bekommst du Bescheid und die Anfrage verschwindet aus der Liste.</div>
+        <div class="mut small" style="margin-top:8px">Betreff</div><input id="asMS_nf_0" value="${esc(nf.betreff)}"><textarea class="astext" id="asMT_nf_0">${esc(nf.text)}</textarea>
+        <div class="row" style="margin-top:10px"><button class="btn sm" data-act="asMailCopy" data-a="nf_0">📋 Kopieren</button><button class="btn sm sec" data-act="asMailSend" data-a="nf_0" data-b="${esc(w.addr)}">✉️ ${HANDY ? "Im Mailprogramm öffnen" : "In Gmail öffnen"}</button></div></div>`; })() : ""}
+      ${ms.map(mailHTML).join("") || `<div class="card mut small">Noch keine Antwort.${mailsLS().mail && mailsLS().mail.on ? " Der Heimserver schaut alle 10 Minuten nach. Kommt 5 Tage nichts, erinnert dich die App mit einer fertigen Nachfrage; kommt danach weitere 5 Tage nichts, bekommst du Bescheid und die Anfrage wird aus der Liste entfernt." : " Kommt die Antwort, in Gmail auf „Teilen“ → Reisetagebuch tippen oder oben „Antwort einfügen“."}</div>`}`);
   }
   // Antwort von Hand: aus „Teilen“ oder eingefügt
   function mailPasteSheet(text, wid) {
