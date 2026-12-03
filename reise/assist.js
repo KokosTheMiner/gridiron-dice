@@ -447,7 +447,7 @@ const ASSIST = (() => {
         <textarea class="astext" id="asT_${k}">${esc(x.text)}</textarea>
         <details><summary class="small">Auf Deutsch (zum Verstehen)</summary><div class="small" style="white-space:pre-line;margin-top:6px">${esc(x.deutsch)}</div></details>
         <div class="row" style="margin-top:10px"><button class="btn sm" data-act="asCopy" data-a="${k}">📋 Kopieren</button>
-        ${em ? `<a class="btn sm sec" href="mailto:${esc(em)}?subject=${encodeURIComponent(x.betreff)}&body=${encodeURIComponent(x.text)}" data-asmail="${k}">✉️ E-Mail</a>` : ""}
+        ${em ? `<a class="btn sm sec" href="mailto:${esc(em)}?subject=${encodeURIComponent(x.betreff)}&body=${encodeURIComponent(x.text)}" data-asmail="${k}" data-asplan="${p.id}">✉️ E-Mail</a>` : ""}
         ${intl ? `<a class="btn sm sec" href="https://wa.me/${intl}?text=${encodeURIComponent(x.text)}" target="_blank" rel="noopener" data-aswa="${k}">💬 WhatsApp</a>` : ""}
         ${tel ? `<a class="btn sm sec" href="sms:${esc(tel.replace(/[^\d+]/g, ""))}?body=${encodeURIComponent(x.text)}" data-assms="${k}">📱 SMS</a>` : ""}</div>
         ${!em && !tel ? `<div class="mut small" style="margin-top:6px">Keine E-Mail oder Telefonnummer gefunden – Text kopieren und über die Webseite schicken.</div>` : ""}</div>`; };
@@ -460,9 +460,93 @@ const ASSIST = (() => {
       <div class="row" style="margin-top:8px"><button class="btn sec grow" data-act="asTextDe" data-a="${p.id}">📝 Standardtext Deutsch</button><button class="btn sec grow" data-act="asTextEn" data-a="${p.id}">📝 Standardtext Englisch</button></div>
       <div class="mut small" style="margin-top:4px">Standardtext: fester Text mit deinen Angaben – sofort, kostenlos, auch ohne Netz.</div>
       <div class="mut small" style="margin-top:6px">Die App schickt nichts selbst ab. Du kopierst den Text oder öffnest E-Mail/WhatsApp/SMS und sendest ihn selbst.</div></div>
+      ${mailZeile(p.id)}
       ${tab === "spaet" ? variant("spaet", "🌙 Späte Ankunft") + variant("normal", "Normale Anfrage") : variant("normal", "Normale Anfrage") + variant("spaet", "🌙 Späte Ankunft")}
       ${bt && bt.ausnahme ? `<div class="card note small">⚠️ Die Vorlaufzeit ist länger als die Zeit bis zur Ankunft – der Text fragt deshalb ausdrücklich nach einer Ausnahme.</div>` : ""}`);
   }
+  /* ---------- Antworten der Plätze (Heimserver liest nur Mails dieser Plätze; senden tust du selbst) ---------- */
+  const MKEY = () => "rt_as_mails_" + S.trip.id;
+  const mailsLS = () => LS.get(MKEY(), { anfragen: [], mail: null });
+  const watchFor = planId => mailsLS().anfragen.find(w => w.plan === planId);
+  const FREI_TXT = { ja: "✅ Platz frei", nein: "❌ kein Platz frei", teilweise: "◐ teilweise frei", unklar: "❔ noch unklar" };
+  function mailSet(r) { if (r && r.anfragen) LS.set(MKEY(), { anfragen: r.anfragen, mail: r.mail, at: Date.now() }); return r; }
+  async function mailsLaden() { try { return mailSet(await call("mails")); } catch (e) { return mailsLS(); } }
+  function wStatus(w) {
+    if (w.status === "erledigt") return "✅ erledigt";
+    if (w.status === "antwort") { const l = (w.mails || [])[w.mails.length - 1], k = l && l.ki; return `📩 Antwort da${k && k.frei ? " · " + FREI_TXT[k.frei] : ""}`; }
+    return `⏳ wartet auf Antwort seit ${fmtDT(w.at)}${w.addr ? "" : " (keine Adresse – Antwort über „Teilen“)"}`;
+  }
+  function mailZeile(planId) {
+    const w = watchFor(planId); if (!w) return "";
+    return `<div class="card note"><div class="row"><div class="grow small"><b>${wStatus(w)}</b></div><button class="btn sm" data-act="asMail" data-a="${w.id}">📬 Ansehen</button></div></div>`;
+  }
+  async function mailWatch(planId, k) {
+    const p = S.plan.find(x => x.id === planId); if (!p || !p.bt || !p.bt[k] || !p.spot) return;
+    const f = fz(), s = p.spot, x = p.bt[k];
+    try {
+      const r = mailSet(await call("mailwatch", { plan: p.id, platz: s.name, addr: s.email && s.email.wert, betreff: x.betreff, text: x.text, sprache: p.bt.sprache, ankunft: p.d, nights: p.nights, uhrzeit: p.bt.uhrzeit, personen: f.personen, namen: f.namen, au: me && me.id, an: me && me.name }));
+      toast(r.mail && r.mail.on ? "📬 Der Heimserver schaut alle 10 Minuten nach der Antwort und meldet sich." : "📬 Anfrage gemerkt. Das Postfach ist am Heimserver noch nicht eingerichtet – die Antwort kannst du über „Teilen“ übernehmen.", 6000);
+    } catch (e) {}
+  }
+  async function mailOpen(id) { S.tab = "plan"; S.planSeg = "buch"; render(); await mailsLaden(); mailSheet(id); }
+  function mailSheet(id) {
+    const w = mailsLS().anfragen.find(x => x.id === id); if (!w) return toast("Diese Anfrage gibt es nicht mehr");
+    const ms = (w.mails || []).slice().reverse();
+    const mailHTML = m => { const k = m.ki;
+      return `<div class="card"><div class="mut small">${m.quelle === "geteilt" ? "📋 von Hand übernommen" : "📩 aus dem Postfach"} · ${esc(m.from || "")} · ${fmtDT(m.date || m.at)}</div>
+        ${m.subject ? `<div><b>${esc(m.subject)}</b></div>` : ""}
+        ${k ? `<div style="margin-top:8px"><b>${FREI_TXT[k.frei] || ""}</b>${k.kurz ? ` – ${esc(k.kurz)}` : ""}</div>
+          ${k.fakten.length ? `<ul class="small" style="margin:6px 0 0 18px;padding:0">${k.fakten.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+          ${k.fragen.length ? `<div class="small" style="margin-top:6px"><b>Der Platz fragt:</b></div><ul class="small" style="margin:2px 0 0 18px;padding:0">${k.fragen.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+          <details ${k.sprache === "de" ? "" : "open"} style="margin-top:8px"><summary class="small">🇩🇪 Auf Deutsch</summary><div class="small" style="white-space:pre-line;margin-top:6px">${esc(k.deutsch)}</div></details>` : ""}
+        <details style="margin-top:6px" ${k ? "" : "open"}><summary class="small">Original</summary><div class="small" style="white-space:pre-line;margin-top:6px">${esc(m.neu)}</div>${m.alt ? `<details><summary class="small mut">zitierter Verlauf</summary><div class="small mut" style="white-space:pre-line">${esc(m.alt)}</div></details>` : ""}</details>
+        ${k ? `<div class="mut small" style="margin-top:6px">Übersetzung &amp; Stichpunkte: KI (Haiku) am ${fmtDT(k.at)} – im Zweifel gilt das Original.</div>`
+          : `${m.kiFehler ? `<div class="small note" style="margin-top:6px">⚠️ ${esc(m.kiFehler)}</div>` : ""}<button class="btn" style="margin-top:8px" data-act="asMailKi" data-a="${w.id}" data-b="${m.i}">🤖 Übersetzen &amp; Antwort vorschlagen (ca. ${usd((A.status && A.status.est && A.status.est.mail) || 0.004)})</button>`}
+      </div>
+      ${k ? k.antworten.map((a, j) => `<div class="card"><h3>✍️ ${esc(a.titel)}</h3><div class="mut small">Betreff</div><input id="asMS_${m.i}_${j}" value="${esc(a.betreff)}">
+        <textarea class="astext" id="asMT_${m.i}_${j}">${esc(a.text)}</textarea>
+        <details><summary class="small">Auf Deutsch (zum Verstehen)</summary><div class="small" style="white-space:pre-line;margin-top:6px">${esc(a.deutsch)}</div></details>
+        ${/\[[^\]]+\]/.test(a.text) ? `<div class="small note" style="margin-top:6px">✏️ Bitte die Lücken in [eckigen Klammern] selbst ausfüllen.</div>` : ""}
+        <div class="row" style="margin-top:10px"><button class="btn sm" data-act="asMailCopy" data-a="${m.i}_${j}">📋 Kopieren</button>${m.addr || w.addr ? `<button class="btn sm sec" data-act="asMailSend" data-a="${m.i}_${j}" data-b="${esc(m.addr || w.addr)}">✉️ Im Mailprogramm öffnen</button>` : ""}</div></div>`).join("") : ""}`; };
+    openSheet("📬 " + w.platz, `<div class="card"><div><b>${wStatus(w)}</b></div>
+      <div class="mut small">${w.addr ? "Adresse: " + esc(w.addr) + " · " : ""}${w.ankunft ? fmtShort(w.ankunft) + (w.nights > 1 ? `, ${w.nights} Nächte` : "") : ""}</div>
+      ${w.text ? `<details style="margin-top:6px"><summary class="small">Unsere Anfrage</summary><div class="small" style="white-space:pre-line;margin-top:6px"><b>${esc(w.betreff || "")}</b>\n${esc(w.text)}</div></details>` : ""}
+      <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:6px">${w.status !== "erledigt" && w.addr ? `<button class="btn sm sec" data-act="asMailCheck" data-a="${w.id}">🔄 Jetzt nachsehen</button>` : ""}
+        <button class="btn sm sec" data-act="asMailPaste" data-a="${w.id}">📋 Antwort einfügen</button>
+        ${w.status === "erledigt" ? `<button class="btn sm sec" data-act="asMailSt" data-a="${w.id}" data-b="wartet">↩️ Wieder beobachten</button>` : `<button class="btn sm sec" data-act="asMailSt" data-a="${w.id}" data-b="erledigt">✅ Erledigt</button>`}
+        <button class="btn sm sec" data-act="asMailWeg" data-a="${w.id}">🗑️ Entfernen</button></div>
+      <div class="mut small" style="margin-top:8px">Die App schickt nichts selbst ab – du kopierst die Antwort oder öffnest sie im Mailprogramm und sendest selbst.</div></div>
+      ${ms.map(mailHTML).join("") || `<div class="card mut small">Noch keine Antwort.${mailsLS().mail && mailsLS().mail.on ? " Der Heimserver schaut alle 10 Minuten nach." : " Kommt die Antwort, in Gmail auf „Teilen“ → Reisetagebuch tippen oder oben „Antwort einfügen“."}</div>`}`);
+  }
+  // Antwort von Hand: aus „Teilen“ oder eingefügt
+  function mailPasteSheet(text, wid) {
+    const ws = mailsLS().anfragen, buch = S.plan.filter(p => p.k === "buch" && p.spot && !p.del).sort((a, b) => (a.d || "").localeCompare(b.d || ""));
+    A._mp = { text: text || "" };
+    openSheet("📩 Antwort übernehmen", `<div class="card"><div class="mut small">Die KI übersetzt die Antwort und schlägt eine Antwort in der Landessprache vor. Gesendet wird nichts.</div>
+      <label>Von welchem Platz?</label><select id="asMpW">${wid ? "" : `<option value="">– bitte wählen –</option>`}${ws.filter(w => !wid || w.id === wid).map(w => `<option value="w:${w.id}" ${w.addr && String(text || "").toLowerCase().includes(w.addr.split("@")[1]) ? "selected" : ""}>${esc(w.platz)}${w.ankunft ? " · " + fmtShort(w.ankunft) : ""}</option>`).join("")}${wid ? "" : buch.filter(p => !ws.some(w => w.plan === p.id)).map(p => `<option value="p:${p.id}">${esc(p.spot.name || p.ti)}${p.d ? " · " + fmtShort(p.d) : ""}</option>`).join("")}</select>
+      <label>Text der Antwort</label><textarea class="astext" id="asMpT" placeholder="Hier die Mail des Platzes einfügen">${esc(text || "")}</textarea>
+      <div class="row" style="margin-top:6px"><button class="btn sm sec" data-act="asMpPaste">📋 Aus Zwischenablage</button></div>
+      <button class="btn big" style="margin-top:12px" data-act="asMpGo">🤖 Übersetzen &amp; Antwort vorschlagen</button></div>`);
+  }
+  async function mailPasteGo() {
+    const v = $("#asMpW").value, text = $("#asMpT").value.trim(); if (!v) return toast("Bitte den Platz wählen"); if (text.length < 10) return toast("Bitte den Text der Antwort einfügen");
+    const b = { text, au: me && me.id, an: me && me.name };
+    if (v.startsWith("w:")) b.id = v.slice(2); else { const p = S.plan.find(x => x.id === v.slice(2)); if (!p) return; Object.assign(b, { plan: p.id, platz: p.spot.name || p.ti, ankunft: p.d, nights: p.nights }); }
+    try { const r = mailSet(await withProg("📩 Antwort", "Die KI übersetzt und schreibt Antwortvorschläge …", () => call("mailtext", b), 10, "dauert meist 5 bis 15 Sekunden")); mailSheet(r.id); }
+    catch (e) { toast(e.message, 6000); }
+  }
+  function mailBoxHTML() { return SRV ? `<div class="card" id="asMailBox"><h3>📬 Anfragen &amp; Antworten</h3><div class="mut small">lädt …</div></div>` : ""; }
+  async function mountMailBox() {
+    const el = document.getElementById("asMailBox"); if (!el) return;
+    const draw = r => { const e = document.getElementById("asMailBox"); if (!e) return; const l = (r && r.anfragen) || [], m = r && r.mail;
+      e.innerHTML = `<h3>📬 Anfragen &amp; Antworten</h3>${l.map(w => `<div class="it"><div class="grow"><b>${esc(w.platz)}</b><div class="small">${wStatus(w)}</div></div><button class="btn sm ${w.status === "antwort" ? "" : "sec"}" data-act="asMail" data-a="${w.id}">Öffnen</button></div>`).join("") || `<div class="mut small">Noch keine Anfrage. Schick beim Buchungstext eine E-Mail über den Knopf „✉️ E-Mail“ – dann wartet die App auf die Antwort.</div>`}
+        <div class="mut small" style="margin-top:8px">${m && m.on ? (m.ok === false ? "⚠️ Postfach: " + esc(m.fehler || "Fehler") : "Der Heimserver schaut alle 10 Minuten im Postfach nach – nur nach Mails dieser Plätze.") : "Postfach am Heimserver nicht eingerichtet: Antwort in Gmail über „Teilen“ → Reisetagebuch übernehmen."}</div>
+        <button class="btn sm sec" style="margin-top:6px" data-act="asMailPaste">📋 Antwort von Hand einfügen</button>`; };
+    draw(mailsLS()); draw(await mailsLaden());
+  }
+  const mailVal = a => { const [i, j] = String(a).split("_"); return { s: ($("#asMS_" + i + "_" + j) || {}).value || "", t: ($("#asMT_" + i + "_" + j) || {}).value || "" }; };
+  document.addEventListener("click", ev => { const a = ev.target.closest && ev.target.closest("[data-asmail][data-asplan]"); if (a) mailWatch(a.dataset.asplan, a.dataset.asmail); });
+
   async function textGo(planId) {
     const p = S.plan.find(x => x.id === planId); if (!p) return;
     const f = fz(); const d = $("#asTD").value, n = +$("#asTN").value || 1, u = $("#asTU").value, pers = +$("#asTP").value || f.personen;
@@ -673,7 +757,7 @@ const ASSIST = (() => {
   function mehrInner() {
     const s = A.status, f = fz();
     const ok = (b, t, miss) => `<div class="small">${b ? "✅" : "⚪"} ${t}${b ? "" : ` – <span class="mut">${miss}</span>`}</div>`;
-    const st = s ? ok(s.anthropic && s.sdk, "KI (Anthropic)", !s.anthropic ? "Schlüssel fehlt am Heimserver" : "Anthropic-Paket fehlt am Heimserver") + ok(s.ors, "Fahrzeiten (openrouteservice)", "nicht eingerichtet – es gibt nur Luftlinie") + ok(s.google, "Sterne (Google Maps)", "nicht eingerichtet – es steht „keine Bewertung“")
+    const st = s ? ok(s.anthropic && s.sdk, "KI (Anthropic)", !s.anthropic ? "Schlüssel fehlt am Heimserver" : "Anthropic-Paket fehlt am Heimserver") + ok(s.ors, "Fahrzeiten (openrouteservice)", "nicht eingerichtet – es gibt nur Luftlinie") + ok(s.google, "Sterne (Google Maps)", "nicht eingerichtet – es steht „keine Bewertung“") + (s.mail ? ok(s.mail.on && s.mail.ok !== false, "Postfach (Antworten der Plätze)", s.mail.on ? "Fehler: " + esc(s.mail.fehler || "?") : "nicht eingerichtet – Antworten gehen über „Teilen“") + (s.mail.on ? `<div class="mut small" style="margin-left:22px">${s.mail.at ? "zuletzt nachgesehen " + fmtDT(s.mail.at) : "noch nicht nachgesehen"} · <a href="#" data-act="asMailTest">Verbindung testen</a></div>` : "") : "")
       : `<div class="note card small">⚠️ ${esc(A.err || "Heimserver nicht erreichbar")}</div>`;
     return `<h3>🤖 Reiseassistent</h3>${st}
       ${s ? `<div class="kpis" style="margin-top:10px"><div class="kpi"><b>${s.heute.n} / ${s.cfg.limit}</b><span>KI-Anfragen heute</span></div><div class="kpi"><b>${usd(s.heute.usd)}</b><span>Kosten heute</span></div><div class="kpi"><b>${usd(s.reise.usd)}</b><span>Kosten diese Reise</span></div></div>
@@ -1051,7 +1135,7 @@ const ASSIST = (() => {
   const ferryAn = d => ferries().find(f => f.ziel && f.ziel.lat != null && (f.ankunftD || f.d) === d); // Fähre, die an diesem Tag ankommt (mit Ankunftshafen)
   function buchHTML() {
     const fs = ferries();
-    return `<div class="card"><h3>⛴️ Fähren</h3>${fs.map(f => `<div class="it" style="align-items:flex-start"><div class="grow"><b>${esc(f.strecke || f.ti)}</b>
+    return mailBoxHTML() + `<div class="card"><h3>⛴️ Fähren</h3>${fs.map(f => `<div class="it" style="align-items:flex-start"><div class="grow"><b>${esc(f.strecke || f.ti)}</b>
         <div class="small">${f.d ? fmtDay(f.d, { weekday: "short", day: "numeric", month: "short" }) : "kein Datum"} · Abfahrt ${esc(f.zeit || "?")}${f.checkin ? ` · Check-in bis ${hm(toMin(f.zeit) - f.checkin)}` : ""}${f.hafen ? " · ab " + esc(f.hafen.name) : ""}</div>
         <div id="asF_${f.id}" class="small mut">…</div>
         <div class="row" style="margin-top:6px">${(f.tk || []).length ? `<button class="btn sm" data-act="asShowTk" data-a="${f.id}">🎫 Ticket zeigen</button>` : ""}<button class="btn sm sec" data-act="asFerry" data-a="${f.id}">✏️ Bearbeiten</button>${f.hafen ? `<a class="btn sm sec" href="${gmaps(f.hafen.lat, f.hafen.lon)}" target="_blank" rel="noopener">🗺️ Zum Hafen</a>` : ""}</div></div></div>`).join("") || '<div class="mut small">Noch keine Fähre eingetragen.</div>'}
@@ -1060,7 +1144,7 @@ const ASSIST = (() => {
       <button class="btn sec" style="margin-top:8px" data-act="asHand">＋ Platz übernehmen</button>
       <div class="mut small" style="margin-top:6px">Bei jeder Buchung kannst du mit 📎 Tickets (Foto, Screenshot, PDF) anhängen – sie liegen im Handy und privat am Heimserver, nie bei Freunden.</div></div>`;
   }
-  async function mountBuch() { ensureTickets(); for (const f of ferries()) { const el = document.getElementById("asF_" + f.id); if (!el) continue; const r = await ferryCheck(f).catch(() => null); const e2 = document.getElementById("asF_" + f.id); if (e2) e2.innerHTML = ferryHTML(r); } }
+  async function mountBuch() { ensureTickets(); mountMailBox(); for (const f of ferries()) { const el = document.getElementById("asF_" + f.id); if (!el) continue; const r = await ferryCheck(f).catch(() => null); const e2 = document.getElementById("asF_" + f.id); if (e2) e2.innerHTML = ferryHTML(r); } }
   function ferrySheet(id) {
     const f = id ? S.plan.find(p => p.id === id) : { checkin: 30, puffer: 15 }, v = fz();
     A._ferry = { hafen: f.hafen || null, start: f.start || null, ziel: f.ziel || null, id: id || null };
@@ -2165,6 +2249,16 @@ Google Maps bekommt dann nur noch den Rest der Tour.`)) {
     if (!out.name) { const first = t.split("\n").map(s => s.trim()).find(s => s && !/^https?:/.test(s) && !/^(hallo|hi)\b/i.test(s) && s.length < 90); if (first && !/gefunden|überprüfe|check/i.test(first)) out.name = first; }
     return out;
   }
+  // „Teilen“ in die App: Campercontact-Link / Platz → übernehmen; längerer Text (z. B. Mail aus Gmail) → fragen, ob es die Antwort eines Platzes ist
+  function shareIn(t) {
+    const txt = String(t || "").trim();
+    if (/campercontact\.com/i.test(txt) || txt.split(/\s+/).length < 15) return handSheet(txt);
+    A._sh = txt;
+    openSheet("📥 Geteilt", `<div class="card"><div class="small mut" style="white-space:pre-line;max-height:140px;overflow:hidden">${esc(txt.slice(0, 400))}${txt.length > 400 ? " …" : ""}</div>
+      <div style="margin:10px 0 6px"><b>Was ist das?</b></div>
+      <button class="btn big" data-act="asShMail">📩 Antwort eines Platzes – übersetzen &amp; Antwort vorschlagen</button>
+      <button class="btn big sec" style="margin-top:8px" data-act="asShPlatz">🏕️ Neuer Platz – übernehmen</button></div>`);
+  }
   function handSheet(text) {
     const li = linkInfo(text); A._hand = { pos: null, li };
     openSheet("🏕️ Platz übernehmen", `<div class="card note small">Trag die Angaben ein, wie du sie in Campercontact (oder auf der Webseite des Platzes) siehst. Die App liest Campercontact nicht selbst aus – sie merkt sich nur den Link. Danach erstellt sie den Buchungstext.</div>
@@ -2223,6 +2317,19 @@ Google Maps bekommt dann nur noch den Rest der Tour.`)) {
     asPickGo: (a, b) => pickGo(a, b),
     asText: a => textSheet(a),
     asLate: a => textSheet(a, "spaet"),
+    asMail: a => mailSheet(a),
+    asShMail: async () => { await mailsLaden(); mailPasteSheet(A._sh || ""); },
+    asShPlatz: () => handSheet(A._sh || ""),
+    asMailPaste: a => mailPasteSheet("", a || null),
+    asMpGo: () => mailPasteGo(),
+    async asMpPaste() { try { const t = await navigator.clipboard.readText(); if (t) $("#asMpT").value = t; else toast("Zwischenablage ist leer"); } catch (e) { toast("Kein Zugriff auf die Zwischenablage – bitte lange ins Feld tippen und „Einfügen“", 5000); } },
+    async asMailCheck(a) { try { const r = mailSet(await withProg("📬 Postfach", "Der Heimserver schaut nach der Antwort …", () => call("mailcheck", { id: a }), 10, "dauert ein paar Sekunden")); const w = r.anfragen.find(x => x.id === a); toast(w && w.status === "antwort" ? "📩 Antwort da" : (r.mail && r.mail.ok === false ? "⚠️ " + r.mail.fehler : "Noch keine Antwort"), 5000); mailSheet(a); } catch (e) { toast(e.message, 6000); } },
+    async asMailKi(a, b) { try { mailSet(await withProg("📩 Antwort", "Die KI übersetzt und schreibt Antwortvorschläge …", () => call("mailki", { id: a, i: b }), 10, "dauert meist 5 bis 15 Sekunden")); mailSheet(a); } catch (e) { toast(e.message, 6000); } },
+    async asMailSt(a, b) { try { mailSet(await call("mailstatus", { id: a, status: b })); toast(b === "erledigt" ? "✅ Erledigt – der Heimserver schaut nicht mehr nach" : "⏳ Wird wieder beobachtet"); mailSheet(a); } catch (e) { toast(e.message, 5000); } },
+    async asMailWeg(a) { if (!confirm("Diese Anfrage samt gespeicherten Antworten vom Heimserver entfernen? (Im Postfach bleibt alles.)")) return; try { mailSet(await call("mailweg", { id: a })); closeSheet(); render(); } catch (e) { toast(e.message, 5000); } },
+    async asMailCopy(a) { const v = mailVal(a); try { await navigator.clipboard.writeText(v.t); toast("📋 Antwort kopiert (Betreff: " + v.s + ")", 4000); } catch (e) { toast("Kopieren ging nicht – bitte im Textfeld markieren"); } },
+    asMailSend(a, b) { const v = mailVal(a); if (/\[[^\]]+\]/.test(v.t) && !confirm("Im Text sind noch Lücken in [eckigen Klammern]. Trotzdem im Mailprogramm öffnen?")) return; location.href = `mailto:${b}?subject=${encodeURIComponent(v.s)}&body=${encodeURIComponent(v.t)}`; },
+    async asMailTest() { try { const r = await call("mailtest", {}); const m = r.mail; toast(!m.on ? "Postfach ist am Heimserver nicht eingerichtet" : m.ok ? "✅ Postfach-Verbindung klappt" : "⚠️ " + m.fehler, 6000); render(); } catch (e) { toast(e.message, 5000); } },
     asTextGo: a => textGo(a), asTextDe: a => textVorlage(a, "de"), asTextEn: a => textVorlage(a, "en"),
     async asCopy(a) { const t = $("#asT_" + a); try { await navigator.clipboard.writeText(t.value); toast("📋 Kopiert"); } catch (e) { t.select(); toast("Text markiert – jetzt kopieren"); } },
     asFrei: () => freiSheet(),
@@ -2390,5 +2497,5 @@ textarea.astext{min-height:160px;font:15px/1.5 system-ui;margin-top:8px}
   }
   ACTS.asPark = a => { const d = $("#asTpMap") && A._tp ? A._tp.d : null; parkSheet(a, d ? () => tagPlan(d) : null); };
   ACTS.asParkSet = a => parkSet(a); ACTS.asParkAus = a => parkAus(a);
-  return { wipeTrip, parkZeile, nachtZeile, shareIn: t => handSheet(t), kasseHTML, mountKasse, entwurfHTML, mountEntwurf, withProg, planHTML, mountPlan, dayHTML, fillArrivals, tageHTML, mountTage, mehrHTML, mountMehr, buchHTML, mountBuch, routeHTML, mountRoute, ACT: ACTS };
+  return { wipeTrip, parkZeile, nachtZeile, shareIn, mailOpen, kasseHTML, mountKasse, entwurfHTML, mountEntwurf, withProg, planHTML, mountPlan, dayHTML, fillArrivals, tageHTML, mountTage, mehrHTML, mountMehr, buchHTML, mountBuch, routeHTML, mountRoute, ACT: ACTS };
 })();

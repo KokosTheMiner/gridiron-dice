@@ -1639,6 +1639,7 @@ function handleHash(){
   let m;
   if ((m=h.match(/join=([a-z0-9]+)\.([a-z0-9]+)/))) return joinTrip(m[1],m[2]);
   if (!S.trip) return;
+  if ((m=h.match(/mail=([a-f0-9]{6,})/))) return AS&&AS.mailOpen&&AS.mailOpen(m[1]);
   if ((m=h.match(/day=(\d{4}-\d\d-\d\d)/))) return openDay(m[1]);
   if (h.includes("track")) { localStorage.removeItem("rt_trkoff_"+today()); return startTracking(); }
   if (h.includes("comments")) return allComments();

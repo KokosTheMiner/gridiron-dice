@@ -425,5 +425,7 @@ async function handle(req, res, url) {
 // Reiseassistent (eigene Datei; ein Fehler dort darf das Tagebuch nicht stören)
 let assist = null;
 try { assist = require("./assist"); } catch (e) { log("Reiseassistent nicht geladen:", e.message); }
+// Antworten der Campingplätze: Benachrichtigung an den, der angefragt hat (sonst an alle Geräte der Reise)
+if (assist && assist.setPush) assist.setPush((trip, au, msg) => { const l = subsOf(trip), mine = l.filter(([, s]) => au && s.au === au); for (const [key] of (mine.length ? mine : l)) push(key, msg); });
 
 module.exports = { handle, flush: () => { flush(); if (assist) try { assist.flush(); } catch (e) {} } };
