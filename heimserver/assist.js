@@ -1206,13 +1206,22 @@ const istWerk = t => /^(car_repair|truck_repair)$/.test(t.shop || "") || t.craft
 // öffentliche Parkplätze (für „Parkplatz beim Ziel“) – private, Kunden- und Anrainerparkplätze, Garagenboxen nicht
 const istPark = t => t.amenity === "parking" && !/^(private|no|delivery|permit|employees|residents)$/.test(t.access || "") && !/^(garage_boxes|carports|sheds|garages)$/.test(t.parking || "");
 // Region ausschneiden, filtern und als Elemente (wie von Overpass) zurückgeben
+// Überseegebiete europäischer Länder weglassen (Karibik, Guayana, Réunion, Grönland …): Teile, deren Mitte außerhalb von Europa
+// (inkl. Kanaren, Madeira, Azoren) liegt, fallen weg – aber nur, wenn die Region überhaupt Teile in Europa hat.
+function nurEuropa(g) {
+  if (!g || g.type !== "MultiPolygon") return g;
+  const inEu = p => { const r = p[0]; let a = 90, b = -90, c = 180, d = -180; for (const [lo, la] of r) { a = Math.min(a, la); b = Math.max(b, la); c = Math.min(c, lo); d = Math.max(d, lo); } const la = (a + b) / 2, lo = (c + d) / 2; return la >= 27 && la <= 72 && lo >= -32 && lo <= 45; };
+  const eu = g.coordinates.filter(inEu);
+  if (!eu.length || eu.length === g.coordinates.length) return g;
+  return eu.length === 1 ? { type: "Polygon", coordinates: eu[0] } : { type: "MultiPolygon", coordinates: eu };
+}
 async function osmLokal(id, b, step) {
   let poly, pruef;
   if (b.area) {
     step("Grenze der Region wird geholt …");
     const r = await fetch(`https://nominatim.openstreetmap.org/lookup?osm_ids=R${Math.round(b.area)}&format=json&polygon_geojson=1&polygon_threshold=0.003`, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(60000) });
     const j = (await r.json())[0]; if (!j || !j.geojson || !/Polygon/.test(j.geojson.type)) throw new Error("Grenze der Region nicht gefunden");
-    poly = j.geojson;
+    poly = nurEuropa(j.geojson);
     // Prüfpunkte = Punkte der echten Grenze (nicht die Rechteck-Ecken, die liegen oft schon im Nachbarland) + Mittelpunkt
     const rand = (poly.type === "Polygon" ? [poly.coordinates] : poly.coordinates).flatMap(p => p[0]), sch = Math.max(1, Math.floor(rand.length / 60));
     pruef = rand.filter((_, i) => i % sch === 0).concat([[+j.lon, +j.lat]]);
@@ -1337,7 +1346,7 @@ async function grenzeVon(reg) {
   if (reg.area) {
     const wait = lastNomi + 1100 - Date.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait)); lastNomi = Date.now();
     const r = await fetch(`https://nominatim.openstreetmap.org/lookup?osm_ids=R${Math.round(reg.area)}&format=json&polygon_geojson=1&polygon_threshold=0.01`, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(60000) });
-    const g = ((await r.json())[0] || {}).geojson; if (!g || !/Polygon/.test(g.type)) return null;
+    const g = nurEuropa(((await r.json())[0] || {}).geojson); if (!g || !/Polygon/.test(g.type)) return null;
     return (g.type === "Polygon" ? [g.coordinates] : g.coordinates).map(p => kurz(p[0])).filter(r => r.length > 3);
   }
   if (reg.center && reg.radius) { const c = reg.center, ring = [];
