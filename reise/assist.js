@@ -447,7 +447,7 @@ const ASSIST = (() => {
         <textarea class="astext" id="asT_${k}">${esc(x.text)}</textarea>
         <details><summary class="small">Auf Deutsch (zum Verstehen)</summary><div class="small" style="white-space:pre-line;margin-top:6px">${esc(x.deutsch)}</div></details>
         <div class="row" style="margin-top:10px"><button class="btn sm" data-act="asCopy" data-a="${k}">📋 Kopieren</button>
-        ${em ? `<a class="btn sm sec" href="mailto:${esc(em)}?subject=${encodeURIComponent(x.betreff)}&body=${encodeURIComponent(x.text)}" data-asmail="${k}" data-asplan="${p.id}">✉️ E-Mail</a>` : ""}
+        ${em ? `<a class="btn sm sec" href="${esc(mailLink(em, x.betreff, x.text))}"${HANDY ? "" : ' target="_blank" rel="noopener"'} data-asmail="${k}" data-asplan="${p.id}">✉️ E-Mail</a>` : ""}
         ${intl ? `<a class="btn sm sec" href="https://wa.me/${intl}?text=${encodeURIComponent(x.text)}" target="_blank" rel="noopener" data-aswa="${k}">💬 WhatsApp</a>` : ""}
         ${tel ? `<a class="btn sm sec" href="sms:${esc(tel.replace(/[^\d+]/g, ""))}?body=${encodeURIComponent(x.text)}" data-assms="${k}">📱 SMS</a>` : ""}</div>
         ${!em && !tel ? `<div class="mut small" style="margin-top:6px">Keine E-Mail oder Telefonnummer gefunden – Text kopieren und über die Webseite schicken.</div>` : ""}</div>`; };
@@ -464,6 +464,9 @@ const ASSIST = (() => {
       ${tab === "spaet" ? variant("spaet", "🌙 Späte Ankunft") + variant("normal", "Normale Anfrage") : variant("normal", "Normale Anfrage") + variant("spaet", "🌙 Späte Ankunft")}
       ${bt && bt.ausnahme ? `<div class="card note small">⚠️ Die Vorlaufzeit ist länger als die Zeit bis zur Ankunft – der Text fragt deshalb ausdrücklich nach einer Ausnahme.</div>` : ""}`);
   }
+  // E-Mail öffnen: am Handy die Mail-App (mailto), am PC Gmail im Browser (dort gibt es meist kein Mailprogramm für mailto)
+  const HANDY = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  const mailLink = (to, s, b) => HANDY ? `mailto:${to}?subject=${encodeURIComponent(s || "")}&body=${encodeURIComponent(b || "")}` : `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(s || "")}&body=${encodeURIComponent(b || "")}`;
   /* ---------- Antworten der Plätze (Heimserver liest nur Mails dieser Plätze; senden tust du selbst) ---------- */
   const MKEY = () => "rt_as_mails_" + S.trip.id;
   const mailsLS = () => LS.get(MKEY(), { anfragen: [], mail: null });
@@ -2328,7 +2331,7 @@ Google Maps bekommt dann nur noch den Rest der Tour.`)) {
     async asMailSt(a, b) { try { mailSet(await call("mailstatus", { id: a, status: b })); toast(b === "erledigt" ? "✅ Erledigt – der Heimserver schaut nicht mehr nach" : "⏳ Wird wieder beobachtet"); mailSheet(a); } catch (e) { toast(e.message, 5000); } },
     async asMailWeg(a) { if (!confirm("Diese Anfrage samt gespeicherten Antworten vom Heimserver entfernen? (Im Postfach bleibt alles.)")) return; try { mailSet(await call("mailweg", { id: a })); closeSheet(); render(); } catch (e) { toast(e.message, 5000); } },
     async asMailCopy(a) { const v = mailVal(a); try { await navigator.clipboard.writeText(v.t); toast("📋 Antwort kopiert (Betreff: " + v.s + ")", 4000); } catch (e) { toast("Kopieren ging nicht – bitte im Textfeld markieren"); } },
-    asMailSend(a, b) { const v = mailVal(a); if (/\[[^\]]+\]/.test(v.t) && !confirm("Im Text sind noch Lücken in [eckigen Klammern]. Trotzdem im Mailprogramm öffnen?")) return; location.href = `mailto:${b}?subject=${encodeURIComponent(v.s)}&body=${encodeURIComponent(v.t)}`; },
+    asMailSend(a, b) { const v = mailVal(a); if (/\[[^\]]+\]/.test(v.t) && !confirm("Im Text sind noch Lücken in [eckigen Klammern]. Trotzdem im Mailprogramm öffnen?")) return; if (HANDY) location.href = mailLink(b, v.s, v.t); else window.open(mailLink(b, v.s, v.t), "_blank", "noopener"); },
     async asMailTest() { try { const r = await call("mailtest", {}); const m = r.mail; toast(!m.on ? "Postfach ist am Heimserver nicht eingerichtet" : m.ok ? "✅ Postfach-Verbindung klappt" : "⚠️ " + m.fehler, 6000); render(); } catch (e) { toast(e.message, 5000); } },
     asTextGo: a => textGo(a), asTextDe: a => textVorlage(a, "de"), asTextEn: a => textVorlage(a, "en"),
     async asCopy(a) { const t = $("#asT_" + a); try { await navigator.clipboard.writeText(t.value); toast("📋 Kopiert"); } catch (e) { t.select(); toast("Text markiert – jetzt kopieren"); } },
