@@ -120,7 +120,7 @@ async function ki({ kind, trip, model, system, user, tools, effort, format, fina
   if (out == null) throw httpErr(502, "Die KI hat kein Ergebnis geliefert.");
   return { out, urls, usd };
 }
-const estimate = kind => { const a = ST.avg[kind]; return a && a.n ? a.usd / a.n : ({ sights: 0.15, spots: 0.12, text: 0.002, land: 0.3, bewertung: 0.08, beleg: 0.004, entwurf: 0.02, mail: 0.004 }[kind] || 0.1); };
+const estimate = kind => { const a = ST.avg[kind]; return a && a.n ? a.usd / a.n : ({ sights: 0.15, spots: 0.12, text: 0.002, land: 0.3, bewertung: 0.08, beleg: 0.004, entwurf: 0.02, mail: 0.004, drohne: 0.25 }[kind] || 0.1); };
 
 // Quelle prüfen: nur Seiten, die die KI in dieser Anfrage tatsächlich gefunden/gelesen hat (oder OSM)
 function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, "").toLowerCase(); } catch (e) { return ""; } }
@@ -571,6 +571,11 @@ function fzPut(b) {
   if (b && b.zuhause && isFinite(+b.zuhause.lat) && isFinite(+b.zuhause.lon) && Math.abs(+b.zuhause.lat) <= 90 && Math.abs(+b.zuhause.lon) <= 180) o.zuhause = { lat: +(+b.zuhause.lat).toFixed(6), lon: +(+b.zuhause.lon).toFixed(6), name: str(b.zuhause.name || "Zuhause", 120) };
   // bereits bezahlte Maut/Vignetten/Registrierungen (Funktion 5): Land, Art, gültig ab/bis
   if (Array.isArray(b && b.vign)) o.vign = b.vign.slice(0, 30).map(x => ({ cc: str(x.cc, 2).toLowerCase(), art: str(x.art, 60), von: /^\d{4}-\d\d-\d\d$/.test(x.von) ? x.von : "", bis: /^\d{4}-\d\d-\d\d$/.test(x.bis) ? x.bis : "", notiz: str(x.notiz, 120) })).filter(x => /^[a-z]{2}$/.test(x.cc) && x.art);
+  // Drohne (gilt für alle Reisen): Modell, Gewicht, Klasse, Betreibernummer, Versicherung, Kompetenznachweis, Registrierungen je Land
+  if (b && b.drohne && typeof b.drohne === "object") { const d = b.drohne, n = v => { const x = parseFloat(String(v || "").replace(",", ".")); return isFinite(x) && x > 0 && x < 100000 ? x : null; }, dt = v => /^\d{4}-\d\d-\d\d$/.test(v || "") ? v : "";
+    const dr = { modell: str(d.modell, 60), gewicht: n(d.gewicht), klasse: str(d.klasse, 10), betreiber: str(d.betreiber, 40), versicherung: str(d.versicherung, 80), versicherung_bis: dt(d.versicherung_bis), nachweis: str(d.nachweis, 80), nachweis_bis: dt(d.nachweis_bis),
+      reg: Array.isArray(d.reg) ? d.reg.slice(0, 20).map(x => ({ cc: str(x.cc, 2).toLowerCase(), art: str(x.art, 60), nr: str(x.nr, 40), bis: dt(x.bis) })).filter(x => /^[a-z]{2}$/.test(x.cc)) : [] };
+    if (dr.modell || dr.betreiber || dr.reg.length) o.drohne = dr; }
   writeJson(FZ_FILE, o); return o;
 }
 
@@ -812,6 +817,52 @@ function landBuild(cc, name, abruf, fz, o, urls, usd) {
   writeJson(landFile(cc), card);
   const { roh, ...ohne } = card; return { card: ohne };
 }
+/* ---------- Drohne: Regeln je Land (KI-Recherche mit Quellen, wie die Länder-Info) ---------- */
+// Die App sagt nie „Fliegen erlaubt“ – sie sammelt Regeln mit Quelle und verweist auf die offizielle Karte des Landes.
+const DROHNE_DIR = path.join(DIR, "drohne");
+const DROHNE_TOOL = {
+  name: "ergebnis", description: "Meldet die fertigen Drohnen-Regeln. Genau einmal am Ende aufrufen.", strict: true,
+  input_schema: { type: "object", additionalProperties: false,
+    required: ["registrierung", "kompetenz", "versicherung", "hoehe", "abstand", "naturschutz", "flugplatz", "kennzeichnung", "besonder", "karte_name", "karte_url"],
+    properties: {
+      registrierung: VAL, kompetenz: VAL, versicherung: VAL, hoehe: VAL, abstand: VAL, naturschutz: VAL, flugplatz: VAL, kennzeichnung: VAL, besonder: VAL,
+      karte_name: { type: "string", description: "Name der offiziellen staatlichen Karte der Flugverbotszonen (Geozonen), leer wenn nicht sicher" },
+      karte_url: { type: "string", description: "Adresse dieser offiziellen Karte, leer wenn nicht sicher" },
+    } },
+};
+const DROHNE_FELDER = ["registrierung", "kompetenz", "versicherung", "hoehe", "abstand", "naturschutz", "flugplatz", "kennzeichnung", "besonder"];
+const drohneFile = cc => path.join(DROHNE_DIR, cc.replace(/[^a-z]/g, "") + ".json");
+function drohneAll() { try { return fs.readdirSync(DROHNE_DIR).filter(f => /^[a-z]{2}\.json$/.test(f)).map(f => readJsonFile(path.join(DROHNE_DIR, f), null)).filter(Boolean).map(({ roh, ...c }) => c); } catch (e) { return []; } }
+async function drohneCard(b, trip) {
+  const cc = String(b.cc || "").toLowerCase().slice(0, 2); if (!/^[a-z]{2}$/.test(cc)) throw httpErr(400, "Länderkürzel fehlt");
+  if (!kiReady()) throw httpErr(503, "Die KI ist am Heimserver nicht eingerichtet.");
+  const dr = fzGet().drohne || {}, name = str(b.name, 60) || cc.toUpperCase(), abruf = ymd();
+  const drTxt = `${dr.modell || "kleine Kameradrohne"}${dr.gewicht ? `, Startgewicht ${dr.gewicht} g` : ""}${dr.klasse ? `, Klasse ${dr.klasse}` : ""}, mit Kamera, privat/Freizeit. Die Pilotin wohnt in Österreich (EU), Betreiber-Registrierung in Österreich${dr.betreiber ? " vorhanden" : " unbekannt"}${dr.nachweis ? `, Kompetenznachweis: ${dr.nachweis}` : ""}.`;
+  phase(b, `KI recherchiert die Drohnen-Regeln für ${name} …`);
+  const res = await ki({ kind: "drohne", trip, model: MODEL_BIG, effort: "medium", finalTool: "ergebnis", maxTokens: 12000,
+    system: "Du recherchierst für Urlauber die aktuellen, offiziellen Regeln für das Fliegen einer kleinen Freizeit-Drohne in einem Land.\n" + RULES.replace("Höchstens zwei Seiten pro Ort.", "Höchstens acht Seiten insgesamt.") + `
+- Bevorzuge offizielle Seiten: Luftfahrtbehörde des Landes (z. B. CAA, LBA/DFS dipul, Austro Control, DGAC, ENAC, AESA), EASA, Naturschutzbehörden und Nationalpark-Verwaltungen. Händler-, Versicherungs- oder Blogseiten nur, wenn es nichts Offizielles gibt.
+- Schreib jede Angabe vollständig, aber knapp (höchstens etwa 400 Zeichen), immer für genau diese Drohne und eine Pilotin aus Österreich als Urlauberin.
+- registrierung: Muss sie sich in diesem Land (zusätzlich) registrieren oder gilt die österreichische/EU-Registrierung? Was kostet es, wo (offizielle Seite)?
+- kompetenz: Ist ein Kompetenznachweis/Führerschein/Flyer-ID nötig?
+- versicherung: Ist eine Haftpflichtversicherung Pflicht?
+- hoehe: höchste erlaubte Flughöhe. abstand: Abstände zu Menschen, Menschenansammlungen, Wohngebieten, Straßen.
+- naturschutz: was in Naturschutzgebieten, Nationalparks und auf Grund von Landbesitzern/Schutzorganisationen (z. B. National Trust) gilt.
+- flugplatz: Abstand bzw. Verbotszonen um Flughäfen und Flugplätze.
+- kennzeichnung: Plakette/Registrierungsnummer an der Drohne, Remote ID.
+- besonder: weitere wichtige Besonderheiten (z. B. Nachtflug, Fotos von Personen/Datenschutz, Militär, Gefängnisse).
+- karte_url nur, wenn es eindeutig die offizielle oder von der Behörde empfohlene Karte der Geozonen ist. Im Zweifel leer lassen.`,
+    user: `Land: ${name} (${cc.toUpperCase()}). Heute ist ${abruf}.\nDrohne: ${drTxt}\nRecherchiere die Regeln (Registrierung, Kompetenznachweis, Versicherung, Höhe, Abstände, Naturschutzgebiete, Flugplätze, Kennzeichnung, Besonderheiten) und die offizielle Karte der Flugverbotszonen.`,
+    tools: webTools(8, 10).concat(DROHNE_TOOL) });
+  const o = res.out, chk = checker(new Set(res.urls), [], 800), hosts = new Set([...res.urls].map(hostOf));
+  const card = { cc, name, abruf, at: Date.now(), drohne: { modell: dr.modell || null, gewicht: dr.gewicht || null, klasse: dr.klasse || null } };
+  for (const k of DROHNE_FELDER) card[k] = chk(o[k]);
+  card.karte = o.karte_url && /^https:\/\//.test(o.karte_url) && hosts.has(hostOf(o.karte_url)) ? { name: str(o.karte_name, 80) || hostOf(o.karte_url), url: str(o.karte_url, 300) } : null;
+  card.usd = res.usd; card.roh = { o, urls: [...res.urls] };
+  fs.mkdirSync(DROHNE_DIR, { recursive: true }); writeJson(drohneFile(cc), card);
+  const { roh, ...ohne } = card; return { card: ohne };
+}
+
 /* ---------- Funktion 9: Belege auslesen (Haiku, Fotos privat – nie mit Freunden geteilt) ---------- */
 const BELEG_DIR = path.join(DIR, "belege");
 const noCard = s => String(s || "").replace(/(?:\d[ -]?){12,19}/g, "[Nummer entfernt]"); // keine Karten- oder Kontonummern speichern
@@ -1085,6 +1136,69 @@ async function engstellenLokal(line) {
   }
   els.quelle = best.name; return els;
 }
+/* Drohne: Schutzgebiete, Nationalparks, Flugplätze, Hubschrauberlandeplätze und Militärgelände aus einer Geofabrik-Datei
+   (einmal pro Datei: osm/<datei>.drohne.json). Kompakt: a = Art, n = Name, d = Schutzart, b = [minLat, minLon, maxLat, maxLon], r = Umrisse [[lat, lon], …] oder p = Punkt */
+const DROHNE_MEM = {};
+function drohneArt(t) {
+  const npName = /national ?park|nationalpark|parc national|parco nazionale|parque nacional/i;
+  if (t.boundary === "national_park" || (t.boundary === "protected_area" && (t.protect_class === "2" || npName.test(t.protection_title || "") || npName.test(t.name || "")))) return "np";
+  if (t.leisure === "nature_reserve") return "nsg";
+  if (t.boundary === "protected_area") { const c = +t.protect_class; return !t.protect_class || c <= 7 || c >= 97 ? "schutz" : null; } // Kultur-/Wasserschutz (21 ff.) nicht
+  if (t.aeroway === "heliport") return "heli";
+  if (t.aeroway === "aerodrome" || t.aeroway === "airstrip") return "flug";
+  if (t.landuse === "military") return "mil";
+  return null;
+}
+function vereinfache(pts, eps) { // Douglas-Peucker; geschlossene Ringe am entferntesten Punkt teilen
+  const linie = p => { if (p.length < 3) return p; const keep = new Uint8Array(p.length); keep[0] = keep[p.length - 1] = 1; const st = [[0, p.length - 1]];
+    while (st.length) { const [a, b] = st.pop(); let mx = 0, mi = -1; const [ax, ay] = p[a], [bx, by] = p[b], dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1e-12;
+      for (let i = a + 1; i < b; i++) { const d = Math.abs(dy * (p[i][0] - ax) - dx * (p[i][1] - ay)) / L; if (d > mx) { mx = d; mi = i; } }
+      if (mx > eps) { keep[mi] = 1; st.push([a, mi], [mi, b]); } }
+    return p.filter((_, i) => keep[i]); };
+  if (pts.length < 4) return pts; const f = pts[0], l = pts[pts.length - 1];
+  if (f[0] !== l[0] || f[1] !== l[1]) return linie(pts);
+  let m = 1, md = 0; for (let i = 1; i < pts.length - 1; i++) { const d = Math.hypot(pts[i][0] - f[0], pts[i][1] - f[1]); if (d > md) { md = d; m = i; } }
+  return linie(pts.slice(0, m + 1)).concat(linie(pts.slice(m)).slice(1));
+}
+async function drohnenListe(pbf) {
+  const f = pbf.replace(/\.osm\.pbf$/, ".drohne.json");
+  if (DROHNE_MEM[f] && DROHNE_MEM[f].t >= fs.statSync(pbf).mtimeMs) return DROHNE_MEM[f].l;
+  try { if (fs.statSync(f).mtimeMs >= fs.statSync(pbf).mtimeMs) { const l = readJsonFile(f, null); if (l) { DROHNE_MEM[f] = { t: fs.statSync(f).mtimeMs, l }; return l; } } } catch (e) {}
+  const w = f + ".arbeit"; fs.mkdirSync(w, { recursive: true });
+  try {
+    await sh("osmium", ["tags-filter", pbf, "wr/leisure=nature_reserve", "wr/boundary=national_park,protected_area", "nwr/aeroway=aerodrome,heliport,airstrip", "wr/landuse=military", "-o", path.join(w, "f.pbf"), "--overwrite"]);
+    await sh("osmium", ["export", path.join(w, "f.pbf"), "-f", "geojsonseq", "-a", "type,id", "-x", "print_record_separator=false", "-o", path.join(w, "f.geojsonseq"), "--overwrite"]);
+    const l = [], rl = require("readline").createInterface({ input: fs.createReadStream(path.join(w, "f.geojsonseq")), crlfDelay: Infinity });
+    for await (const line of rl) {
+      if (!line.trim()) continue; let ft; try { ft = JSON.parse(line); } catch (e) { continue; }
+      const t = ft.properties || {}, a = drohneArt(t), g = ft.geometry; if (!a || !g) continue;
+      const name = str(t["name:de"] || t.name || "", 80), d = str(t.protection_title || (t.designation || "").replace(/_/g, " "), 60) || undefined;
+      if (g.type === "Point") { if (a === "flug" || a === "heli") l.push({ a, n: name, p: [+g.coordinates[1].toFixed(4), +g.coordinates[0].toFixed(4)] }); continue; }
+      const polys = g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : []; if (!polys.length) continue;
+      const r = polys.map(p => vereinfache(p[0], 0.0004).map(([x, y]) => [+y.toFixed(4), +x.toFixed(4)])).filter(x => x.length >= 4); if (!r.length) continue;
+      let b = [90, 180, -90, -180]; for (const ring of r) for (const [la, lo] of ring) { if (la < b[0]) b[0] = la; if (lo < b[1]) b[1] = lo; if (la > b[2]) b[2] = la; if (lo > b[3]) b[3] = lo; }
+      l.push({ a, n: name, d, b, r });
+    }
+    writeJson(f, l); DROHNE_MEM[f] = { t: Date.now(), l }; return l;
+  } finally { try { fs.rmSync(w, { recursive: true, force: true }); } catch (e) {} }
+}
+// Zonen, die das Paketgebiet berühren
+function zonenFuer(liste, bbox) {
+  if (!bbox) return []; const R = 0.15, [a0, o0, a1, o1] = [bbox[0] - R, bbox[1] - R, bbox[2] + R, bbox[3] + R];
+  return liste.filter(z => z.p ? z.p[0] >= a0 && z.p[0] <= a1 && z.p[1] >= o0 && z.p[1] <= o1 : !(z.b[2] < a0 || z.b[0] > a1 || z.b[3] < o0 || z.b[1] > o1));
+}
+// Drohnenzonen für ein fertiges Paket nachholen (aus der Kartendatei am Heimserver, ohne Wikipedia – ein paar Minuten)
+async function paketDrohne(id) {
+  const d = readJsonFile(paketFile(id), null); if (!d) throw new Error("Paket nicht gefunden");
+  const step = t => paketSet(id, { phase: t });
+  const st = Math.max(1, Math.floor(d.items.length / 60)), pruef = d.items.filter((_, i) => i % st === 0).map(x => [x.lo, x.la]);
+  const wahl = await geofabrikWahl(pruef, 0.9) || await geofabrikWahl(pruef, 0.7); if (!wahl) throw new Error("Keine passende Kartendatei gefunden");
+  const pbf = await geofabrikLaden(wahl, step);
+  step("Schutzgebiete und Flugplätze werden herausgesucht (osmium) …");
+  d.zonen = zonenFuer(await drohnenListe(pbf), d.bbox); d.zonenAt = Date.now(); writeJson(paketFile(id), d);
+  const m = readJsonFile(paketMeta(id), {});
+  paketSet(id, { status: "fertig", phase: "", zonenAt: d.zonenAt, size: fs.statSync(paketFile(id)).size, counts: { ...(m.counts || {}), zonen: d.zonen.length } });
+}
 const istSight = (t, typ) => t.name && (/^(attraction|museum|viewpoint|gallery|zoo|aquarium|theme_park)$/.test(t.tourism || "") || /^(castle|palace|manor|fort|ruins|monastery|abbey|archaeological_site)$/.test(t.historic || "")
   || (t.wikidata && (/^(monument|memorial|church|tower)$/.test(t.historic || "") || /^(park|garden|nature_reserve)$/.test(t.leisure || "") || t.amenity === "place_of_worship" || /^(peak|waterfall|beach|cave_entrance|cliff|bay|arch)$/.test(t.natural || "") || (typ === "node" && /^(town|village)$/.test(t.place || "")))));
 const istMarkt = t => t.shop === "supermarket" && t.name;
@@ -1138,7 +1252,7 @@ async function osmLokal(id, b, step) {
       els.push({ type: typ, id: oid, tags, center: { lat, lon } });
     }
     engstellenListe(pbf).catch(e => log("Engstellen-Liste", e.message)); // für die Routenprüfung schon mal vorbereiten
-    return { sights: els.filter(e => istSight(e.tags, e.type)), markt: els.filter(e => istMarkt(e.tags)), werk: els.filter(e => istWerk(e.tags)), park: els.filter(e => istPark(e.tags)), quelle: wahl.name };
+    return { sights: els.filter(e => istSight(e.tags, e.type)), markt: els.filter(e => istMarkt(e.tags)), werk: els.filter(e => istWerk(e.tags)), park: els.filter(e => istPark(e.tags)), quelle: wahl.name, pbf };
   } finally { try { fs.rmSync(w, { recursive: true, force: true }); } catch (e) {} }
 }
 
@@ -1210,9 +1324,10 @@ node${sel}["place"~"^(town|village)$"]["name"]["wikidata"];
   const parks = parkListe(park);
   const la = items.map(x => x.la).concat(markts.map(x => x.la)), lo = items.map(x => x.lo).concat(markts.map(x => x.lo));
   const data = { id, name: b.name, at: Date.now(), abruf: ymd(), bbox: la.length ? [Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)] : null, quelle: `OpenStreetMap-Mitwirkende (ODbL) – ${osmQuelle}, Wikipedia (CC BY-SA), Wikidata`, items, markt: markts, werk: werks, park: parks, parkAt: Date.now() };
+  if (lokal && lokal.pbf) { try { step("Schutzgebiete und Flugplätze (für die Drohne) werden herausgesucht …"); data.zonen = zonenFuer(await drohnenListe(lokal.pbf), data.bbox); data.zonenAt = Date.now(); } catch (e) { log("Drohnenzonen", e.message); } }
   writeJson(paketFile(id), data);
   const size = fs.statSync(paketFile(id)).size;
-  paketSet(id, { status: "fertig", phase: fehlt.length ? `${fehlt.join(" und ")} nicht geholt (OpenStreetMap ausgelastet) – mit „Neu holen“ nachholen.` : "", fehlt, fertig: Date.now(), abruf: data.abruf, bbox: data.bbox, counts: { sights: items.length, texte: items.filter(x => x.tx).length, markt: markts.length, werk: werks.length, park: parks.length }, size, parkAt: data.parkAt });
+  paketSet(id, { status: "fertig", phase: fehlt.length ? `${fehlt.join(" und ")} nicht geholt (OpenStreetMap ausgelastet) – mit „Neu holen“ nachholen.` : "", fehlt, fertig: Date.now(), abruf: data.abruf, bbox: data.bbox, counts: { sights: items.length, texte: items.filter(x => x.tx).length, markt: markts.length, werk: werks.length, park: parks.length, zonen: data.zonen ? data.zonen.length : undefined }, size, parkAt: data.parkAt, zonenAt: data.zonenAt || null });
   log("Reisepaket fertig", b.name, items.length, "Ziele", Math.round(size / 1024) + " KB");
   try { paketSet(id, { grenze: await grenzeVon(b) }); } catch (e) { log("Paket-Grenze", e.message); }
 }
@@ -1263,7 +1378,7 @@ const JOBS = new Map();
 setInterval(() => { for (const [k, j] of JOBS) if (j.state !== "running" && Date.now() - j.at > 30 * 60e3) JOBS.delete(k); }, 5 * 60e3);
 function status(tid) {
   const k = keys(), d = dayRec();
-  return { ...kiStatus(), mail: mailStatus(), ors: !!k.ors, google: !!k.google, cfg: ST.cfg, heute: { n: d.n, usd: d.usd, g: d.g, ors: d.ors }, reise: tripRec(tid), est: { sights: estimate("sights"), spots: estimate("spots"), text: estimate("text"), land: estimate("land"), bewertung: estimate("bewertung"), beleg: estimate("beleg"), entwurf: estimate("entwurf") } };
+  return { ...kiStatus(), mail: mailStatus(), ors: !!k.ors, google: !!k.google, cfg: ST.cfg, heute: { n: d.n, usd: d.usd, g: d.g, ors: d.ors }, reise: tripRec(tid), est: { sights: estimate("sights"), spots: estimate("spots"), text: estimate("text"), land: estimate("land"), bewertung: estimate("bewertung"), beleg: estimate("beleg"), entwurf: estimate("entwurf"), drohne: estimate("drohne") } };
 }
 async function handle(req, res, url, p, h) {
   const q = url.searchParams, M = req.method;
@@ -1335,6 +1450,13 @@ async function handle(req, res, url, p, h) {
         paketPark(id).catch(e => { log("Reisepaket Parkplätze", e.message); paketSet(id, { status: "fertig", phase: "Parkplätze neu holen fehlgeschlagen: " + e.message }); });
         return h.json(res, 200, { id });
       }
+      if (M === "POST" && q.get("nur") === "drohne") { // nur Drohnenzonen (Schutzgebiete, Flugplätze) nachholen
+        if (!/^[a-z0-9]{6,20}$/.test(id) || !fs.existsSync(paketFile(id))) return h.json(res, 404, { error: "Paket nicht gefunden" });
+        if (paketList().some(m => m.status === "laeuft")) return h.json(res, 409, { error: "Es wird gerade schon ein Reisepaket gebaut – bitte warten." });
+        paketSet(id, { status: "laeuft", phase: "Schutzgebiete und Flugplätze werden geholt …" });
+        paketDrohne(id).catch(e => { log("Reisepaket Drohne", e.message); paketSet(id, { status: "fertig", phase: "Drohnenzonen holen fehlgeschlagen: " + e.message }); });
+        return h.json(res, 200, { id });
+      }
       if (M === "POST" && q.get("nur") === "texte") { // nur Wikipedia-Texte nachholen
         if (!/^[a-z0-9]{6,20}$/.test(id) || !fs.existsSync(paketFile(id))) return h.json(res, 404, { error: "Paket nicht gefunden" });
         if (paketList().some(m => m.status === "laeuft")) return h.json(res, 409, { error: "Es wird gerade schon ein Reisepaket gebaut – bitte warten." });
@@ -1376,6 +1498,17 @@ async function handle(req, res, url, p, h) {
         if (ST.cfg.test && !b.ok && kiReady() && dayRec().n < ST.cfg.limit) return h.json(res, 200, { confirm: true, est: estimate("land"), n: dayRec().n, limit: ST.cfg.limit });
         const jid = tid + "_land_" + cc;
         startJob(tid, jid, jj => { b._job = jj; return landCard(b, tid); });
+        return h.json(res, 200, { job: jid });
+      }
+    }
+    if (p[0] === "drohne") {
+      if (M === "GET") return h.json(res, 200, drohneAll());
+      if (M === "POST") {
+        const b = await h.readJson(req) || {}, cc = String(b.cc || "").toLowerCase();
+        if (!/^[a-z]{2}$/.test(cc)) return h.json(res, 400, { error: "Länderkürzel fehlt" });
+        if (ST.cfg.test && !b.ok && kiReady() && dayRec().n < ST.cfg.limit) return h.json(res, 200, { confirm: true, est: estimate("drohne"), n: dayRec().n, limit: ST.cfg.limit });
+        const jid = tid + "_drohne_" + cc;
+        startJob(tid, jid, jj => { b._job = jj; return drohneCard(b, tid); });
         return h.json(res, 200, { job: jid });
       }
     }

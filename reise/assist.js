@@ -801,6 +801,9 @@ const ASSIST = (() => {
       <h3 style="margin-top:16px;font-size:16px">🌍 Länder-Infos</h3>
       <div class="mut small">Maut, Vignette, Umweltzonen, Verkehrsregeln und Notruf pro Land – am besten vor der Reise erstellen und prüfen.</div>
       <button class="btn sec" style="margin-top:6px" data-act="asLandSheet">🌍 Länder-Infos öffnen</button>
+      <h3 style="margin-top:16px;font-size:16px">🚁 Drohne</h3>
+      ${drohne() ? `<div class="small">${esc(drohne().modell || "Drohne")}${drohne().gewicht ? " · " + num(drohne().gewicht) + " g" : ""}${drohne().klasse ? " · Klasse " + esc(drohne().klasse) : ""}${drohne().versicherung_bis ? " · Versicherung bis " + fmtDate(drohne().versicherung_bis) : ""}</div>` : '<div class="mut small">Regeln je Land, Erinnerungen und „Hier fliegen?“ bei jedem Ort – zuerst das Drohnenprofil ausfüllen.</div>'}
+      <div class="row" style="margin-top:6px"><button class="btn sec" data-act="asDrSheet">🚁 Drohnenprofil</button>${drohne() ? '<button class="btn sec" data-act="asDrHier">📍 Hier fliegen? (Standort)</button>' : ""}</div>
       <h3 style="margin-top:16px;font-size:16px">🌦️ Wetter-Warnung ab</h3>
       <div class="row"><div class="grow"><label>Böen (km/h)</label><input id="asWB" type="number" inputmode="numeric" value="${wxCfg().boe}"></div><div class="grow"><label>Regen (mm/Tag)</label><input id="asWR" type="number" inputmode="numeric" value="${wxCfg().regen}"></div><div class="grow"><label>Fähre: Böen (km/h)</label><input id="asWF" type="number" inputmode="numeric" value="${wxCfg().faehre}"></div></div>
       <button class="btn sm sec" style="margin-top:6px" data-act="asWxSave">💾 Schwellen speichern</button>
@@ -1110,7 +1113,7 @@ const ASSIST = (() => {
   function fzRead() { if (!A._fz) A._fz = { vign: [] }; document.querySelectorAll("[data-vg]").forEach(el => { const [i, k] = el.dataset.vg.split("|"); if (A._fz.vign[+i]) A._fz.vign[+i][k] = el.value; }); }
   async function fzSave() {
     const o = {}; document.querySelectorAll("[data-fzf]").forEach(el => { o[el.dataset.fzf] = el.value.trim(); });
-    fzRead(); o.vign = A._fz.vign; if (A._fz.zuhause) o.zuhause = A._fz.zuhause;
+    fzRead(); o.vign = A._fz.vign; if (A._fz.zuhause) o.zuhause = A._fz.zuhause; if (fz().drohne) o.drohne = fz().drohne;
     try { LS.set("rt_as_fz2", await call("fahrzeug", o, "PUT")); A.arr = {}; toast("💾 Fahrzeugprofil gespeichert"); history.back(); }
     catch (e) { toast(e.message, 5000); }
   }
@@ -1565,7 +1568,7 @@ const ASSIST = (() => {
       if (n < 0) continue;
       if (n <= 14 || (S.trip && v.bis < end && end >= d0)) out.push(`<div class="aline aswarn">🎫 ${flag(v.cc)} ${esc(v.art)} läuft ${n === 0 ? "heute" : n === 1 ? "morgen" : "in " + n + " Tagen"} ab (${fmtDate(v.bis)})${S.trip && v.bis < end ? " – noch vor Reiseende" : ""}.</div>`);
     }
-    return out.join("");
+    return out.join("") + drWarnings();
   }
   function kaufHilfeHTML(c) {
     const f = fz(), copy = (label, val) => val ? `<div class="row small" style="margin-top:4px"><span class="grow">${label}: <b>${esc(val)}</b></span><button class="btn sm sec" data-act="asCopyTxt" data-a="${esc(val)}">📋</button></div>` : "";
@@ -1579,7 +1582,7 @@ const ASSIST = (() => {
     const paid = vignFor(cc, today()).concat((fz().vign || []).filter(v => v.cc === cc && v.von > today()));
     const head = `<div class="row"><h3 class="grow" style="margin:0">${flag(cc)} ${esc(c ? c.name : landName(cc))}</h3>${c ? `<span class="akat">${c.geprueft ? "✓ geprüft " + fmtDate(c.geprueft) : "ungeprüft"}</span>` : ""}</div>`;
     if (!c) return `<div class="card">${head}<div class="mut small" style="margin-top:6px">Noch keine Länder-Info. Maut, Vignette und Umweltzonen: <b>unbekannt</b>.</div>
-      <button class="btn" style="margin-top:8px" data-act="asLand" data-a="${cc}">🤖 Länder-Info erstellen (ca. ${usd((A.status && A.status.est && A.status.est.land) || 0.3)})</button>${fr.length ? frHTML(fr) : ""}</div>`;
+      <button class="btn" style="margin-top:8px" data-act="asLand" data-a="${cc}">🤖 Länder-Info erstellen (ca. ${usd((A.status && A.status.est && A.status.est.land) || 0.3)})</button>${fr.length ? frHTML(fr) : ""}${drLandHTML(cc)}</div>`;
     const uz = (c.uz_staedte || []).map(s => `<div class="small" style="margin-top:3px">${s.erlaubt === "ja" ? "✅" : s.erlaubt === "nein" ? "⛔" : s.erlaubt === "registrierung" ? "📝" : "❔"} <b>${esc(s.stadt)}</b>: ${esc(s.regel)} <a class="asrc" href="${esc(s.quelle)}" target="_blank" rel="noopener">${esc(hostOf(s.quelle))}</a></div>`).join("");
     return `<div class="card">${head}
       <div class="mut small">Erstellt am ${fmtDate(c.abruf)} für ${esc([c.fz && c.fz.kraftstoff, c.fz && c.fz.abgasnorm].filter(Boolean).join(" ") || "dein Fahrzeug")} · Regeln ändern sich – bitte prüfen und dann „geprüft“ setzen.</div>
@@ -1595,11 +1598,12 @@ const ASSIST = (() => {
       <div class="aline"><b>Besonderheiten:</b> ${lval(c.verkehr, c)}</div><div class="aline"><b>Tempolimits:</b> ${lval(c.tempo, c)}</div><div class="aline"><b>Pflicht-Ausrüstung:</b> ${lval(c.pflicht, c)}</div>
       <div class="aline">🆘 <b>Notruf:</b> ${lval(c.notruf, c)}</div>
       ${fr.length ? frHTML(fr) : ""}
+      ${drLandHTML(cc)}
       <div class="row" style="margin-top:12px"><button class="btn sm ${c.geprueft ? "sec" : ""}" data-act="asLandOk" data-a="${cc}">${c.geprueft ? "↩︎ Nicht mehr geprüft" : "✓ Geprüft"}</button><button class="btn sm sec" data-act="asLand" data-a="${cc}">🔄 Neu erstellen</button></div></div>`;
   }
   const frHTML = fr => `<h3 style="font-size:16px;margin-top:12px">🌄 Freistehen (deine Tabelle)</h3>` + fr.map(r => `<div class="small" style="margin-top:4px"><b>${esc(r.land)}</b> – ${esc(STATUS[r.status] || r.status)}${r.geprueft ? ", geprüft " + fmtDate(r.geprueft) : ", ungeprüft"}: ${esc(r.regel)}${r.quelle ? ` <a href="${esc(r.quelle)}" target="_blank" rel="noopener">Quelle</a>` : ""}</div>`).join("");
   async function landSheet(focus) {
-    await withProg("🌍 Länder-Infos", "Gespeicherte Länder-Infos werden geladen …", () => Promise.all([loadLaender(), refreshStatus(), loadFz()]));
+    await withProg("🌍 Länder-Infos", "Gespeicherte Länder-Infos werden geladen …", () => Promise.all([loadLaender(), refreshStatus(), loadFz(), loadDrohne()]));
     if (!LS.get("rt_as_frei", null)) { try { LS.set("rt_as_frei", await call("freistehen")); } catch (e) {} }
     const list = landListe(), extra = laender().map(c => c.cc).filter(cc => !list.includes(cc));
     const order = focus ? [focus, ...list.filter(c => c !== focus)] : list;
@@ -1618,6 +1622,110 @@ const ASSIST = (() => {
       toast(`✅ Länder-Info ${landName(cc)} fertig – bitte prüfen`, 4000); landSheet(cc);
     } catch (e) { progDone(); toast(e.message, 6000); }
   }
+  /* ---------- Drohne: Profil, Regeln je Land, „Hier fliegen?“ (nie eine Freigabe – nur Hinweise mit Quelle + offizielle Karte) ---------- */
+  // offizielle Karten der Flugverbotszonen (Geozonen) – fest hinterlegt, am 3.12.2026 erreichbar geprüft; andere Länder: aus der KI-Recherche (mit Quelle)
+  const DR_KARTEN = { de: ["dipul Map Tool (DFS/BMDV)", "https://maptool-dipul.dfs.de/"], at: ["Dronespace-Karte (Austro Control)", "https://map.dronespace.at/"], ch: ["Drohnenkarte (BAZL, map.geo.admin.ch)", "https://map.geo.admin.ch/?topic=aviation&layers=ch.bazl.einschraenkungen-drohnen"],
+    nl: ["GoDrone (LVNL)", "https://www.godrone.nl/"], be: ["Droneguide (skeyes)", "https://map.droneguide.be/"], fr: ["Géoportail – Restrictions UAS", "https://www.geoportail.gouv.fr/donnees/restrictions-uas-categorie-ouverte-et-aeromodelisme"],
+    es: ["ENAIRE Drones", "https://drones.enaire.es/"], it: ["d-flight (ENAV)", "https://www.d-flight.it/"], dk: ["Droneluftrum", "https://www.droneluftrum.dk/"],
+    gb: ["CAA Drohnen-Seite (UK hat keine eigene amtliche Karte – CAA nennt dort Karten-Apps)", "https://www.caa.co.uk/drones/"] };
+  const DR_BEZ = { national_park: "Nationalpark", nature_reserve: "Naturschutzgebiet", site_of_special_scientific_interest: "SSSI (besonderes Schutzgebiet)", special_protection_area: "Vogelschutzgebiet (SPA)", special_area_of_conservation: "FFH-Gebiet (SAC)", area_of_outstanding_natural_beauty: "AONB (Landschaftsschutz)", national_nature_reserve: "Nationales Naturschutzgebiet", local_nature_reserve: "Örtliches Naturschutzgebiet", ramsar: "Ramsar-Feuchtgebiet" };
+  const drBez = d => DR_BEZ[String(d).toLowerCase()] || String(d).replace(/_/g, " ");
+  const DR_ART = { np: "🏞️ Nationalpark", nsg: "🌿 Naturschutzgebiet", schutz: "🛡️ Schutzgebiet", flug: "✈️ Flugplatz", heli: "🚁 Hubschrauberlandeplatz", mil: "🪖 Militärgelände" };
+  const DR_FELD = [["registrierung", "Registrierung"], ["kompetenz", "Kompetenznachweis"], ["versicherung", "Versicherung"], ["hoehe", "Flughöhe"], ["abstand", "Abstände"], ["naturschutz", "Naturschutz"], ["flugplatz", "Flugplätze"], ["kennzeichnung", "Kennzeichnung"], ["besonder", "Besonderes"]];
+  const drohne = () => fz().drohne || null;
+  let DROHNEN = null;
+  const drRegeln = () => DROHNEN || (DROHNEN = LS.get("rt_as_drohne", []));
+  const drOf = cc => drRegeln().find(c => c.cc === String(cc || "").slice(0, 2).toLowerCase()) || null;
+  async function loadDrohne() { try { DROHNEN = await call("drohne"); LS.set("rt_as_drohne", DROHNEN); } catch (e) { drRegeln(); } return DROHNEN; }
+  function drKarte(cc) { cc = String(cc || "").slice(0, 2).toLowerCase(); const k = DR_KARTEN[cc]; if (k) return { name: k[0], url: k[1], fest: true }; const c = drOf(cc); return c && c.karte ? { ...c.karte, abruf: c.abruf } : null; }
+  const drKarteBtn = cc => { const k = drKarte(cc); return k ? `<a class="btn sm" href="${esc(k.url)}" target="_blank" rel="noopener">🗺️ ${esc(k.name)}</a>` : `<span class="mut small">Offizielle Drohnenkarte für ${esc(landName(String(cc).slice(0, 2)))}: nicht gefunden${drOf(cc) ? "" : " – erst die Drohnen-Regeln recherchieren"}.</span>`; };
+  function drWarnings() {
+    const d = drohne(); if (!d) return ""; const out = [], d0 = today(), end = S.trip ? S.trip.end : d0, an = S.trip && end >= d0;
+    const ab = (bis, was) => { if (!bis) return; const n = diffDays(d0, bis); if (n < 0) out.push(`<div class="aline asbad">🚁 ${was} ist abgelaufen (${fmtDate(bis)}).</div>`); else if (n <= 30 || (an && bis < end)) out.push(`<div class="aline aswarn">🚁 ${was} läuft ${n === 0 ? "heute" : n === 1 ? "morgen" : "in " + n + " Tagen"} ab (${fmtDate(bis)})${an && bis < end ? " – noch vor Reiseende" : ""}.</div>`); };
+    ab(d.versicherung_bis, "Drohnen-Versicherung" + (d.versicherung ? " (" + esc(d.versicherung) + ")" : "")); ab(d.nachweis_bis, "Drohnen-Kompetenznachweis");
+    for (const r of d.reg || []) ab(r.bis, `Drohnen-Registrierung ${flag(r.cc)} ${esc(r.art || "")}`);
+    if (S.trip) { const fehlt = [...new Set(landListe().map(c => c.slice(0, 2)))].filter(cc => !drOf(cc)); if (fehlt.length) out.push(`<div class="aline mut">🚁 Drohnen-Regeln noch nicht recherchiert: ${fehlt.map(cc => `<a href="#" data-act="asLandShow" data-a="${cc}">${flag(cc)} ${esc(landName(cc))}</a>`).join(", ")}</div>`); }
+    return out.join("");
+  }
+  function drLandHTML(cc) {
+    if (!drohne()) return `<h3 style="font-size:16px;margin-top:12px">🚁 Drohne</h3><div class="mut small">Für Drohnen-Regeln zuerst Mehr → Reiseassistent → „🚁 Drohnenprofil“ ausfüllen.</div><div style="margin-top:6px">${drKarteBtn(cc)}</div>`;
+    const c = drOf(cc), reg = (drohne().reg || []).filter(r => r.cc === cc);
+    return `<h3 style="font-size:16px;margin-top:12px">🚁 Drohne</h3>${c ? `<div class="mut small">Recherchiert am ${fmtDate(c.abruf)} für ${esc([c.drohne && c.drohne.modell, c.drohne && c.drohne.gewicht ? c.drohne.gewicht + " g" : "", c.drohne && c.drohne.klasse].filter(Boolean).join(", ") || "deine Drohne")} – Regeln ändern sich, vor dem Flug die offizielle Seite prüfen.</div>
+      ${DR_FELD.map(([k, l]) => `<div class="aline"><b>${l}:</b> ${lval(c[k], c)}</div>`).join("")}` : `<div class="mut small">Noch nicht recherchiert – Registrierung, Versicherung, Höhe und Naturschutz: <b>unbekannt</b>.</div>`}
+      ${reg.map(r => `<div class="aline asok">✓ Eingetragen: ${esc(r.art || "Registrierung")}${r.nr ? " " + esc(r.nr) : ""}${r.bis ? " bis " + fmtDate(r.bis) : ""}</div>`).join("")}
+      <div class="row" style="margin-top:8px">${drKarteBtn(cc)}<button class="btn sm sec" data-act="asDrLand" data-a="${cc}">🤖 ${c ? "Neu recherchieren" : "Drohnen-Regeln recherchieren"} (ca. ${usd((A.status && A.status.est && A.status.est.drohne) || 0.25)})</button></div>`;
+  }
+  async function drLandMake(cc) {
+    try {
+      let j = await call("drohne", { cc, name: landName(cc) });
+      if (j.confirm) { if (!confirm(`Drohnen-Regeln für ${landName(cc)} recherchieren?\n\nDie KI sucht Registrierung, Versicherung, Höhe, Naturschutz und die offizielle Karte mit Websuche.\nGeschätzte Kosten: ca. ${usd(j.est)}\nHeute schon ${j.n} von ${j.limit} KI-Anfragen.`)) return; j = await call("drohne", { cc, name: landName(cc), ok: 1 }); }
+      const r = await pollJob(j.job, `🚁 Drohnen-Regeln ${landName(cc)}`, 150, "dauert meist 1 bis 3 Minuten");
+      DROHNEN = drRegeln().filter(c => c.cc !== cc).concat(r.card); LS.set("rt_as_drohne", DROHNEN);
+      toast(`✅ Drohnen-Regeln ${landName(cc)} fertig – bitte prüfen`, 4000); landSheet(cc);
+    } catch (e) { progDone(); toast(e.message, 6000); }
+  }
+  const DR_KLASSEN = ["C0", "C1", "C2", "C3", "C4", "ohne Klasse (vor 2024 gekauft)", "UK0", "UK1"];
+  function drSheet() {
+    const d = drohne() || {}, inp = (k, label, ph, type = "text") => `<div class="grow"><label>${label}</label><input data-drf="${k}" type="${type}" ${type === "number" ? 'inputmode="decimal"' : ""} value="${esc(d[k] ?? "")}" placeholder="${esc(ph || "")}"></div>`;
+    A._dr = { reg: (d.reg || []).map(r => ({ ...r })) };
+    openSheet("🚁 Drohnenprofil", `<div class="card note small">Gilt für alle Reisen und beide Handys, bleibt am Heimserver. Damit sucht die KI die passenden Regeln je Land, und die App erinnert dich an ablaufende Versicherung und Registrierungen. <b>Die App erteilt nie eine Fluggenehmigung</b> – maßgeblich ist immer die offizielle Karte des Landes.</div>
+      <div class="card"><h3>Drohne</h3><div class="row">${inp("modell", "Modell", "z. B. DJI Mini 4 Pro")}${inp("gewicht", "Startgewicht (g)", "249", "number")}</div>
+        <div class="row"><div class="grow"><label>Klasse (Aufkleber)</label><select data-drf="klasse">${["", ...DR_KLASSEN].map(o => `<option ${String(d.klasse || "") === o ? "selected" : ""}>${o}</option>`).join("")}</select></div>${inp("betreiber", "Betreibernummer (Registrierung)", "z. B. AUT…")}</div>
+        <div class="mut small">Die Betreibernummer steht auf der Drohne. Sie ist keine geheime Angabe – trotzdem wird sie nie mit Freunden geteilt.</div></div>
+      <div class="card"><h3>Versicherung und Nachweis</h3><div class="row">${inp("versicherung", "Haftpflicht-Versicherung", "z. B. Name der Versicherung")}${inp("versicherung_bis", "gültig bis", "", "date")}</div>
+        <div class="row">${inp("nachweis", "Kompetenznachweis", "z. B. A1/A3 Austro Control")}${inp("nachweis_bis", "gültig bis", "", "date")}</div></div>
+      <div class="card"><h3>Registrierungen in anderen Ländern</h3><div class="mut small">Z. B. Großbritannien (Operator ID / Flyer ID) – eintragen, sobald erledigt.</div><div id="asDrReg"></div>
+        <button class="btn sm sec" style="margin-top:8px" data-act="asDrRegAdd">＋ Registrierung</button></div>
+      <button class="btn big" data-act="asDrSave">💾 Speichern</button>${drohne() ? `<button class="x" style="margin-top:10px" data-act="asDrWeg">Drohnenprofil löschen</button>` : ""}`, () => drRegDraw());
+  }
+  function drRegDraw() {
+    const el = $("#asDrReg"); if (!el || !A._dr) return;
+    el.innerHTML = A._dr.reg.map((r, i) => `<div class="it" style="flex-wrap:wrap;gap:6px"><select data-drg="${i}|cc" style="width:auto">${Object.entries(NAMEN).sort((a, b) => a[1].localeCompare(b[1])).map(([k, n]) => `<option value="${k}" ${r.cc === k ? "selected" : ""}>${flag(k)} ${n}</option>`).join("")}</select>
+      <input data-drg="${i}|art" value="${esc(r.art || "")}" placeholder="Art, z. B. Operator ID" style="width:auto;flex:1"><input data-drg="${i}|nr" value="${esc(r.nr || "")}" placeholder="Nummer" style="width:auto;flex:1"><span class="small">bis</span><input type="date" data-drg="${i}|bis" value="${esc(r.bis || "")}" style="width:auto"><button class="x" data-act="asDrRegDel" data-a="${i}">✕</button></div>`).join("") || '<div class="mut small" style="margin-top:6px">Noch keine.</div>';
+  }
+  const drRegRead = () => document.querySelectorAll("[data-drg]").forEach(el => { const [i, k] = el.dataset.drg.split("|"); if (A._dr.reg[+i]) A._dr.reg[+i][k] = el.value.trim(); });
+  async function drSave(weg) {
+    let dr = null;
+    if (!weg) { dr = {}; document.querySelectorAll("[data-drf]").forEach(el => { dr[el.dataset.drf] = el.value.trim(); }); drRegRead(); dr.reg = A._dr.reg; if (!dr.modell && !dr.betreiber && !dr.reg.length) return toast("Bitte zumindest das Modell eintragen"); }
+    try { const o = { ...fz(), drohne: dr }; LS.set("rt_as_fz2", await call("fahrzeug", o, "PUT")); toast(weg ? "Drohnenprofil gelöscht" : "💾 Drohnenprofil gespeichert"); history.back(); }
+    catch (e) { toast(e.message, 5000); }
+  }
+  // Punkt in Ring ([lat, lon]) und Abstand zum Rand (m)
+  function inRing(lat, lon, r) { let inn = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [yi, xi] = r[i], [yj, xj] = r[j]; if ((yi > lat) !== (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) inn = !inn; } return inn; }
+  function ringAbstand(lat, lon, r) { const k = Math.cos(lat * Math.PI / 180), X = q => q[1] * 111320 * k, Y = q => q[0] * 110540, px = lon * 111320 * k, py = lat * 110540; let best = Infinity;
+    for (let i = 1; i < r.length; i++) { const ax = X(r[i - 1]), ay = Y(r[i - 1]), dx = X(r[i]) - ax, dy = Y(r[i]) - ay, L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L2)) : 0; best = Math.min(best, Math.hypot(ax + t * dx - px, ay + t * dy - py)); } return best; }
+  async function drZonen(lat, lon) {
+    const pk = (await paketeHandy()).filter(p => p.zonen && inBox({ lat, lon }, p.bbox, 0.1)); if (!pk.length) return null;
+    const drin = [], nah = [], seen = new Set();
+    for (const p of pk) for (const z of p.zonen) {
+      const key = z.a + (z.n || "") + (z.p ? z.p.join() : z.b.join()); if (seen.has(key)) continue;
+      const weit = z.a === "flug" || z.a === "heli" ? 10000 : z.a === "mil" ? 3000 : 1000;
+      if (z.p) { const m = dist({ lat, lon }, { lat: z.p[0], lon: z.p[1] }); if (m <= weit) { seen.add(key); nah.push({ z, m }); } continue; }
+      const pad = weit / 100000 * 1.8; if (lat < z.b[0] - pad || lat > z.b[2] + pad || lon < z.b[1] - pad || lon > z.b[3] + pad) continue;
+      if (z.r.some(r => inRing(lat, lon, r))) { seen.add(key); drin.push({ z, m: 0 }); continue; }
+      const m = Math.min(...z.r.map(r => ringAbstand(lat, lon, r))); if (m <= weit) { seen.add(key); nah.push({ z, m }); }
+    }
+    return { drin, nah: nah.sort((a, b) => a.m - b.m).slice(0, 8), abruf: pk.map(p => p.abruf).sort()[0], pakete: pk.map(p => p.name) };
+  }
+  async function drHier(lat, lon, name, cc) {
+    if (lat == null) { try { const p = await withProg("🚁 Hier fliegen?", "GPS wird abgefragt …", () => getPos({ maximumAge: 60000 }), 15); lat = p.lat; lon = p.lon; name = "deinem Standort"; } catch (e) { return toast("Standort nicht gefunden – GPS einschalten."); } }
+    lat = +lat; lon = +lon;
+    if (!cc && navigator.onLine) { try { cc = (await call(`land?lat=${lat.toFixed(3)}&lon=${lon.toFixed(3)}`)).cc; } catch (e) {} }
+    cc = String(cc || "").slice(0, 2).toLowerCase();
+    const z = await drZonen(lat, lon), c = cc ? drOf(cc) : null, txt = x => `${DR_ART[x.z.a] || x.z.a}${x.z.n ? ` <b>${esc(x.z.n)}</b>` : " (ohne Namen)"}${x.z.d ? ` <span class="mut">· ${esc(drBez(x.z.d))}</span>` : ""}`;
+    const zonen = !z ? `<div class="aline mut">Schutzgebiete und Flugplätze hier: <b>unbekannt</b> – für diese Gegend ist kein Reisepaket mit Drohnenzonen am Handy (Mehr → Reisepakete → „🚁 Drohnenzonen holen“, dann aufs Handy laden).</div>`
+      : (z.drin.length ? z.drin.map(x => `<div class="aline asbad">⚠️ Du bist im Gebiet: ${txt(x)}</div>`).join("") : "")
+        + (z.nah.length ? z.nah.map(x => `<div class="aline ${x.z.a === "flug" || x.z.a === "heli" ? (x.m < 5000 ? "aswarn" : "") : "aswarn"}">${txt(x)} – ${x.m < 1000 ? Math.round(x.m / 10) * 10 + " m" : num(x.m / 1000, 1) + " km"} entfernt</div>`).join("") : "")
+        + (!z.drin.length && !z.nah.length ? `<div class="aline">Keine Schutzgebiete (bis 1 km), Flugplätze (bis 10 km) oder Militärgelände (bis 3 km) in OpenStreetMap eingetragen – <b>das heißt nicht, dass Fliegen erlaubt ist.</b></div>` : "")
+        + `<div class="asrc">OpenStreetMap-Mitwirkende (ODbL), Reisepaket ${esc(z.pakete.join(", "))}, Stand ${fmtDate(z.abruf)} – nicht vollständig, keine amtlichen Geozonen.</div>`;
+    const regeln = !cc ? '<div class="mut small">Land unbekannt (offline) – Regeln siehe Länder-Infos.</div>' : c ? ["registrierung", "naturschutz", "hoehe", "flugplatz"].map(k => `<div class="aline"><b>${DR_FELD.find(f => f[0] === k)[1]}:</b> ${lval(c[k], c)}</div>`).join("") : `<div class="aline mut">Drohnen-Regeln für ${esc(landName(cc))}: noch nicht recherchiert – <a href="#" data-act="asLandShow" data-a="${cc}">Länder-Info öffnen</a>.</div>`;
+    openSheet("🚁 Hier fliegen?", `<div class="card"><div class="small mut">${esc(name || "Ort")} · ${lat.toFixed(5)}, ${lon.toFixed(5)}${cc ? " · " + flag(cc) + " " + esc(landName(cc)) : ""}</div>
+      <h3 style="font-size:16px;margin-top:8px">In der Nähe (OpenStreetMap)</h3>${zonen}
+      <h3 style="font-size:16px;margin-top:12px">Regeln${cc ? " in " + esc(landName(cc)) : ""}</h3>${regeln}
+      <div class="card note small" style="margin-top:12px">Ob ihr hier fliegen dürft, sagt nur die <b>offizielle Karte</b> (Geozonen, Flughäfen, Sperrgebiete) – dort nachsehen. Dazu kommen Landbesitzer, Schilder vor Ort und Hausregeln (z. B. Campingplatz).</div>
+      <div class="row" style="margin-top:8px">${cc ? drKarteBtn(cc) : ""}<a class="btn sm sec" href="${gmaps(lat, lon)}" target="_blank" rel="noopener">📍 Google Maps</a></div></div>`);
+  }
+  const drBtn = p => drohne() && (p.k === "ort" && p.lat != null || p.spot && p.spot.lat != null) ? `<button class="btn sm sec" data-act="asDrPlan" data-a="${p.id}" title="Drohne: hier fliegen?">🚁</button>` : "";
   // Auftrag am Heimserver abwarten (mit Fortschrittsanzeige)
   async function pollJob(id, titel, erwartet, dauerText) {
     const t0 = Date.now(); let fails = 0;
@@ -2026,13 +2134,13 @@ const ASSIST = (() => {
     let list = []; try { list = await withProg("📦 Reisepakete", "Liste wird vom Heimserver geladen …", () => call("pakete")); } catch (e) { list = null; }
     const handy = await paketeHandy(), kb = n => n > 1048576 ? num(n / 1048576, 1) + " MB" : Math.round(n / 1024) + " KB";
     const rows = (list || handy.map(p => ({ id: p.id, name: p.name, status: "fertig", abruf: p.abruf, counts: { sights: p.items.length, markt: p.markt.length, werk: p.werk.length } }))).map(m => {
-      const h = handy.find(p => p.id === m.id), aktuell = h && m.abruf && h.abruf === m.abruf && (m.parkAt || 0) === (h.parkAt || 0);
+      const h = handy.find(p => p.id === m.id), aktuell = h && m.abruf && h.abruf === m.abruf && (m.parkAt || 0) === (h.parkAt || 0) && (m.zonenAt || 0) === (h.zonenAt || 0);
       return `<div class="card"><div class="row"><b class="grow">📦 ${esc(m.name)}</b>${m.status === "laeuft" ? '<span class="akat">⏳ wird gebaut</span>' : m.status === "geplant" ? '<span class="akat">🌙 heute Nacht</span>' : m.status === "fehler" ? '<span class="akat">⚠️ Fehler</span>' : h ? `<span class="akat">✓ am Handy</span>` : ""}</div>
         ${m.status === "laeuft" ? `<div class="small" data-pkph="${m.id}">⏳ ${esc(m.phase || "")}</div><div class="mut small">Aktualisiert sich von selbst alle 5 Sekunden. Läuft am Heimserver weiter, auch wenn du die App schließt.</div>`
         : m.status === "geplant" ? `<div class="small">${esc(m.phase || "")} – du musst nichts tun, morgen hier „Aufs Handy laden“.</div>`
         : m.status === "fehler" ? `<div class="small aswarn">${esc(m.phase || "")}</div>`
-        : `<div class="small">${num(m.counts.sights)} Sehenswürdigkeiten${m.counts.texte != null ? ` (${num(m.counts.texte)} mit Wikipedia-Text)` : ""} · ${num(m.counts.markt)} Supermärkte · ${num(m.counts.werk)} Werkstätten${m.size ? " · " + kb(m.size) : ""}</div><div class="mut small">Stand ${fmtDate(m.abruf)}${h && !aktuell ? " · am Handy ist ein älterer Stand" : ""}</div>${m.fehlt && m.fehlt.length ? `<div class="small aswarn">${esc(m.phase)}</div>` : ""}`}
-        <div class="row" style="margin-top:8px">${m.status === "fertig" && list ? `<button class="btn sm ${h && aktuell ? "sec" : ""}" data-act="asPaketLaden" data-a="${m.id}">${h && aktuell ? "⬇️ Nochmal laden" : "⬇️ Aufs Handy laden"}</button>` : ""}${list && m.status === "fertig" && m.counts && m.counts.texte < m.counts.sights * 0.25 ? `<button class="btn sm sec" data-act="asPkTexte" data-a="${m.id}">📝 Texte nachholen</button>` : ""}${list && m.region && m.status !== "laeuft" ? `<button class="btn sm sec" data-act="asPaketNeu" data-a="${m.id}">🔄 Neu holen</button>` : ""}${h ? `<button class="btn sm sec" data-act="asPaketWeg" data-a="${m.id}">Vom Handy</button>` : ""}${list ? `<button class="x" data-act="asPaketDel" data-a="${m.id}">✕</button>` : ""}</div></div>`;
+        : `<div class="small">${num(m.counts.sights)} Sehenswürdigkeiten${m.counts.texte != null ? ` (${num(m.counts.texte)} mit Wikipedia-Text)` : ""} · ${num(m.counts.markt)} Supermärkte · ${num(m.counts.werk)} Werkstätten${m.counts.zonen != null ? ` · ${num(m.counts.zonen)} Drohnenzonen` : ""}${m.size ? " · " + kb(m.size) : ""}</div><div class="mut small">Stand ${fmtDate(m.abruf)}${h && !aktuell ? " · am Handy ist ein älterer Stand" : ""}</div>${m.fehlt && m.fehlt.length ? `<div class="small aswarn">${esc(m.phase)}</div>` : ""}`}
+        <div class="row" style="margin-top:8px">${m.status === "fertig" && list ? `<button class="btn sm ${h && aktuell ? "sec" : ""}" data-act="asPaketLaden" data-a="${m.id}">${h && aktuell ? "⬇️ Nochmal laden" : "⬇️ Aufs Handy laden"}</button>` : ""}${list && m.status === "fertig" && m.counts && m.counts.texte < m.counts.sights * 0.25 ? `<button class="btn sm sec" data-act="asPkTexte" data-a="${m.id}">📝 Texte nachholen</button>` : ""}${list && m.status === "fertig" && !m.zonenAt ? `<button class="btn sm sec" data-act="asPkDrohne" data-a="${m.id}">🚁 Drohnenzonen holen</button>` : ""}${list && m.region && m.status !== "laeuft" ? `<button class="btn sm sec" data-act="asPaketNeu" data-a="${m.id}">🔄 Neu holen</button>` : ""}${h ? `<button class="btn sm sec" data-act="asPaketWeg" data-a="${m.id}">Vom Handy</button>` : ""}${list ? `<button class="x" data-act="asPaketDel" data-a="${m.id}">✕</button>` : ""}</div></div>`;
     }).join("");
     openSheet("📦 Reisepakete (offline)", `<div class="card note small">Ein Reisepaket holt für eine Region alle Sehenswürdigkeiten (mit Wikipedia-Kurzinfo), Supermärkte und Werkstätten aus OpenStreetMap – <b>ohne KI, kostenlos</b>. Danach liefern „Vorschläge“ sofort Ergebnisse, auch ohne Netz. Am besten etwa eine Woche vor der Reise holen (Öffnungszeiten ändern sich).</div>
       ${list === null ? '<div class="card note small">⚠️ Heimserver nicht erreichbar – du siehst die Pakete am Handy.</div>' : list.length ? `<button class="btn big sec" style="margin-bottom:10px" data-act="asPkKarte">🗺️ Übersichtskarte: welche Gebiete, wie alt</button>` : ""}
@@ -2291,9 +2399,9 @@ Google Maps bekommt dann nur noch den Rest der Tour.`)) {
     for (const c of cs) {
       if (t.filt && c.k !== t.filt) continue; if (inTag.has(c.i)) continue;
       const web = c.w ? webLink(c, "tp") + " · " : "", wp = c.wp ? (() => { const [l, ...x] = c.wp.split(":"); const u = `https://${l}.wikipedia.org/wiki/${encodeURIComponent(x.join(":").replace(/ /g, "_"))}`; return `<a href="${esc(l === "de" ? u : tr(u))}" target="_blank" rel="noopener">📖 Wikipedia</a> · `; })() : "";
-      mk(c.la, c.lo, TP_IC[c.k] || "📍").addTo(t.layer).bindPopup(`<b>${esc(c.n)}</b><div class="small">${c.k === "markt" ? "Supermarkt" : esc(KAT[c.k] ? KAT[c.k][1] : "")} · ${num(c.km, 1)} km neben der Route</div>${c.tx ? `<div class="small" style="margin-top:4px">${esc(c.tx.length > 180 ? c.tx.slice(0, 177) + " …" : c.tx)}</div>` : ""}${c.oh ? `<div class="small">🕐 ${esc(c.oh)}</div>` : ""}<div class="small" style="margin-top:6px">${web}${wp}<a href="${gmaps(c.la, c.lo)}" target="_blank" rel="noopener">🗺️ Google Maps</a></div><div style="margin-top:8px"><button class="btn sm" data-act="asTpAdd" data-a="${esc(c.i)}">➕ Zum Tag</button> ${c.k !== "markt" ? `<button class="btn sm sec" data-act="asIdeeAdd" data-a="${esc(c.i)}">💡 Idee</button>` : ""}</div>`, { maxWidth: 270 });
+      mk(c.la, c.lo, TP_IC[c.k] || "📍").addTo(t.layer).bindPopup(`<b>${esc(c.n)}</b><div class="small">${c.k === "markt" ? "Supermarkt" : esc(KAT[c.k] ? KAT[c.k][1] : "")} · ${num(c.km, 1)} km neben der Route</div>${c.tx ? `<div class="small" style="margin-top:4px">${esc(c.tx.length > 180 ? c.tx.slice(0, 177) + " …" : c.tx)}</div>` : ""}${c.oh ? `<div class="small">🕐 ${esc(c.oh)}</div>` : ""}<div class="small" style="margin-top:6px">${web}${wp}<a href="${gmaps(c.la, c.lo)}" target="_blank" rel="noopener">🗺️ Google Maps</a></div><div style="margin-top:8px"><button class="btn sm" data-act="asTpAdd" data-a="${esc(c.i)}">➕ Zum Tag</button> ${c.k !== "markt" ? `<button class="btn sm sec" data-act="asIdeeAdd" data-a="${esc(c.i)}">💡 Idee</button>` : ""}${drohne() && c.k !== "markt" ? ` <button class="btn sm sec" data-act="asDrPt" data-a="${c.la},${c.lo}" data-b="${esc(c.n)}" title="Drohne: hier fliegen?">🚁</button>` : ""}</div>`, { maxWidth: 270 });
     }
-    stops.forEach((p, i) => mk(p.lat, p.lon, `<span class="asnum"${p.done ? ' style="background:#999"' : ""}>${p.done ? "✓" : i + 1}</span>`, 30).addTo(t.layer).bindPopup(`<b>${i + 1}. ${esc(p.ti)}</b><div style="margin-top:8px"><button class="btn sm" data-act="asWarDort" data-a="${p.id}">${p.done ? "↩️ Doch nicht dort" : "✓ War dort"}</button> <button class="btn sm sec" data-act="asTpDel" data-a="${p.id}">✕ Aus dem Tag nehmen</button></div>`));
+    stops.forEach((p, i) => mk(p.lat, p.lon, `<span class="asnum"${p.done ? ' style="background:#999"' : ""}>${p.done ? "✓" : i + 1}</span>`, 30).addTo(t.layer).bindPopup(`<b>${i + 1}. ${esc(p.ti)}</b><div style="margin-top:8px"><button class="btn sm" data-act="asWarDort" data-a="${p.id}">${p.done ? "↩️ Doch nicht dort" : "✓ War dort"}</button> <button class="btn sm sec" data-act="asTpDel" data-a="${p.id}">✕ Aus dem Tag nehmen</button>${drBtn(p)}</div>`));
     stops.forEach(p => { if (p.park) mk(p.park.la, p.park.lo, "🅿️", 22).addTo(t.layer).bindPopup(`<b>🅿️ ${esc(p.park.n || PARK_ART[p.park.art])}</b><div class="small">für ${esc(p.ti)} · ${p.park.m} m zu Fuß</div>`); });
     // Liste, Ankunft, Google Maps
     { const ob = $("#asTpOpt"); if (ob) ob.style.display = stops.length >= 2 ? "" : "none"; }
@@ -2521,6 +2629,11 @@ Google Maps bekommt dann nur noch den Rest der Tour.`)) {
     asLandAdd: () => { const cc = $("#asLandNeu").value; if (landOf(cc)) return landSheet(cc); landMake(cc); },
     asKor: () => korRun(),
     asMerkHier: () => merkHierSheet(), asMerkSave: () => merkHierSave(),
+    asDrSheet: async () => { await loadFz(); drSheet(); }, asDrSave: () => drSave(false), asDrWeg: () => { if (confirm("Drohnenprofil löschen? (Regeln je Land bleiben gespeichert)")) drSave(true); },
+    asDrRegAdd: () => { drRegRead(); A._dr.reg.push({ cc: "gb", art: "", nr: "", bis: "" }); drRegDraw(); }, asDrRegDel: a => { drRegRead(); A._dr.reg.splice(+a, 1); drRegDraw(); },
+    asDrLand: a => drLandMake(a), asDrHier: () => drHier(null, null), asDrPt: (a, b) => { const [la, lo] = String(a).split(","); drHier(+la, +lo, b || ""); },
+    asDrPlan: a => { const p = S.plan.find(x => x.id === a); if (!p) return; const q = p.spot && p.spot.lat != null ? p.spot : p; drHier(q.lat, q.lon, p.spot ? p.spot.name : p.ti, q.cc || p.cc || ""); },
+    asPkDrohne: async a => { try { await call("paket?id=" + encodeURIComponent(a) + "&nur=drohne", {}); toast("🚁 Schutzgebiete und Flugplätze werden geholt – dauert ein paar Minuten"); paketSheet(); } catch (e) { toast(e.message, 5000); } },
     asMerkInfo: () => { const l = merkNear(A.center).slice(0, 6); if (!l.length) return; run("sights", null, l.map(x => ({ id: x.p.id, name: x.p.ti, lat: x.p.lat, lon: x.p.lon }))); },
     asVignAdd: () => { fzRead(); A._fz.vign = (A._fz.vign || []).concat({ cc: "at", art: "Jahresvignette", von: "", bis: "" }); drawVign(); },
     asVignDel: a => { fzRead(); A._fz.vign.splice(+a, 1); drawVign(); },
@@ -2580,5 +2693,5 @@ textarea.astext{min-height:160px;font:15px/1.5 system-ui;margin-top:8px}
   }
   ACTS.asPark = a => { const d = $("#asTpMap") && A._tp ? A._tp.d : null; parkSheet(a, d ? () => tagPlan(d) : null); };
   ACTS.asParkSet = a => parkSet(a); ACTS.asParkAus = a => parkAus(a);
-  return { wipeTrip, parkZeile, nachtZeile, shareIn, mailOpen, kasseHTML, mountKasse, entwurfHTML, mountEntwurf, withProg, planHTML, mountPlan, dayHTML, fillArrivals, tageHTML, mountTage, mehrHTML, mountMehr, buchHTML, mountBuch, routeHTML, mountRoute, ACT: ACTS };
+  return { wipeTrip, parkZeile, nachtZeile, drBtn, shareIn, mailOpen, kasseHTML, mountKasse, entwurfHTML, mountEntwurf, withProg, planHTML, mountPlan, dayHTML, fillArrivals, tageHTML, mountTage, mehrHTML, mountMehr, buchHTML, mountBuch, routeHTML, mountRoute, ACT: ACTS };
 })();
