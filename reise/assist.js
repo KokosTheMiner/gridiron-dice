@@ -1154,7 +1154,9 @@ const ASSIST = (() => {
   /* ---------- Funktion 8: Fähren und Ticket-Ablage ---------- */
   const ferries = () => S.plan.filter(p => p.k === "buch" && p.typ === "faehre" && !p.del).sort((a, b) => (a.d || "").localeCompare(b.d || "") || (a.zeit || "").localeCompare(b.zeit || ""));
   const ferryOn = d => ferries().filter(f => f.d === d);
-  const ferryAn = d => ferries().find(f => f.ziel && f.ziel.lat != null && (f.ankunftD || f.d) === d); // Fähre, die an diesem Tag ankommt (mit Ankunftshafen)
+  // Ankunftstag: gespeicherter Tag, wenn er 0–2 Tage nach der Abfahrt liegt; sonst (Tippfehler, z. B. falsches Jahr) aus den Uhrzeiten: Ankunft früher als Abfahrt = nächster Tag
+  const ankD = f => { const a = f.ankunftD, d = f.d; if (!d) return a || ""; if (a && a >= d && diffDays(d, a) <= 2) return a; return f.ankunftZeit && f.zeit && f.ankunftZeit < f.zeit ? plusTage(d, 1) : d; };
+  const ferryAn = d => ferries().find(f => f.ziel && f.ziel.lat != null && ankD(f) === d); // Fähre, die an diesem Tag ankommt (mit Ankunftshafen)
   function buchHTML() {
     const fs = ferries();
     return mailBoxHTML() + `<div class="card"><h3>⛴️ Fähren</h3>${fs.map(f => `<div class="it" style="align-items:flex-start"><div class="grow"><b>${esc(f.strecke || f.ti)}</b>
@@ -1177,7 +1179,7 @@ const ASSIST = (() => {
       <div class="row"><div class="grow"><label>Datum</label><input id="asFD" type="date" value="${esc(f.d || "")}"></div><div><label>Abfahrt</label><input id="asFZ" type="time" style="width:130px;min-height:46px" value="${esc(f.zeit || "")}"></div></div>
       <label>Abfahrtshafen</label><div class="row"><input class="grow" id="asFH" value="${esc(f.hafen ? f.hafen.name : "")}" placeholder="z. B. Uig"><button class="btn sm" data-act="asFHafen">Suchen</button></div><div id="asFHR" class="list"></div>
       <label>Ankunftshafen</label><div class="row"><input class="grow" id="asFAz" value="${esc(f.ziel ? f.ziel.name : "")}" placeholder="z. B. Hull"><button class="btn sm" data-act="asFZiel">Suchen</button></div><div id="asFAzR" class="list"></div>
-      <div class="row"><div class="grow"><label>Ankunft am</label><input id="asFAd" type="date" value="${esc(f.ankunftD || "")}"></div><div><label>um</label><input id="asFAt" type="time" style="width:130px;min-height:46px" value="${esc(f.ankunftZeit || "")}"></div></div>
+      <div class="row"><div class="grow"><label>Ankunft</label><select id="asFAd">${["am selben Tag", "am nächsten Tag (Nachtfähre)", "2 Tage später"].map((t, i) => `<option value="${i}" ${(f.d ? diffDays(f.d, ankD(f)) : 0) === i ? "selected" : ""}>${t}</option>`).join("")}</select></div><div><label>um</label><input id="asFAt" type="time" style="width:130px;min-height:46px" value="${esc(f.ankunftZeit || "")}"></div></div>
       <div class="mut small">Damit prüft die App auch die Strecke nach der Fähre (Länder, Maut, Engstellen) und rechnet die Ankunft am nächsten Platz ab dem Hafen. Nachtfähre: Ankunftstag ist der nächste Tag.</div>
       <label>Losfahren von (optional)</label><div class="row"><input class="grow" id="asFSt" value="${esc(f.start ? f.start.name : "")}" placeholder="z. B. Venlo"><button class="btn sm" data-act="asFStart">Suchen</button></div><div id="asFStR" class="list"></div>
       <div class="mut small">Für „spätestens losfahren“. Leer lassen, wenn ein Übernachtungsplatz für die Nacht davor eingetragen ist.</div>
@@ -1194,8 +1196,9 @@ const ASSIST = (() => {
     const g = id => $("#" + id).value.trim(), id = A._ferry.id;
     const strecke = g("asFS"), d = g("asFD"), zeit = g("asFZ");
     if (!strecke || !d || !zeit) return toast("Strecke, Datum und Abfahrt bitte ausfüllen");
+    const ds = days(); if (ds.length && !ds.includes(d) && !confirm(`Das Datum ${fmtDay(d)} liegt nicht in der Reise (${fmtDay(ds[0])} – ${fmtDay(ds[ds.length - 1])}). Trotzdem speichern?`)) return;
     const o = { strecke, betreiber: g("asFB"), d, zeit, hafen: A._ferry.hafen && A._ferry.hafen.name === g("asFH") ? A._ferry.hafen : (g("asFH") ? { name: g("asFH") } : null),
-      ziel: A._ferry.ziel && A._ferry.ziel.name === g("asFAz") && A._ferry.ziel.lat != null ? A._ferry.ziel : (g("asFAz") ? { name: g("asFAz") } : null), ankunftD: g("asFAd") || "", ankunftZeit: g("asFAt") || "",
+      ziel: A._ferry.ziel && A._ferry.ziel.name === g("asFAz") && A._ferry.ziel.lat != null ? A._ferry.ziel : (g("asFAz") ? { name: g("asFAz") } : null), ankunftD: plusTage(d, +g("asFAd") || 0), ankunftZeit: g("asFAt") || "",
       start: A._ferry.start && A._ferry.start.name === g("asFSt") && A._ferry.start.lat != null ? A._ferry.start : null,
       checkin: Math.max(0, +g("asFC") || 0), puffer: Math.max(0, +g("asFP") || 0), preis: g("asFPr"), nr: g("asFN"), url: /^https?:\/\//.test(g("asFU")) ? g("asFU") : "" };
     o.ti = "⛴️ " + strecke + " " + zeit; o.note = [o.betreiber, o.checkin ? `Check-in ${o.checkin} Min vorher` : "", o.nr ? "Nr. " + o.nr : "", o.preis].filter(Boolean).join(" · ");
@@ -1321,7 +1324,7 @@ const ASSIST = (() => {
     }
     return `<div class="card"><h3>🗺️ Grobroute</h3>
       ${ev.map(e => e.s ? `<div class="it"><div class="grow" data-act="asSec" data-a="${e.s.id}" style="cursor:pointer"><b>📍 ${esc(e.s.ti)}</b><div class="mut small">${fmtShort(e.s.von)} – ${fmtShort(e.s.bis)} · ${diffDays(e.s.von, e.s.bis) + 1} Tage${e.s.note ? " · " + esc(e.s.note) : ""}</div></div><span class="aschev" data-act="asSec" data-a="${e.s.id}">›</span></div>`
-        : `<div class="it"><div class="grow"><b>⛴️ ${esc(e.f.strecke || e.f.ti)}</b> <span class="akat">fix</span><div class="mut small">${fmtDay(e.f.d, { weekday: "short", day: "numeric", month: "short" })} · ${esc(e.f.zeit || "")}${e.f.hafen ? " · ab " + esc(e.f.hafen.name) : ""}${e.f.ziel ? " → " + esc(e.f.ziel.name) + (e.f.ankunftZeit ? " an " + (e.f.ankunftD && e.f.ankunftD !== e.f.d ? fmtShort(e.f.ankunftD) + " " : "") + esc(e.f.ankunftZeit) : "") : ""}</div><div id="asR_${e.f.id}" class="small mut"></div></div></div>`).join("") || '<div class="mut small">Teil die Reise in Gebiete mit Zeitraum ein (z. B. „Isle of Skye, 3 Tage“). Fähren aus „Buchung“ erscheinen hier als feste Termine.</div>'}
+        : `<div class="it"><div class="grow"><b>⛴️ ${esc(e.f.strecke || e.f.ti)}</b> <span class="akat">fix</span><div class="mut small">${fmtDay(e.f.d, { weekday: "short", day: "numeric", month: "short" })} · ${esc(e.f.zeit || "")}${e.f.hafen ? " · ab " + esc(e.f.hafen.name) : ""}${e.f.ziel ? " → " + esc(e.f.ziel.name) + (e.f.ankunftZeit ? " an " + (ankD(e.f) !== e.f.d ? fmtShort(ankD(e.f)) + " " : "") + esc(e.f.ankunftZeit) : "") : ""}</div><div id="asR_${e.f.id}" class="small mut"></div></div></div>`).join("") || '<div class="mut small">Teil die Reise in Gebiete mit Zeitraum ein (z. B. „Isle of Skye, 3 Tage“). Fähren aus „Buchung“ erscheinen hier als feste Termine.</div>'}
       ${gaps.length && (sec.length || fs.length) ? `<div style="margin-top:8px">${gaps.join("")}</div>` : ""}
       <div class="row" style="margin-top:8px"><button class="btn sec" data-act="asSec">＋ Abschnitt (Gebiet)</button><button class="btn sec" data-act="asKor">🌍 Länder &amp; Maut prüfen</button></div>
       ${korHTML()}${vignWarnings()}</div>`;
@@ -1433,7 +1436,7 @@ const ASSIST = (() => {
     const fs = ferryOn(d).filter(f => f.hafen && f.hafen.lat != null);
     let start = d === today() ? lastPos() : null; if (!start && prev) start = prev.spot;
     const an = ferryAn(d); if (!start && an && !fs.includes(an)) start = an.ziel; if (!start) start = heimStart(d); // Ankunftstag nach einer Nachtfähre: Start am Ankunftshafen
-    const pts = [start, ...sights.map(navPt), ...fs.flatMap(f => f.ziel && f.ziel.lat != null && (f.ankunftD || f.d) === d ? [f.hafen, f.ziel] : [f.hafen]), (spotP && spotP.spot) || heimEnde(d)].filter(Boolean);
+    const pts = [start, ...sights.map(navPt), ...fs.flatMap(f => f.ziel && f.ziel.lat != null && ankD(f) === d ? [f.hafen, f.ziel] : [f.hafen]), (spotP && spotP.spot) || heimEnde(d)].filter(Boolean);
     return start ? pts : [];
   }
   // Google-Maps-Link mit Zwischenzielen; heute ohne Start, dann nimmt Google Maps den echten Standort
@@ -1650,7 +1653,7 @@ const ASSIST = (() => {
     for (const s of sections()) if (s.lat != null) ev.push({ d: s.von, o: 2, p: { lat: s.lat, lon: s.lon, name: s.ti } });
     for (const p of S.plan) if (p.k === "buch" && p.spot && p.d && !p.del && p.spot.lat != null) ev.push({ d: p.d, o: 3, p: { lat: p.spot.lat, lon: p.spot.lon, name: p.spot.name } });
     for (const f of ferries()) { if (!f.d) continue; if (f.start && f.start.lat != null) ev.push({ d: f.d, o: 0, p: { lat: f.start.lat, lon: f.start.lon, name: f.start.name } }); if (f.hafen && f.hafen.lat != null) ev.push({ d: f.d, o: 1, p: { lat: f.hafen.lat, lon: f.hafen.lon, name: f.hafen.name }, brk: true });
-      if (f.ziel && f.ziel.lat != null) { const ad = f.ankunftD || f.d; ev.push({ d: ad, o: ad > f.d ? -1 : 1.5, p: { lat: f.ziel.lat, lon: f.ziel.lon, name: f.ziel.name } }); } } // nach der Fähre geht es am Ankunftshafen weiter
+      if (f.ziel && f.ziel.lat != null) { const ad = ankD(f); ev.push({ d: ad, o: ad > f.d ? -1 : 1.5, p: { lat: f.ziel.lat, lon: f.ziel.lon, name: f.ziel.name } }); } } // nach der Fähre geht es am Ankunftshafen weiter
     ev.sort((a, b) => a.d.localeCompare(b.d) || a.o - b.o);
     const segs = [[]];
     for (const e of ev) { const cur = segs[segs.length - 1]; const last = cur[cur.length - 1]; if (!last || Math.abs(last.lat - e.p.lat) + Math.abs(last.lon - e.p.lon) > 0.01) cur.push(e.p); if (e.brk) segs.push([]); }
