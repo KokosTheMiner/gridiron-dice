@@ -626,7 +626,7 @@ function welcomeHTML(){
   ${S.trips.length?`<div class="card"><h3>Eure Reisen</h3><div class="list">${S.trips.map(t=>`<div class="it" data-act="openTrip" data-a="${t.id}" style="cursor:pointer"><div class="grow"><b>${esc(t.title)}</b><div class="mut">${fmtShort(t.start)} – ${fmtShort(t.end)}</div></div>›</div>`).join("")}</div></div>`:""}
   <button class="btn big" data-act="tripForm">＋ Neue Reise anlegen</button>
   ${korbHTML()?`<div class="card" style="margin-top:14px">${korbHTML()}</div>`:""}
-  ${SRV?`<div class="mut small" style="margin-top:12px;text-align:center">Deine Frau/dein Mann hat schon eine Reise angelegt? Dann einfach den Einladungs-Link öffnen.</div>`:""}`;
+  ${SRV?`<button class="btn big sec" style="margin-top:10px" data-act="joinPaste">🔗 Einladungs-Link einfügen</button><div class="mut small" style="margin-top:8px;text-align:center">Reise schon am PC oder von deiner Frau/deinem Mann angelegt? Einladungs-Link kopieren und hier einfügen – so landet die Reise sicher in dieser App.</div>`:""}`;
 }
 // abgesagte Reisen: zurückholen oder endgültig löschen; dazu Reisen, die nur von diesem Handy entfernt wurden (unter Mehr → Reisen und auf der Startseite)
 function korbHTML(){
@@ -1419,6 +1419,10 @@ const ACT={
   bPrint:()=>printBook(), printDiary:()=>printDiary(),
   printClose:()=>history.back(), doPrint:()=>window.print(),
   backup:()=>backup(), restore:()=>$("#jsonPick").click(),
+  joinPaste:async()=>{ let t=""; try{ t=await navigator.clipboard.readText(); }catch(e){}
+    if (!/join=[a-z0-9]+\.[a-z0-9]+/.test(t||"")) t=prompt("Einladungs-Link hier einfügen (lange tippen → Einfügen):")||"";
+    const m=t.match(/join=([a-z0-9]+)\.([a-z0-9]+)/); if (!m) return t&&toast("Das ist kein Einladungs-Link (er enthält „#join=…“).",6000);
+    return joinTrip(m[1],m[2]); },
   invite:async()=>{ const u=`${HS_URL}#join=${S.trip.id}.${S.trip.key}`; const txt=`Schreib mit mir im Reisetagebuch „${S.trip.title}“! (Tailscale muss verbunden sein)`;
     if (navigator.share) navigator.share({title:"Reisetagebuch",text:txt,url:u}).catch(()=>{}); else { await navigator.clipboard.writeText(u); toast("Einladungs-Link kopiert"); } },
   syncNow:async()=>{ await sync(); toast(srvOk?"✓ Abgeglichen":"Heimserver nicht erreichbar – ist Tailscale verbunden?"); },
