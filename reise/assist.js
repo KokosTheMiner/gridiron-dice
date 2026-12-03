@@ -701,7 +701,7 @@ const ASSIST = (() => {
     if (has || fs.length) h += `<div class="row small" style="margin-top:8px"><span class="mut">Abfahrt</span><input type="time" data-asabf="${d}" value="${esc(LS.get(`rt_as_abf_${S.trip.id}_${d}`, "09:30"))}"></div>`;
     if (has) h += `<div id="asArr_${d}">${arrHTML(A.arr[d]) || '<div class="aline mut">🕐 Ankunft wird berechnet …</div>'}</div>`;
     h += `<div id="asWx_${d}" class="small"></div>`;
-    if (has || fs.length || (an && an.d !== d) || S.plan.some(p => p.k === "ort" && p.d === d && p.lat != null && !p.del)) h += `<div style="margin-top:6px">${has ? `<button class="btn sm" data-act="asTagPlan" data-a="${d}">${S.trip.typ === "ausflug" ? "🚗 Ausflug planen" : "🗺️ Tag planen"}</button> ` : ""}${has && d === today() ? `<button class="btn sm" data-act="asWeiter" data-a="${d}">🧭 Weiter in Google Maps</button> ` : ""}<button class="btn sm sec" data-act="asRC" data-a="${d}">🛣️ Route prüfen</button><div id="asRC_${d}" class="small"></div></div>`;
+    if (has || fs.length || (an && an.d !== d) || S.plan.some(p => p.k === "ort" && p.d === d && p.lat != null && !p.del)) h += `<div style="margin-top:6px">${has || ferryTag(d) ? `<button class="btn sm" data-act="asTagPlan" data-a="${d}">${S.trip.typ === "ausflug" ? "🚗 Ausflug planen" : "🗺️ Tag planen"}</button> ` : ""}${has && d === today() ? `<button class="btn sm" data-act="asWeiter" data-a="${d}">🧭 Weiter in Google Maps</button> ` : ""}<button class="btn sm sec" data-act="asRC" data-a="${d}">🛣️ Route prüfen</button><div id="asRC_${d}" class="small"></div></div>`;
     return h;
   }
   async function fillArrivals(list) {
@@ -738,7 +738,7 @@ const ASSIST = (() => {
       html += `<div class="card small ${lastCc !== cc && lastCc ? "note" : ""}"><div class="row"><span class="grow">${flag(cc)} <b>${esc(landName(cc))}</b>${c ? ` · Maut: ${c.maut_pflicht && c.maut_pflicht.wert ? esc(c.maut_pflicht.wert) : "nicht gefunden"}${c.notruf && c.notruf.wert ? ` · 🆘 ${esc(c.notruf.wert)}` : ""}` : " · noch keine Länder-Info (Maut, Umweltzonen: unbekannt)"}</span><button class="btn sm sec" data-act="asLandShow" data-a="${cc}">🌍 Länder-Info</button></div></div>`;
     }
     html += vignWarnings() ? `<div class="card small">${vignWarnings()}</div>` : "";
-    { const mo = ymd(new Date(Date.now() + 864e5)); if (nachtP(mo)) html += `<button class="btn big sec" style="margin-bottom:10px" data-act="asTagPlan" data-a="${mo}">🗺️ Morgen planen: Route &amp; Ziele</button>`; }
+    { const mo = ymd(new Date(Date.now() + 864e5)); if (nachtP(mo) || ferryTag(mo)) html += `<button class="btn big sec" style="margin-bottom:10px" data-act="asTagPlan" data-a="${mo}">🗺️ Morgen planen: Route &amp; Ziele</button>`; }
     html += `<div class="card small" id="asWxTop"><div class="row"><span class="grow"><b>🌦️ Wetter</b></span><button class="btn sm sec" data-act="asMerkHier">📌 Hier merken</button></div><div class="mut">lädt …</div></div>`;
     html += versHTML();
     const el = $("#asTop"); if (el) el.innerHTML = html;
