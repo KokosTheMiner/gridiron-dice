@@ -27,6 +27,11 @@ input{font:inherit;padding:.5em .7em;border-radius:9px;border:1px solid #c9b47a;
 .chip{background:#0006;border-radius:7px;padding:2px 8px;font-size:15px;font-weight:700}
 #seats .seat .ga{margin:3px auto 1px;background:#c62828;color:#fff;font-weight:800;font-size:1.05em;border-radius:7px;padding:1px 9px;box-shadow:0 0 0 2px #ffe08a,0 0 14px #ffb30088;animation:gaPulse 1.6s ease-in-out 3}
 @keyframes gaPulse{50%{box-shadow:0 0 0 2px #ffe08a,0 0 26px #ffd54f}}
+#flipCard{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);z-index:430;display:none;flex-direction:column;align-items:center;gap:8px;background:#000c;border:3px solid #ffe08a;border-radius:16px;padding:12px 18px;pointer-events:none;box-shadow:0 8px 30px #000a;animation:flipIn .35s ease-out;min-width:min(82vw,360px);box-sizing:border-box}
+#flipCard .fc{width:min(30vw,26vh,160px);aspect-ratio:2/3}
+#flipCard .fc svg{width:100%;height:100%}
+#flipCard .ft{color:#ffe08a;font:bold clamp(15px,2.6vh,22px) Georgia,serif;text-align:center}
+@keyframes flipIn{from{transform:translate(-50%,-50%) rotateY(90deg) scale(.7)}to{transform:translate(-50%,-50%) rotateY(0) scale(1)}}
 #trumpBig{position:absolute;left:16px;top:14px;z-index:420;display:none;flex-direction:column;align-items:center;background:linear-gradient(#000b,#0009);border:2px solid #ffe08a;border-radius:14px;padding:4px 10px 6px;pointer-events:none;box-shadow:0 4px 14px #0008}
 #trumpBig.show{display:flex}
 #trumpBig .lb{font-size:calc(var(--lf,14px) * .75);letter-spacing:2px;color:#ffe08a;font-weight:700}
@@ -206,7 +211,7 @@ input{font:inherit;padding:.5em .7em;border-radius:9px;border:1px solid #c9b47a;
  </header>
  <main id="table">
   <div id="felt"></div><div id="logo">Bauernschnapsen</div>
-  <div id="cards"></div><div id="seats"></div><div id="bubbles"></div><div id="trumpBig"></div><div id="watchBar"></div>
+  <div id="cards"></div><div id="seats"></div><div id="bubbles"></div><div id="trumpBig"></div><div id="watchBar"></div><div id="flipCard"></div>
   <div id="eyes"></div><div id="hint"></div><div id="prompt"></div>
  </main>
 </div>
@@ -582,6 +587,13 @@ function annTotal(){return eyesOf(S.won[S.ann])+(S.tricks[S.ann]>0?S.melds.filte
 function nm(s){return S.seats[s].name;}
 
 // ---------- Aktionen (Host) ----------
+function dealRest(){
+ for(let i=0;i<4;i++){const p=(S.rufer+i)%4;S.hands[p].push(S.stock.shift(),S.stock.shift());}
+ ev('deal',{count:8});
+ S.phase='bid';S.passes=0;S.bid=null;S.turn=S.rufer;
+ commit();
+}
+function armShow(ms){const hn=S.handNo;clearTimeout(phaseTimer);phaseTimer=setTimeout(()=>{if(S&&S.handNo===hn&&S.phase==='trumpShow')dealRest();},ms||2000);}
 function act(seat,a){
  if(!S||!a)return;
  const g=S.game?GAME[S.game]:null;
@@ -593,11 +605,11 @@ function act(seat,a){
   if(a.blind){const c=S.stock[0];suit=sOf(c);S.trumpShown=c;}
   if(!(suit>=0&&suit<4))return;
   S.trump=suit;ev('trump',{s:seat,suit,blind:!!a.blind});
-  for(let i=0;i<4;i++){const p=(S.rufer+i)%4;S.hands[p].push(S.stock.shift(),S.stock.shift());}
-  ev('deal',{count:8});
-  S.phase='bid';S.passes=0;S.bid=null;S.turn=S.rufer;
-  commit();return;
+  // aufgedeckte Karte bleibt 2 s für alle sichtbar, dann wird weitergegeben
+  if(a.blind&&!SIM){S.phase='trumpShow';S.turn=null;commit();armShow();return;}
+  dealRest();return;
  }
+ if(S.phase==='trumpShow')return;
  if(S.phase==='bid'){
   if(seat!==S.turn)return;
   if(a.type==='pass'){S.passes++;say(seat,'Weiter','pass');}
@@ -1211,6 +1223,7 @@ async function takeOver(){
   fbPut('meta/hostId',myId).catch(()=>{});fbDel('in/j/'+myId);
   aiTimer=null;spKey='';clearTimeout(phaseTimer);
   if(S.phase==='trickEnd')phaseTimer=setTimeout(()=>{if(S&&S.phase==='trickEnd')resolveTrick();},900);
+  if(S.phase==='trumpShow')armShow(800);
   if(S.phase==='handEnd')phaseTimer=setTimeout(()=>{if(S&&S.phase==='handEnd')nextHand();},6000);
   hostNet();$('#conn').style.display='none';
   toast('Du bist jetzt Gastgeber dieses Tisches.');
@@ -1281,8 +1294,15 @@ function render(v){
  if(v.phase==='lobby'){showScreen('lobby');renderLobby(v);processEvents(v);return;}
  showScreen('game');
  processEvents(v);
- renderTable(v);renderBar(v);renderPrompt(v);renderResult(v);
+ renderTable(v);renderBar(v);renderPrompt(v);renderResult(v);renderFlip(v);
 }
+function renderFlip(v){const F=$('#flipCard');
+ if(v.phase!=='trumpShow'||v.trumpShown==null){F.style.display='none';F.dataset.k='';return;}
+ const k=v.handNo+'-'+v.trumpShown;if(F.dataset.k===k)return;F.dataset.k=k;
+ const who=v.rufer===v.me&&!v.spect?'Du hast':esc(v.seats[v.rufer].name)+' hat';
+ const rn=DESIGNS[SET.design].rn[rOf(v.trumpShown)],art=rn==='Ass'?'das':rn==='Dame'?'die':'den';
+ F.innerHTML=`<div class="ft">${who} ${art} ${DESIGNS[SET.design].suits[sOf(v.trumpShown)]}-${rn==='Bube'?'Buben':rn} aufgeschlagen!</div><div class="fc">${cardSVG(v.trumpShown,SET.design)}</div><div class="ft">Trumpf: ${suitIcon(v.trump)} ${suitName(v.trump)}</div>`;
+ F.style.display='flex';F.style.animation='none';void F.offsetWidth;F.style.animation='';}
 function rel(s){return (s-V.me+4)%4;}
 function layout(){
  const t=$('#table'),w=t.clientWidth,h=t.clientHeight,portrait=h>w*1.05;
