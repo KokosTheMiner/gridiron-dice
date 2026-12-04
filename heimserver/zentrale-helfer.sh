@@ -5,13 +5,41 @@
 #   zentrale-helfer dienst start|stop|restart <dienst>
 #   zentrale-helfer log <dienst>              letzte 150 Protokollzeilen
 #   zentrale-helfer samba                     wer gerade auf die Freigaben zugreift (JSON)
+#   zentrale-helfer installiere <modul>       Modul installieren (nur die unten eingetragenen)
+#   zentrale-helfer entferne <modul>          Modul wieder entfernen
 # Installiert nach /usr/local/sbin/zentrale-helfer (root:root, 755).
 
-DIENSTE="heimserver bundesliga-discord tippspiel-discord jellyfin smbd nmbd tailscaled smartmontools ssh usb-hub-fix"
+DIENSTE="heimserver bundesliga-discord tippspiel-discord jellyfin smbd nmbd tailscaled smartmontools ssh usb-hub-fix AdGuardHome"
 
 erlaubt() {
   for d in $DIENSTE; do [ "$d" = "$1" ] && return 0; done
   echo "Dienst nicht erlaubt: $1" >&2; exit 2
+}
+
+installiere_adguard() {
+  set -e
+  [ -x /opt/AdGuardHome/AdGuardHome ] && { echo "AdGuard Home ist schon installiert"; exit 0; }
+  T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+  U=https://github.com/AdguardTeam/AdGuardHome/releases/latest/download
+  echo "Lade AdGuard Home von GitHub ..."
+  curl -fsSL --retry 3 -o "$T/checksums.txt" "$U/checksums.txt"
+  curl -fsSL --retry 3 -o "$T/AdGuardHome_linux_amd64.tar.gz" "$U/AdGuardHome_linux_amd64.tar.gz"
+  soll=$(grep -E '[ /]AdGuardHome_linux_amd64\.tar\.gz$' "$T/checksums.txt" | awk '{print $1}')
+  ist=$(sha256sum "$T/AdGuardHome_linux_amd64.tar.gz" | awk '{print $1}')
+  [ -n "$soll" ] && [ "$soll" = "$ist" ] || { echo "Pruefsumme stimmt nicht - Abbruch" >&2; exit 3; }
+  echo "Pruefsumme OK, entpacke nach /opt/AdGuardHome ..."
+  tar -xzf "$T/AdGuardHome_linux_amd64.tar.gz" -C /opt
+  echo "Richte Dienst ein ..."
+  /opt/AdGuardHome/AdGuardHome -s install >/dev/null 2>&1
+  systemctl is-active --quiet AdGuardHome && echo "AdGuard Home laeuft."
+}
+
+entferne_adguard() {
+  if [ -x /opt/AdGuardHome/AdGuardHome ]; then /opt/AdGuardHome/AdGuardHome -s uninstall >/dev/null 2>&1 || true; fi
+  systemctl stop AdGuardHome 2>/dev/null || true
+  rm -rf /opt/AdGuardHome /etc/systemd/system/AdGuardHome.service
+  systemctl daemon-reload
+  echo "AdGuard Home entfernt."
 }
 
 case "$1" in
@@ -40,6 +68,10 @@ case "$1" in
     exec journalctl -u "$2.service" -n 150 --no-pager -o short-iso ;;
   samba)
     exec smbstatus --json ;;
+  installiere)
+    case "$2" in adguard) installiere_adguard ;; *) echo "Unbekanntes Modul: $2" >&2; exit 2 ;; esac ;;
+  entferne)
+    case "$2" in adguard) entferne_adguard ;; *) echo "Unbekanntes Modul: $2" >&2; exit 2 ;; esac ;;
   *)
-    echo "Aufruf: zentrale-helfer smart | dienst start|stop|restart <dienst> | log <dienst> | samba" >&2; exit 1 ;;
+    echo "Aufruf: zentrale-helfer smart | dienst start|stop|restart <dienst> | log <dienst> | samba | installiere|entferne <modul>" >&2; exit 1 ;;
 esac

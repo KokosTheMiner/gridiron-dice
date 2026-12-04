@@ -77,6 +77,9 @@ dialog .dk{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bot
 dialog pre{margin:0;padding:12px 16px;max-height:70vh;overflow:auto;font:12px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#16202c;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:20;box-shadow:0 4px 20px rgba(0,0,0,.3)}
 .leer{color:var(--leise);font-size:14px;padding:4px 0}
+.jobbox{background:var(--bg);border-radius:8px;padding:8px 10px}
+input.eingabe{font:inherit;padding:7px 10px;border-radius:8px;border:1px solid var(--linie);background:var(--karte);color:var(--text)}
+a.k{width:max-content}
 .legende{display:flex;gap:12px;font-size:12px;color:var(--leise);margin-top:4px}
 .legende i{display:inline-block;width:10px;height:3px;border-radius:2px;vertical-align:middle;margin-right:4px}
 </style>
@@ -196,7 +199,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && $(
 function hinweise() {
   const h = [];
   for (const m of S.module) {
-    if (m.geplant || !m.dienst) continue;
+    if (m.geplant || !m.dienst || (m.installierbar && !m.dienst.vorhanden)) continue;
     if (!m.dienst.vorhanden) h.push(["schlecht", `${m.icon} ${m.name}: Dienst nicht installiert`]);
     else if (m.dienst.aktiv !== "active") h.push(["schlecht", `${m.icon} ${m.name} läuft nicht (${m.dienst.aktiv})`]);
   }
@@ -238,8 +241,8 @@ function zeichnen() {
   $("#kopfPunkt").className = "punkt" + (fehlerAnz ? " aus" : hinweise().length ? " warn" : "");
   $("#kopfName").textContent = "🖥️ " + S.system.name;
   $("#kopfZeit").innerHTML = `aktualisiert ${new Date(S.zeit).toLocaleTimeString("de-AT")}`;
-  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("an", b.dataset.s === seite));
-  const fn = { uebersicht, platten, module, geraete, einstellungen }[seite] || uebersicht;
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("an", b.dataset.s === seite || (b.dataset.s === "module" && seite === "adguard")));
+  const fn = { uebersicht, platten, module, geraete, einstellungen, adguard: adguardSeite }[seite] || uebersicht;
   const offen = document.activeElement && document.activeElement.closest && document.activeElement.closest("main input");
   if (offen && seite === "einstellungen") return; // nicht beim Tippen neu zeichnen
   const neu = document.createElement("main");
@@ -380,17 +383,188 @@ function modulKarte(m) {
   if (m.geplant) return `<div class="karte modul geplant"><div class="oben"><div class="icon">${m.icon}</div><div><h3>${esc(m.name)}</h3><div class="unter">${esc(m.info)}</div></div></div><div><span class="marke">geplant</span></div></div>`;
   const laeuft = d && d.aktiv === "active", b = beschaeftigt[m.unit];
   const link = m.port ? `${location.protocol === "https:" ? "http:" : location.protocol}//${location.hostname}:${m.port}/` : m.pfad;
+  const job = m.job && (m.job.laeuft || Date.now() - m.job.start < 10 * 60e3) ? m.job : null;
+  const jobHtml = job ? `<div class="jobbox">${job.laeuft ? '<span class="marke warn">läuft …</span>' : job.fehler ? '<span class="marke schlecht">fehlgeschlagen</span>' : '<span class="marke gut">fertig</span>'}
+      <div class="unter" style="margin-top:4px">${job.schritte.slice(-6).map(esc).join("<br>")}</div></div>` : "";
+  if (m.installierbar && !(d && d.vorhanden)) return `<div class="karte modul"><div class="oben"><div class="icon">${m.icon}</div>
+      <div style="min-width:0;flex:1"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3>${esc(m.name)}</h3><span class="marke">nicht installiert</span></div><div class="unter">${esc(m.info)}</div></div></div>
+    ${jobHtml}<div class="knoepfe"><button class="k haupt" ${job && job.laeuft ? "disabled" : ""} onclick="modulInstallieren('${m.id}')">⬇ Installieren</button></div></div>`;
   return `<div class="karte modul"><div class="oben"><div class="icon">${m.icon}</div>
       <div style="min-width:0;flex:1"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3>${esc(m.name)}</h3>${dienstMarke(d)}</div><div class="unter">${esc(m.info)}</div></div></div>
     <div class="unter">${d && d.vorhanden ? `${laeuft ? "läuft seit " + vor(d.seit) : d.seit ? "zuletzt gestartet " + datum(d.seit) : ""}${d.ram ? " · " + bytes(d.ram) + " RAM" : ""}${d.neustarts ? " · " + d.neustarts + "× automatisch neu gestartet" : ""}${d.autostart === "enabled" ? " · startet beim Hochfahren" : d.autostart ? " · <b>kein Autostart</b>" : ""}` : ""}
       ${m.mitDienste.length ? `<br>gehört dazu: ${m.mitDienste.map(x => esc(x.unit) + " " + dienstMarke(x)).join(" ")}` : ""}</div>
-    <div class="knoepfe">
-      ${link ? `<a class="k" href="${esc(link)}" target="_blank" rel="noopener">↗ Öffnen</a>` : ""}
+    ${jobHtml}<div class="knoepfe">
+      ${m.einstellungen ? `<a class="k haupt" href="#${m.id}">⚙ Einstellungen</a>` : ""}
+      ${link && !m.einstellungen ? `<a class="k" href="${esc(link)}" target="_blank" rel="noopener">↗ Öffnen</a>` : ""}
       ${d && d.vorhanden ? `
         ${laeuft ? `<button class="k" ${b ? "disabled" : ""} onclick="dienst('${m.unit}','restart','${esc(m.name)}')">↻ Neu starten</button>` : `<button class="k haupt" ${b ? "disabled" : ""} onclick="dienst('${m.unit}','start','${esc(m.name)}')">▶ Starten</button>`}
         ${laeuft && !m.schutz ? `<button class="k rot" ${b ? "disabled" : ""} onclick="dienst('${m.unit}','stop','${esc(m.name)}')">■ Stoppen</button>` : ""}
-        <button class="k" onclick="zeigeLog('${m.unit}','${esc(m.name)}')">📜 Protokoll</button>` : ""}
+        <button class="k" onclick="zeigeLog('${m.unit}','${esc(m.name)}')">📜 Protokoll</button>
+        ${m.installierbar ? `<button class="k rot" ${job && job.laeuft ? "disabled" : ""} onclick="modulEntfernen('${m.id}')">🗑 Entfernen</button>` : ""}` : ""}
     </div></div>`;
+}
+const INSTALL_TEXT = {
+  adguard: "AdGuard Home wird jetzt von der offiziellen GitHub-Seite geladen (Prüfsumme wird kontrolliert) und eingerichtet.\n\nNoch blockiert er nichts: Erst wenn du in der Fritz!Box den DNS-Server umstellst, nutzen ihn die Geräte. Die Anleitung steht danach unter ⚙ Einstellungen.",
+};
+async function modulInstallieren(id) {
+  if (!confirm(INSTALL_TEXT[id] || "Modul installieren?")) return;
+  try { await api("modul/installieren", { method: "POST", body: JSON.stringify({ id }) }); toast("Installation gestartet …"); }
+  catch (e) { alert("Hat nicht geklappt: " + e.message); }
+  laden(false);
+}
+async function modulEntfernen(id) {
+  let t = "Modul wirklich entfernen? Seine Einstellungen gehen dabei verloren.";
+  if (id === "adguard") t = "AdGuard Home wirklich entfernen?\n\nWICHTIG: Wenn die Fritz!Box den Heimserver als DNS-Server benutzt, stell das ZUERST in der Fritz!Box zurück – sonst funktioniert im ganzen Haus das Internet nicht mehr.\n\nEigene Regeln und Listen gehen verloren.";
+  if (!confirm(t)) return;
+  try { await api("modul/entfernen", { method: "POST", body: JSON.stringify({ id }) }); toast("Wird entfernt …"); }
+  catch (e) { alert("Hat nicht geklappt: " + e.message); }
+  laden(false);
+}
+
+/* ---------- AdGuard Home ---------- */
+let ag = null, agFehler = "", agAnfragen = null, agNur = "alle", agSuche = "", agZeit = 0, agLadend = false, agZugang = null;
+const EMPFOHLEN = [
+  { name: "AdGuard DNS filter", url: "https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt", info: "Grundschutz, von AdGuard (Standard)" },
+  { name: "HaGeZi's Normal Blocklist", url: "https://adguardteam.github.io/HostlistsRegistry/assets/filter_34.txt", info: "Sehr gute Allround-Liste, wenig Fehlalarme (empfohlen)" },
+  { name: "HaGeZi's Pro Blocklist", url: "https://adguardteam.github.io/HostlistsRegistry/assets/filter_48.txt", info: "Strenger – blockiert mehr, selten auch Erwünschtes" },
+  { name: "OISD Blocklist Small", url: "https://adguardteam.github.io/HostlistsRegistry/assets/filter_5.txt", info: "Kompakt, blockiert kaum Erwünschtes" },
+  { name: "HaGeZi's Samsung Tracker Blocklist", url: "https://adguardteam.github.io/HostlistsRegistry/assets/filter_61.txt", info: "Gegen Datensammeln von Samsung-Fernsehern/Handys" },
+  { name: "HaGeZi's Windows/Office Tracker Blocklist", url: "https://adguardteam.github.io/HostlistsRegistry/assets/filter_63.txt", info: "Weniger Telemetrie von Windows (kann Updates stören)" },
+];
+async function agLaden(neu) {
+  if (agLadend) return; agLadend = true;
+  try {
+    const [u, a] = await Promise.all([api("modul/adguard/uebersicht"), api(`modul/adguard/anfragen?nur=${agNur}&suche=${encodeURIComponent(agSuche)}`)]);
+    ag = u; agAnfragen = a; agFehler = "";
+  } catch (e) { if (e.message !== "abgemeldet") agFehler = e.message; }
+  agLadend = false; agZeit = Date.now();
+  if (S && seite === "adguard") zeichnen();
+}
+async function agAktion(pfad, daten, meldung) {
+  try { await api("modul/adguard/" + pfad, { method: "POST", body: JSON.stringify(daten) }); if (meldung) toast(meldung); }
+  catch (e) { alert("Hat nicht geklappt: " + e.message); }
+  await agLaden(true);
+}
+const agRegel = (domain, art) => agAktion("regel", { domain, art }, { erlauben: `${domain} wird nicht mehr blockiert`, sperren: `${domain} wird jetzt blockiert`, entfernen: `Regel für ${domain} entfernt` }[art]);
+function agRegelEingabe(art) {
+  const i = $("#agRegelIn"), d = i.value.trim(); if (!d) return;
+  agRegel(d, art).then(() => { i.value = ""; });
+}
+function agListe(i, was) {
+  const l = ag.listen[i]; if (!l) return;
+  if (was === "weg") { if (confirm(`Liste „${l.name}“ entfernen?`)) agAktion("liste", { url: l.url, aktion: "weg" }, "Liste entfernt"); return; }
+  agAktion("liste", { url: l.url, an: was }, was ? "Liste an" : "Liste aus");
+}
+function agListeHinzu(url) {
+  const e = EMPFOHLEN.find(x => x.url === url); if (!e) return;
+  toast("Liste wird geladen …");
+  agAktion("liste", { url: e.url, name: e.name, aktion: "hinzu" }, "Liste hinzugefügt");
+}
+let agSuchTimer;
+function agSucheTippen(v) { clearTimeout(agSuchTimer); agSuchTimer = setTimeout(() => { agSuche = v; agLaden(true); }, 400); }
+async function agZugangZeigen() { try { agZugang = await api("modul/adguard/zugang"); zeichnen(); } catch (e) { alert(e.message); } }
+
+function stundenBalken(gesamt, blockiert) {
+  if (!gesamt || !gesamt.length) return "";
+  const n = gesamt.length, w = 300, h = 60, mx = Math.max(1, ...gesamt), bw = w / n;
+  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" style="width:100%;height:60px;display:block;margin-top:8px">
+    ${gesamt.map((v, i) => `<rect x="${(i * bw + .5).toFixed(1)}" y="${(h - v / mx * h).toFixed(1)}" width="${(bw - 1).toFixed(1)}" height="${(v / mx * h).toFixed(1)}" fill="var(--akzent)" opacity=".35"/>
+      <rect x="${(i * bw + .5).toFixed(1)}" y="${(h - (blockiert[i] || 0) / mx * h).toFixed(1)}" width="${(bw - 1).toFixed(1)}" height="${((blockiert[i] || 0) / mx * h).toFixed(1)}" fill="var(--schlecht)"/>`).join("")}</svg>`;
+}
+
+function adguardSeite() {
+  const m = S.module.find(x => x.id === "adguard");
+  if (!agLadend && Date.now() - agZeit > 10000) setTimeout(agLaden, 0);
+  const zurueck = `<a href="#module" class="k" style="margin-bottom:12px">← Module</a>`;
+  if (!m || !m.dienst || !m.dienst.vorhanden) return `${zurueck}<div class="karte" style="margin-top:12px">AdGuard Home ist nicht installiert. Unter <a href="#module">Module</a> kannst du ihn installieren.</div>`;
+  if (m.dienst.aktiv !== "active") return `${zurueck}<div class="hinweis schlecht" style="margin-top:12px">AdGuard Home läuft gerade nicht (${esc(m.dienst.aktiv)}). Unter Module kannst du ihn starten oder ins Protokoll schauen.</div>`;
+  if (!ag) return `${zurueck}<p class="leer">${agFehler ? "Fehler: " + esc(agFehler) : "Lade …"}</p>`;
+  const st = ag.stats, proz = st.anfragen ? 100 * st.blockiert / st.anfragen : 0;
+  const erlaubt = ag.regeln.filter(r => /^@@\|\|[^^]+\^$/.test(r)).map(r => r.slice(4, -1));
+  const gesperrt = ag.regeln.filter(r => /^\|\|[^^]+\^$/.test(r)).map(r => r.slice(2, -1));
+  const andere = ag.regeln.filter(r => r && !r.startsWith("!") && !r.startsWith("#") && !/^(@@)?\|\|[^^]+\^$/.test(r)).length;
+  const lanGeraete = st.topGeraete.filter(g => !/^(127\.|::1|100\.)/.test(g.name));
+  const pauseMin = Math.ceil(ag.pauseMs / 60000);
+  const domainZeile = (d, n, knopf) => `<div class="z"><span class="ell">${esc(d)}</span><span class="r">${n != null ? n.toLocaleString("de-AT") : ""}</span>${knopf}</div>`;
+  const listenUrls = new Set(ag.listen.map(l => l.url));
+  return `${zurueck}
+  ${agFehler ? `<div class="hinweis schlecht" style="margin-top:12px">${esc(agFehler)}</div>` : ""}
+  ${lanGeraete.length ? "" : `<div class="hinweis" style="margin-top:12px">ℹ️ Noch benutzt kein Gerät im Haus den Werbeblocker. Stell dazu in der Fritz!Box den DNS-Server um – Anleitung ganz unten.</div>`}
+  <div class="raster" style="margin-top:12px">
+    <div class="karte"><h2>Schutz</h2>
+      <div class="zahl" style="color:${ag.schutz ? "var(--gut)" : "var(--schlecht)"}">${ag.schutz ? "AN" : "AUS"}</div>
+      <div class="unter">${ag.schutz ? "Werbung und Tracker werden blockiert" : pauseMin ? `Pause – schaltet sich in ${pauseMin} Min wieder ein` : "Es wird nichts blockiert"}</div>
+      <div class="knoepfe" style="margin-top:10px">${ag.schutz ? `
+        <button class="k" onclick="agAktion('schutz',{an:false,minuten:10},'Pause für 10 Minuten')">⏸ 10 Min</button>
+        <button class="k" onclick="agAktion('schutz',{an:false,minuten:60},'Pause für 1 Stunde')">⏸ 1 Std</button>
+        <button class="k rot" onclick="confirm('Werbeblocker ganz ausschalten?')&&agAktion('schutz',{an:false},'Schutz aus')">Aus</button>` :
+        `<button class="k haupt" onclick="agAktion('schutz',{an:true},'Schutz wieder an')">▶ Einschalten</button>`}</div></div>
+    <div class="karte"><h2>Anfragen (24 Std)</h2><div class="zahl">${st.anfragen.toLocaleString("de-AT")}</div>
+      <div class="unter">Ø Antwortzeit ${st.zeitMs} ms</div>${stundenBalken(st.proStunde.slice(-24), st.blockiertProStunde.slice(-24))}</div>
+    <div class="karte"><h2>Blockiert (24 Std)</h2><div class="zahl" style="color:var(--schlecht)">${st.blockiert.toLocaleString("de-AT")}</div>
+      <div class="unter">${zahl(proz, 1)} % aller Anfragen</div><div class="balken" style="margin-top:14px"><div class="voll" style="width:${proz.toFixed(1)}%"></div></div></div>
+  </div>
+
+  <div class="raster breit" style="margin-top:14px">
+    <div class="karte"><h2>Am meisten blockiert</h2><div class="liste">
+      ${st.topBlockiert.length ? st.topBlockiert.map(x => domainZeile(x.name, x.anzahl, `<button class="k" style="padding:3px 8px" title="Nicht mehr blockieren" onclick="agRegel('${esc(x.name)}','erlauben')">✓ erlauben</button>`)).join("") : '<div class="leer">noch nichts</div>'}
+    </div></div>
+    <div class="karte"><h2>Geräte</h2><div class="liste">
+      ${st.topGeraete.length ? st.topGeraete.map(g => `<div class="z"><div class="ell"><b>${esc(g.anzeige || g.name)}</b>${g.anzeige ? `<div class="unter">${esc(g.name)}</div>` : ""}</div><span class="r">${g.anzahl.toLocaleString("de-AT")} Anfragen</span></div>`).join("") : '<div class="leer">noch keine</div>'}
+    </div></div>
+    <div class="karte"><h2>Häufigste Adressen</h2><div class="liste">
+      ${st.topDomains.length ? st.topDomains.map(x => domainZeile(x.name, x.anzahl, "")).join("") : '<div class="leer">noch keine</div>'}
+    </div></div>
+  </div>
+
+  <div class="karte" style="margin-top:14px"><h2>Letzte Anfragen</h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+      <button class="k ${agNur === "alle" ? "haupt" : ""}" onclick="agNur='alle';agLaden(true)">Alle</button>
+      <button class="k ${agNur === "blockiert" ? "haupt" : ""}" onclick="agNur='blockiert';agLaden(true)">Nur blockierte</button>
+      <input class="eingabe" id="agSuche" placeholder="Suchen (Adresse oder Gerät) …" oninput="agSucheTippen(this.value)" style="flex:1;min-width:180px">
+    </div>
+    <div style="overflow-x:auto"><table><tr><th>Zeit</th><th>Gerät</th><th>Adresse</th><th></th><th></th></tr>
+    ${(agAnfragen || []).map(a => `<tr><td class="unter" style="white-space:nowrap">${new Date(a.zeit).toLocaleTimeString("de-AT")}</td>
+      <td class="unter ell" style="max-width:130px">${esc(a.geraetName || a.geraet)}</td><td class="ell" style="max-width:320px">${esc(a.domain)}</td>
+      <td>${a.blockiert ? '<span class="marke schlecht">blockiert</span>' : a.erlaubt ? '<span class="marke gut">erlaubt</span>' : ""}</td>
+      <td class="r">${a.blockiert ? `<button class="k" style="padding:3px 8px" onclick="agRegel('${esc(a.domain)}','erlauben')">erlauben</button>` : a.erlaubt ? "" : `<button class="k" style="padding:3px 8px" onclick="agRegel('${esc(a.domain)}','sperren')">sperren</button>`}</td></tr>`).join("") || '<tr><td colspan="5" class="leer">keine Einträge</td></tr>'}
+    </table></div></div>
+
+  <div class="raster breit" style="margin-top:14px">
+    <div class="karte"><h2>Eigene Regeln</h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><input class="eingabe" id="agRegelIn" placeholder="z. B. werbung.example.com" style="flex:1;min-width:160px">
+        <button class="k rot" onclick="agRegelEingabe('sperren')">⛔ Sperren</button><button class="k" onclick="agRegelEingabe('erlauben')">✓ Erlauben</button></div>
+      <div class="unter" style="margin-top:10px"><b>Immer erlaubt</b> (wird nie blockiert)</div>
+      <div class="liste">${erlaubt.map(d => domainZeile(d, null, `<button class="k" style="padding:3px 8px" onclick="agRegel('${esc(d)}','entfernen')">✕</button>`)).join("") || '<div class="leer">keine</div>'}</div>
+      <div class="unter" style="margin-top:10px"><b>Immer gesperrt</b></div>
+      <div class="liste">${gesperrt.map(d => domainZeile(d, null, `<button class="k" style="padding:3px 8px" onclick="agRegel('${esc(d)}','entfernen')">✕</button>`)).join("") || '<div class="leer">keine</div>'}</div>
+      ${andere ? `<div class="unter" style="margin-top:8px">+ ${andere} weitere Regeln (nur in der AdGuard-Oberfläche bearbeitbar)</div>` : ""}</div>
+    <div class="karte"><h2>Sperrlisten</h2><div class="liste">
+      ${ag.listen.map((l, i) => `<div class="z"><input type="checkbox" ${l.an ? "checked" : ""} onchange="agListe(${i},this.checked)" style="width:18px;height:18px">
+        <div class="ell"><b>${esc(l.name)}</b><div class="unter">${(l.regeln || 0).toLocaleString("de-AT")} Einträge · Stand ${datum(Date.parse(l.stand))}</div></div>
+        <span class="r"><button class="k" style="padding:3px 8px" onclick="agListe(${i},'weg')">✕</button></span></div>`).join("") || '<div class="leer">keine Listen</div>'}
+      </div>
+      <div class="knoepfe"><button class="k" onclick="agAktion('aktualisieren',{},'Listen werden aktualisiert')">↻ Listen jetzt aktualisieren</button></div>
+      ${EMPFOHLEN.filter(e => !listenUrls.has(e.url)).length ? `<div class="unter" style="margin-top:12px"><b>Empfohlene Listen hinzufügen</b></div><div class="liste">
+        ${EMPFOHLEN.filter(e => !listenUrls.has(e.url)).map(e => `<div class="z"><div class="ell"><b>${esc(e.name)}</b><div class="unter">${esc(e.info)}</div></div>
+          <span class="r"><button class="k" style="padding:3px 8px" onclick="agListeHinzu('${e.url}')">+ hinzufügen</button></span></div>`).join("")}</div>` : ""}
+    </div>
+  </div>
+
+  <div class="karte" style="margin-top:14px"><h2>Einrichtung: Fritz!Box auf den Werbeblocker umstellen</h2>
+    <ol style="margin:0;padding-left:20px;line-height:1.7">
+      <li>Im Browser <b>fritz.box</b> öffnen und anmelden.</li>
+      <li>Links <b>Heimnetz</b> → <b>Netzwerk</b> → oben <b>Netzwerkeinstellungen</b>.</li>
+      <li>Ganz unten <b>IPv4-Einstellungen</b> (unter „IP-Adressen“) anklicken.</li>
+      <li>Bei <b>Lokaler DNS-Server</b> eintragen: <b>${esc(S.netz.enp4s0 ? S.netz.enp4s0.ip : "192.168.133.167")}</b> → <b>OK</b> → <b>Übernehmen</b>.</li>
+      <li>Handy/PC kurz WLAN aus- und wieder einschalten. Danach erscheinen die Geräte oben unter „Geräte“.</li>
+    </ol>
+    <p class="unter">⚠️ Läuft der Heimserver nicht, funktioniert dann im Haus das Internet nicht. Zum Zurückstellen dasselbe Feld wieder leeren.</p>
+    <div class="knoepfe">
+      <a class="k" href="${location.protocol === "https:" ? "http:" : location.protocol}//${location.hostname}:3000/" target="_blank" rel="noopener">↗ AdGuard-Oberfläche (für Profis)</a>
+      ${agZugang ? `<span class="marke" style="padding:6px 10px;font-size:13px">Benutzer <b>${esc(agZugang.name)}</b> · Passwort <b style="user-select:all">${esc(agZugang.passwort)}</b></span>` : `<button class="k" onclick="agZugangZeigen()">🔑 Zugang anzeigen</button>`}
+    </div>
+    <p class="unter">Version ${esc(ag.version || "")}</p></div>`;
 }
 async function dienst(unit, aktion, name) {
   const wort = { start: "starten", stop: "stoppen", restart: "neu starten" }[aktion];

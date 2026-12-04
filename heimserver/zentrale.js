@@ -9,7 +9,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { execFile } = require("child_process");
 
-const DATA = path.join(__dirname, "data");
+const DATA = process.env.ZENTRALE_DATA || path.join(__dirname, "data");
 const AUTH_FILE = path.join(DATA, "zentrale.json");
 const BACKUP_DIR = path.join(DATA, "backup");
 const HELFER = "/usr/local/sbin/zentrale-helfer";
@@ -27,7 +27,7 @@ const MODULE = [
   { id: "tailscale", name: "Tailscale", info: "Sicherer Fernzugang von unterwegs", icon: "🔒", unit: "tailscaled", schutz: true },
   { id: "smartd", name: "Plattenwächter (smartd)", info: "Überwacht die Gesundheit der Festplatten", icon: "🩺", unit: "smartmontools" },
   { id: "ssh", name: "SSH-Zugang", info: "Fernwartung über die Kommandozeile", icon: "⌨️", unit: "ssh", schutz: true },
-  { id: "adguard", name: "Werbeblocker (AdGuard Home)", info: "Blockiert Werbung und Tracker für alle Geräte im Haus", icon: "🛡️", geplant: true },
+  { id: "adguard", name: "Werbeblocker (AdGuard Home)", info: "Blockiert Werbung und Tracker für alle Geräte im Haus", icon: "🛡️", unit: "AdGuardHome", port: 3000, installierbar: true, einstellungen: true },
   { id: "immich", name: "Fotos (Immich)", info: "Ersatz für Google Fotos, Sicherung vom Handy", icon: "📷", geplant: true },
 ];
 
@@ -37,8 +37,32 @@ function run(cmd, args, { timeout = 15000, max = 8 * 1024 * 1024 } = {}) {
       (err, stdout, stderr) => resolve({ ok: !err, code: err ? err.code : 0, out: stdout || "", err: stderr || (err ? err.message : "") }));
   });
 }
-const helfer = (...a) => run("/usr/bin/sudo", ["-n", HELFER, ...a], { timeout: 60000 });
+const helfer = (...a) => run("/usr/bin/sudo", ["-n", HELFER, ...a], { timeout: a[0] === "installiere" ? 600000 : 60000 });
 const lies = f => { try { return fs.readFileSync(f, "utf8"); } catch { return ""; } };
+
+/* ---------------- Modul-Treiber (Einrichtung + Einstellungen) ---------------- */
+const TREIBER = { adguard: require("./modul-adguard")({ DATA }) };
+const jobs = {}; // laufende/letzte Installation je Modul
+
+async function modulJob(mo, art) {
+  if (jobs[mo.id] && jobs[mo.id].laeuft) throw Object.assign(new Error("Läuft schon"), { code: 409 });
+  const job = jobs[mo.id] = { art, laeuft: true, schritte: [], fehler: null, start: Date.now() };
+  const schritt = t => { job.schritte.push(t); console.log(new Date().toISOString(), `Zentrale ${art} ${mo.id}:`, t); };
+  (async () => {
+    try {
+      schritt(art === "installieren" ? `Installiere ${mo.name} …` : `Entferne ${mo.name} …`);
+      const r = await helfer(art === "installieren" ? "installiere" : "entferne", mo.id);
+      r.out.split("\n").map(z => z.trim()).filter(Boolean).forEach(schritt);
+      if (!r.ok) throw new Error(r.err.trim() || "fehlgeschlagen");
+      const tr = TREIBER[mo.id];
+      if (art === "installieren" && tr && tr.einrichten) await tr.einrichten(schritt);
+      if (art === "entfernen" && tr && tr.entfernt) tr.entfernt();
+      schritt("Fertig ✓");
+    } catch (e) { job.fehler = e.message; schritt("Fehler: " + e.message); }
+    finally { job.laeuft = false; delete cache.dienste; }
+  })();
+  return job;
+}
 
 /* ---------------- Anmeldung ---------------- */
 let auth = { tokens: {} };
@@ -354,7 +378,7 @@ async function handle(req, res, url) {
       },
       jetzt: aktuell, verlauf: url.searchParams.get("verlauf") === "0" ? undefined : verlauf, punkt: verlauf[verlauf.length - 1] || null,
       netz: lan, tailscale: ts, updates: upd, samba: smb, sicherung: sicherung(), laufwerke: lw,
-      module: MODULE.map(mo => ({ ...mo, dienst: mo.unit ? d && d[mo.unit] : null, mitDienste: (mo.mit || []).map(u => ({ unit: u, ...(d && d[u]) })) })),
+      module: MODULE.map(mo => ({ ...mo, job: jobs[mo.id] || null, eingerichtet: TREIBER[mo.id] ? TREIBER[mo.id].eingerichtet() : undefined, dienst: mo.unit ? d && d[mo.unit] : null, mitDienste: (mo.mit || []).map(u => ({ unit: u, ...(d && d[u]) })) })),
     });
   }
 
@@ -374,6 +398,24 @@ async function handle(req, res, url) {
     for (const u of units) { const r = await helfer("dienst", b.aktion, u); if (!r.ok) fehler.push(r.err.trim()); }
     delete cache.dienste;
     return fehler.length ? json(res, 500, { error: fehler.join("; ") }) : json(res, 200, { ok: true });
+  }
+
+  if (p === "modul/installieren" || p === "modul/entfernen") {
+    if (m !== "POST") return json(res, 405, { error: "nur POST" });
+    const b = await body(req);
+    const mo = MODULE.find(x => x.id === b.id && x.installierbar);
+    if (!mo) return json(res, 400, { error: "Dieses Modul kann man nicht installieren" });
+    try { return json(res, 200, await modulJob(mo, p.endsWith("installieren") ? "installieren" : "entfernen")); }
+    catch (e) { return json(res, e.code || 500, { error: e.message }); }
+  }
+  if (p === "modul/job" && m === "GET") return json(res, 200, jobs[url.searchParams.get("id")] || null);
+
+  const mt = /^modul\/([a-z0-9-]+)\/([a-z-]+)$/.exec(p);
+  if (mt && TREIBER[mt[1]]) {
+    try {
+      const b = m === "POST" ? await body(req) : {};
+      return json(res, 200, await TREIBER[mt[1]].handle(mt[2], m, b, url));
+    } catch (e) { return json(res, e.code || 502, { error: e.message }); }
   }
 
   if (p === "log" && m === "GET") {
