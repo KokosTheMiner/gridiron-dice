@@ -9,7 +9,7 @@ const crypto = require("crypto");
 const warte = ms => new Promise(r => setTimeout(r, ms));
 const DOMAIN = /^(\*\.)?[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)+$/i;
 
-module.exports = function ({ DATA }) {
+module.exports = function ({ DATA, helfer }) {
   const DATEI = path.join(DATA, "module", "adguard.json");
   const BASIS = process.env.ADGUARD_URL || "http://127.0.0.1:3000";
   let zugang = null;
@@ -53,11 +53,35 @@ module.exports = function ({ DATA }) {
       body: JSON.stringify({ web: { ip: "0.0.0.0", port: 3000 }, dns: { ip: "0.0.0.0", port: 53 }, username: zugang.name, password: zugang.passwort }),
     });
     if (!r.ok) throw new Error("Einrichtung abgelehnt: " + (await r.text()).slice(0, 200));
+    await bereitWarten();
+    // Heimnetz-Namen (*.fritz.box) und Gerätenamen bei der Fritz!Box nachschlagen
+    const gw = gateway();
+    if (gw) {
+      const info = await ag("dns_info");
+      const up = (info.upstream_dns || []).filter(u => !u.includes("/fritz.box/"));
+      await ag("dns_config", { method: "POST", body: { upstream_dns: [...up, `[/fritz.box/]${gw}`], local_ptr_upstreams: [gw], use_private_ptr_resolvers: true } });
+      schritt(`Heimnetz-Namen (fritz.box) werden bei der Fritz!Box (${gw}) nachgeschlagen`);
+    }
+    const r2 = await helfer("feinschliff", "adguard");
+    if (r2.out.trim()) schritt(r2.out.trim());
+    await bereitWarten();
+    schritt("AdGuard läuft und ist eingerichtet ✓");
+  }
+  async function bereitWarten() {
     for (let i = 0; i < 30; i++) {
       await warte(1000);
-      try { await ag("status"); schritt("AdGuard läuft und ist eingerichtet ✓"); return; } catch {}
+      try { await ag("status"); return; } catch {}
     }
     throw new Error("AdGuard ist nach der Einrichtung nicht erreichbar");
+  }
+  function gateway() {
+    try {
+      for (const z of fs.readFileSync("/proc/net/route", "utf8").split("\n").slice(1)) {
+        const f = z.trim().split(/\s+/);
+        if (f[1] === "00000000" && f[2]) return f[2].match(/../g).reverse().map(h => parseInt(h, 16)).join(".");
+      }
+    } catch {}
+    return null;
   }
 
   function entfernt() {

@@ -30,8 +30,21 @@ installiere_adguard() {
   echo "Pruefsumme OK, entpacke nach /opt/AdGuardHome ..."
   tar -xzf "$T/AdGuardHome_linux_amd64.tar.gz" -C /opt
   echo "Richte Dienst ein ..."
+  # AdGuard merkt sich den aktuellen Ordner als Arbeitsordner -> vorher hineinwechseln
+  cd /opt/AdGuardHome
   /opt/AdGuardHome/AdGuardHome -s install >/dev/null 2>&1
   systemctl is-active --quiet AdGuardHome && echo "AdGuard Home laeuft."
+}
+
+# Nach der Einrichtung: /etc/hosts nicht ausliefern (sonst bekaemen Geraete fuer heimserver.fritz.box 127.0.1.1)
+feinschliff_adguard() {
+  Y=/opt/AdGuardHome/AdGuardHome.yaml
+  [ -f "$Y" ] || { echo "AdGuard noch nicht eingerichtet" >&2; exit 2; }
+  grep -q '^  hostsfile_enabled: true' "$Y" || exit 0
+  systemctl stop AdGuardHome
+  sed -i 's/^  hostsfile_enabled: true/  hostsfile_enabled: false/' "$Y"
+  systemctl start AdGuardHome
+  echo "Hosts-Datei ausgeschaltet."
 }
 
 entferne_adguard() {
@@ -72,6 +85,8 @@ case "$1" in
     case "$2" in adguard) installiere_adguard ;; *) echo "Unbekanntes Modul: $2" >&2; exit 2 ;; esac ;;
   entferne)
     case "$2" in adguard) entferne_adguard ;; *) echo "Unbekanntes Modul: $2" >&2; exit 2 ;; esac ;;
+  feinschliff)
+    case "$2" in adguard) feinschliff_adguard ;; *) echo "Unbekanntes Modul: $2" >&2; exit 2 ;; esac ;;
   *)
     echo "Aufruf: zentrale-helfer smart | dienst start|stop|restart <dienst> | log <dienst> | samba | installiere|entferne <modul>" >&2; exit 1 ;;
 esac

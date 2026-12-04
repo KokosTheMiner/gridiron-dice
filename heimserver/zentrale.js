@@ -41,7 +41,7 @@ const helfer = (...a) => run("/usr/bin/sudo", ["-n", HELFER, ...a], { timeout: a
 const lies = f => { try { return fs.readFileSync(f, "utf8"); } catch { return ""; } };
 
 /* ---------------- Modul-Treiber (Einrichtung + Einstellungen) ---------------- */
-const TREIBER = { adguard: require("./modul-adguard")({ DATA }) };
+const TREIBER = { adguard: require("./modul-adguard")({ DATA, helfer }) };
 const jobs = {}; // laufende/letzte Installation je Modul
 
 async function modulJob(mo, art) {
