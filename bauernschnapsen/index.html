@@ -27,10 +27,12 @@ input{font:inherit;padding:.5em .7em;border-radius:9px;border:1px solid #c9b47a;
 .chip{background:#0006;border-radius:7px;padding:2px 8px;font-size:15px;font-weight:700}
 #seats .seat .ga{margin:3px auto 1px;background:#c62828;color:#fff;font-weight:800;font-size:1.05em;border-radius:7px;padding:1px 9px;box-shadow:0 0 0 2px #ffe08a,0 0 14px #ffb30088;animation:gaPulse 1.6s ease-in-out 3}
 @keyframes gaPulse{50%{box-shadow:0 0 0 2px #ffe08a,0 0 26px #ffd54f}}
-#flipCard{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);z-index:430;display:none;flex-direction:column;align-items:center;gap:8px;background:#000c;border:3px solid #ffe08a;border-radius:16px;padding:12px 18px;pointer-events:none;box-shadow:0 8px 30px #000a;animation:flipIn .35s ease-out;min-width:min(82vw,360px);box-sizing:border-box}
-#flipCard .fc{width:min(30vw,26vh,160px);aspect-ratio:2/3}
-#flipCard .fc svg{width:100%;height:100%}
-#flipCard .ft{color:#ffe08a;font:bold clamp(15px,2.6vh,22px) Georgia,serif;text-align:center}
+#flipCard,#meldShow{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);z-index:430;display:none;flex-direction:column;align-items:center;gap:8px;background:#000c;border:3px solid #ffe08a;border-radius:16px;padding:12px 18px;pointer-events:none;box-shadow:0 8px 30px #000a;animation:flipIn .35s ease-out;min-width:min(82vw,360px);box-sizing:border-box}
+#flipCard .fc,#meldShow .fc{width:min(30vw,26vh,160px);aspect-ratio:2/3}
+#flipCard .fc svg,#meldShow .fc svg{width:100%;height:100%}
+#flipCard .ft,#meldShow .ft{color:#ffe08a;font:bold clamp(15px,2.6vh,22px) Georgia,serif;text-align:center}
+#meldShow{z-index:432}
+#meldShow .fr{display:flex;gap:10px}
 @keyframes flipIn{from{transform:translate(-50%,-50%) rotateY(90deg) scale(.7)}to{transform:translate(-50%,-50%) rotateY(0) scale(1)}}
 #trumpBig{position:absolute;left:16px;top:14px;z-index:420;display:none;flex-direction:column;align-items:center;background:linear-gradient(#000b,#0009);border:2px solid #ffe08a;border-radius:14px;padding:4px 10px 6px;pointer-events:none;box-shadow:0 4px 14px #0008}
 #trumpBig.show{display:flex}
@@ -50,7 +52,8 @@ input{font:inherit;padding:.5em .7em;border-radius:9px;border:1px solid #c9b47a;
 .card.noanim{transition:none!important}
 .card.playable{cursor:pointer;filter:drop-shadow(0 0 6px #ffe680) drop-shadow(0 2px 3px #0007)}
 .card.dim{filter:brightness(.62) drop-shadow(0 2px 3px #0007)}
-.card .mb{position:absolute;right:-4px;top:-6px;background:#c62828;color:#fff;font-size:11px;font-weight:700;border-radius:8px;padding:1px 5px;box-shadow:0 1px 3px #0008}
+.card .mb{position:absolute;left:0;top:-30px;transform-origin:left bottom;z-index:5;background:#d50000;color:#fff;font-size:clamp(15px,2.4vh,22px);font-weight:800;border:2px solid #ffe08a;border-radius:12px;padding:2px 9px;box-shadow:0 2px 8px #000a;animation:mbPulse 1.6s ease-in-out infinite}
+@keyframes mbPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.12)}}
 #seats .seat{position:absolute;transform:translate(-50%,-50%);background:linear-gradient(#000a,#0008);border:1px solid #ffffff2a;border-radius:12px;padding:3px 10px;font-size:var(--lf,14px);text-align:center;white-space:nowrap;transition:box-shadow .3s,border-color .3s;pointer-events:none;z-index:300}
 #seats .seat .nm{font-weight:700}
 #seats .seat .tg{display:flex;gap:4px;justify-content:center;font-size:.72em;margin-top:1px}
@@ -211,7 +214,7 @@ input{font:inherit;padding:.5em .7em;border-radius:9px;border:1px solid #c9b47a;
  </header>
  <main id="table">
   <div id="felt"></div><div id="logo">Bauernschnapsen</div>
-  <div id="cards"></div><div id="seats"></div><div id="bubbles"></div><div id="trumpBig"></div><div id="watchBar"></div><div id="flipCard"></div>
+  <div id="cards"></div><div id="seats"></div><div id="bubbles"></div><div id="trumpBig"></div><div id="watchBar"></div><div id="flipCard"></div><div id="meldShow"></div>
   <div id="eyes"></div><div id="hint"></div><div id="prompt"></div>
  </main>
 </div>
@@ -634,7 +637,7 @@ function act(seat,a){
   if(!S.trick.length&&g.trump&&(rOf(c)===R_K||rOf(c)===R_O)&&(g.type==='normal'||(g.type==='schnapser'&&seat===S.ann))){
    const mate=sOf(c)*5+(rOf(c)===R_K?R_O:R_K);
    if(S.hands[seat].includes(mate)&&!S.melds.some(m=>m.s===seat&&m.suit===sOf(c))){
-    const pts=sOf(c)===S.trump?40:20;S.melds.push({s:seat,suit:sOf(c),pts});say(seat,pts===40?'Vierziger!':'Zwanziger!','meld');
+    const pts=sOf(c)===S.trump?40:20;S.melds.push({s:seat,suit:sOf(c),pts});ev('meld',{s:seat,text:pts===40?'Vierziger!':'Zwanziger!',suit:sOf(c),pts});S.holdUntil=Date.now()+1500;
     if(g.type==='normal'&&teamHasTrick(teamOf(seat))&&teamTotal(teamOf(seat))>=66){endNormal(teamOf(seat),'mit dem '+(pts===40?'Vierziger':'Zwanziger')+' auf 66');return;}
     if(g.type==='schnapser'&&S.tricks[seat]>0&&annTotal()>=66){endHand(S.declTeam,g.v,'66 erreicht – mit dem '+(pts===40?'Vierziger':'Zwanziger')+'!');return;}
    }
@@ -789,7 +792,7 @@ function scheduleAI(){
  const s=S.turn;if(s==null||!['trump','bid','play'].includes(S.phase))return;
  const x=S.seats[s];
  if(x.type==='ai'){
-  const d=S.phase==='play'?(aiLevel(s)==='schwer'?300:650)+Math.random()*400:700+Math.random()*400;
+  const d=(S.phase==='play'?(aiLevel(s)==='schwer'?300:650)+Math.random()*400:700+Math.random()*400)+Math.max(0,(S.holdUntil||0)-Date.now());
   aiTimer=setTimeout(()=>{aiTimer=null;if(!S||S.turn!==s||S.seats[s].type!=='ai')return S&&scheduleAI();try{aiAct(s);}catch(e){console.error(e);}},d);
  }
 }
@@ -1303,6 +1306,12 @@ function renderFlip(v){const F=$('#flipCard');
  const rn=DESIGNS[SET.design].rn[rOf(v.trumpShown)],art=rn==='Ass'?'das':rn==='Dame'?'die':'den';
  F.innerHTML=`<div class="ft">${who} ${art} ${DESIGNS[SET.design].suits[sOf(v.trumpShown)]}-${rn==='Bube'?'Buben':rn} aufgeschlagen!</div><div class="fc">${cardSVG(v.trumpShown,SET.design)}</div><div class="ft">Trumpf: ${suitIcon(v.trump)} ${suitName(v.trump)}</div>`;
  F.style.display='flex';F.style.animation='none';void F.offsetWidth;F.style.animation='';}
+let meldT=null;
+function showMeld(e,v){const M=$('#meldShow');
+ const who=e.s===v.me&&!v.spect?'Du hast':esc(v.seats[e.s].name)+' hat';
+ M.innerHTML=`<div class="ft">${who} ${suitName(e.suit)} ${e.pts}er angesagt!</div><div class="fr">${[R_O,R_K].map(r=>`<div class="fc">${cardSVG(e.suit*5+r,SET.design)}</div>`).join('')}</div>`;
+ M.style.display='flex';M.style.animation='none';void M.offsetWidth;M.style.animation='';
+ clearTimeout(meldT);meldT=setTimeout(()=>M.style.display='none',1500);}
 function rel(s){return (s-V.me+4)%4;}
 function layout(){
  const t=$('#table'),w=t.clientWidth,h=t.clientHeight,portrait=h>w*1.05;
@@ -1360,7 +1369,7 @@ function renderTable(v){
   } else if(e.style.transitionDelay!=='0ms'&&!e._dealing)e.style.transitionDelay='0ms';
   const f=t.face?faceKey()+t.id:'back'+SET.design;
   if(e._f!==f){e.innerHTML=t.face?cardSVG(t.id,SET.design):backSVG(SET.design);e._f=f;e._mb=null;}
-  if((t.mb||null)!==(e._mb||null)){const old=e.querySelector('.mb');if(old)old.remove();if(t.mb){const b=document.createElement('div');b.className='mb';b.textContent=t.mb;e.appendChild(b);}e._mb=t.mb||null;}
+  if((t.mb||null)!==(e._mb||null)){const old=e.querySelector('.mb');if(old)old.remove();if(t.mb){const b=document.createElement('div');b.className='mb';b.textContent=t.mb+'er';e.appendChild(b);}e._mb=t.mb||null;}
   e._id=t.id;e._trick=!!t.trick;
   e.classList.toggle('playable',!!t.click);e.classList.toggle('dim',!!t.dim);
   e.style.zIndex=t.z;e.style.opacity='1';
@@ -1513,7 +1522,7 @@ function onEvent(e,v){
   case 'pass':SND.knock();bubble(e.s,'Weiter');break;
   case 'bid':SND.slap();bubble(e.s,esc(e.text));break;
   case 'spritz':SND.slap();bubble(e.s,esc(e.text));break;
-  case 'meld':SND.meld();bubble(e.s,esc(e.text));break;
+  case 'meld':SND.meld();bubble(e.s,esc(e.text));if(e.suit!=null)showMeld(e,v);break;
   case 'say':bubble(e.s,esc(e.text));break;
   case 'end':setTimeout(()=>(e.win===teamOf(v.me)?SND.win():SND.lose()),700);break;
  }
