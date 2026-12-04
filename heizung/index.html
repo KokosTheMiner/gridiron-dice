@@ -103,6 +103,35 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1.2px; color: v
 .status { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; color: var(--muted); font-size: 14px; }
 .lamp { width: 14px; height: 14px; border-radius: 50%; background: #5a4a3e; flex: none; }
 .lamp.on { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+/* Kessel live (ETA) */
+.eta-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.eta-st { font-size: 18px; font-weight: 800; }
+.eta-st small { font-size: 13px; font-weight: 500; color: var(--muted); }
+.lamp.heiz { background: var(--ofen); box-shadow: 0 0 12px var(--ofen); animation: etaPulse 1.6s ease-in-out infinite; }
+@keyframes etaPulse { 50% { box-shadow: 0 0 3px var(--ofen); } }
+.eta-grid { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: stretch; }
+.tank { width: 62px; border-radius: 14px; overflow: hidden; border: 2px solid var(--line); display: flex; flex-direction: column; min-height: 132px; }
+.tank div { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px #0009; }
+.tank-lbl { text-align: center; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.tank-pct { text-align: center; font-size: 20px; font-weight: 800; }
+.eta-vals { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+@media (min-width: 600px) { .eta-vals { grid-template-columns: repeat(3, 1fr); } }
+.eta-vals div { background: rgba(127,127,127,.08); border-radius: 10px; padding: 7px 9px; }
+.eta-vals b { display: block; font-size: 17px; font-variant-numeric: tabular-nums; }
+.eta-vals span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+.eta-vals em { font-style: normal; font-size: 12px; color: var(--muted); }
+.eta-err { background: rgba(228,87,61,.15); border: 1px solid var(--ofen); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; font-size: 14px; }
+.eta-old { color: var(--ofen); font-size: 13px; }
+.eta-spark { margin-top: 10px; }
+.eta-spark svg { width: 100%; height: auto; display: block; }
+.eta-leg { font-size: 12px; color: var(--muted); display: flex; gap: 12px; flex-wrap: wrap; margin-top: 2px; }
+.eta-leg i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+.eta-vor { border: 2px solid var(--holz); background: rgba(224,138,60,.12); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px; }
+.eta-vor p { margin: 0 0 8px; font-size: 15px; }
+.eta-vor p small { color: var(--muted); }
+.eta-vor .chips { margin: 0; }
+.eta-tot { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 10px; }
+@media (min-width: 600px) { .eta-tot { grid-template-columns: repeat(4, 1fr); } }
 .when { font-size: 14px; color: var(--muted); }
 .when summary { cursor: pointer; padding: 4px 2px; }
 .when .row { display: flex; gap: 8px; margin-top: 8px; }
@@ -296,6 +325,7 @@ body.printing .rp-pb { break-before: page; page-break-before: always; }
   <div class="tab" id="tabHeute">
     <section id="eingabe">
       <div id="invBanner1"></div>
+      <div id="etaBox"></div>
       <h2>Eintragen</h2>
       <div class="card">
         <h3>🪵 Holz nachgelegt <span class="sub" id="holzInfo"></span></h3>
@@ -457,6 +487,7 @@ body.printing .rp-pb { break-before: page; page-break-before: always; }
           <button class="big b-holz" id="rpGo" style="width:auto;padding:10px 18px;font-size:15px">Bericht öffnen</button>
         </div>
       </div>
+      <div class="card" id="etaZCard" style="display:none"></div>
       <div class="controls">
         <div class="seg small" id="cmpMetric">
           <button data-c="kg">🪵 Holz</button><button data-c="h">⚡ Ofen</button><button data-c="pkg">🛢️ Pellets</button><button data-c="kwh">Energie</button><button data-c="temp">🌡 Temp.</button>
@@ -666,6 +697,7 @@ async function sync() {
     const c = await DB.cfg();
     if (c && c.moved) { setSync("moved"); syncing = false; askHaus(); return; }   // Haushalt umgezogen → neuer Code nötig
     await DB.flush(); if (!syncAgain) await DB.pull(c); save(); setSync("ok"); snapAuto();
+    if (!syncAgain) { S.synced = true; etaImport(); }
   }
   catch { setSync(Object.keys(S.pending).length ? "err" : "off"); }
   syncing = false;
@@ -1011,9 +1043,9 @@ function monthsHtml(start) {
 function eventText(e) { const t = eventText0(e); return e.est ? t + " · ≈ geschätzt" : t; }
 function eventText0(e) {
   if (e.k === "gift") return `Kisten abgegeben${e.an ? ` an ${e.an}` : ""}: ${kistenTxt(e.g, e.kl)}`;
-  if (e.k === "holz") return `Holz nachgelegt (${fillLabel(e.n || 1)}) · ~${num((e.n || 1) * S.cfg.kgFuell)} kg`;
-  if (e.k === "on") return "Pelletsofen eingeschaltet";
-  if (e.k === "off") return "Pelletsofen ausgeschaltet";
+  if (e.k === "holz") return `Holz nachgelegt (${fillLabel(e.n || 1)}) · ~${num((e.n || 1) * S.cfg.kgFuell)} kg${e.eta ? " · vom Kessel erkannt" : ""}`;
+  if (e.k === "on") return `Pelletsofen eingeschaltet${e.eta ? " · automatisch vom Kessel" : ""}`;
+  if (e.k === "off") return `Pelletsofen ausgeschaltet${e.eta ? ` · automatisch vom Kessel${e.kg != null ? ` · ${num(e.kg)} kg Pellets verbraucht` : ""}` : ""}`;
   if (e.k === "sack") return `Pellets: ${e.n} ${e.n === 1 ? "Sack" : "Säcke"} · ${num(e.n * S.cfg.sackKg)} kg`;
   if (e.k === "buy") return `Holzkauf ${e.name || ""} · ${num(e.menge || 0, 1)} ${e.einheit || "fm"} ${e.art || ""} · ${eur((+e.preis || 0) + (+e.neben || 0))}`;
   if (e.k === "hol") return `Holz geholt (${losName(e.los)})${e.rm ? ` · ${num(e.rm, 1)} rm` : ""}${e.h ? ` · ${e.tr || tractorList()[0]?.name || "Traktor"} ${num(e.h, 1)} h ≈ ${num(e.h * tractorLh(e.tr), 1)} l Diesel` : ""}${e.mk ? ` · ${eur(e.mk)}` : ""}`;
@@ -1038,8 +1070,8 @@ function render() {
   $$("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === S.tab));
   $$(".tab").forEach(el => el.classList.toggle("on", el.id === "tab" + S.tab[0].toUpperCase() + S.tab.slice(1)));
   const tt = tempOf(Date.now());
-  $("wx").textContent = S.nowTemp != null ? `🌡 ${num(S.nowTemp, 1)} °C` : "🌡 –";
-  $("wx").title = `${S.cfg.ort}${tt ? ` · heute ${num(tt[1], 0)}° bis ${num(tt[2], 0)}°` : ""}`;
+  render0Temp();
+  $("wx").title = `${etaFresh() && etaV().aussen != null ? "Kesselfühler · " : ""}${S.cfg.ort}${tt ? ` · heute ${num(tt[1], 0)}° bis ${num(tt[2], 0)}°` : ""}`;
   $("subtitle").textContent = `ETA Twin 40 kW · ${S.cfg.ort}`;
   sackHtml();
   const due = invDue();
@@ -1051,6 +1083,7 @@ function render() {
 }
 
 function renderHeute() {
+  renderEta();
   $("fillChips").innerHTML = FILLS.map(([f, l]) => `<button class="chip ${S.fill === f ? "on" : ""}" data-f="${f}">${l}</button>`).join("");
   const today = totals(+startOfDay(Date.now()), Date.now() + 1);
   $("holzInfo").textContent = `heute ${fmtFills(today.fills)}× · ≈ ${num(S.fill * S.cfg.kgFuell)} kg`;
@@ -1186,6 +1219,7 @@ const METRICS = {
   temp: { t: "🌡 Außentemperatur", u: "°C Ø", f: v => num(v, 0) + "°" }
 };
 function renderVergleich() {
+  renderEtaZaehler();
   renderRpControls();
   $$("#cmpMetric button").forEach(b => b.classList.toggle("on", b.dataset.c === S.cmp.metric));
   $$("#cmpStyle button").forEach(b => b.classList.toggle("on", b.dataset.s === S.cmp.style));
@@ -1216,7 +1250,7 @@ let lastAdded = null, toastTimer;
 function add(k, n) {
   const live = !S.when, t = S.when || Date.now();
   const id = uid(), e = { t, k }; if (n != null) e.n = n;
-  if (live && S.nowTemp != null) e.temp = S.nowTemp;
+  if (live && nowTemp() != null) e.temp = nowTemp();
   putEvent(id, e);
   lastAdded = id;
   if (S.when) { S.when = null; $("when").open = false; }
@@ -2278,6 +2312,7 @@ $("btnSettings").onclick = () => {
     <label>Standort für die Temperatur</label>
     <div class="inl"><input id="sOrt" value="${esc(c.ort)}"><button id="sFind">Suchen</button></div>
     <div class="hint" id="sOrtHint">${num(c.lat, 3)}° N · ${num(c.lon, 3)}° O · Daten: Open-Meteo</div>
+    ${etaSettingsHtml()}
     <h3 style="margin:22px 0 4px">🔒 Haushalts-Code</h3>
     <div class="hint">Gleicher Code = gleiche Daten auf allen Geräten. Wer den Code kennt, kann die Daten sehen und ändern – also wie ein Passwort behandeln.</div>
     <input id="sHaus" value="${esc(S.haus)}" autocomplete="off" autocapitalize="none" spellcheck="false" style="margin-top:8px">
@@ -2289,6 +2324,7 @@ $("btnSettings").onclick = () => {
     <div class="btns" style="margin-top:8px"><button id="sBak">💾 Backup als Datei</button><button id="sRes">📂 Backup einspielen</button><button id="sCsv">Excel (CSV)</button></div>
     <input type="file" id="sResFile" accept=".json,application/json" style="display:none">
     <div class="btns"><button id="sCancel">Abbrechen</button><button class="pri" id="sSave">Speichern</button></div>`);
+  etaSettingsWire();
   $("sBak").onclick = backupDownload;
   $("sRes").onclick = () => $("sResFile").click();
   $("sResFile").onchange = () => { const f = $("sResFile").files[0]; if (f) backupRestore(f); };
@@ -2337,6 +2373,7 @@ $("btnSettings").onclick = () => {
       lsSet("hb-cmpseason", S.cmp.season); lsSet("hb-rpmode", S.rp.mode);
     }
     if (locChanged) { resetTemps(); loadRecentTemps(); }
+    etaSettingsSave();
     const haus = cleanHaus($("sHaus").value) || S.haus;
     closeModal();
     if (haus !== S.haus) { setHaus(haus); render(); sync(); return; }   // anderer Haushalt: dessen Einstellungen laden, nicht überschreiben
@@ -2391,6 +2428,237 @@ function exportCsv() {
   a.click();
 }
 
+/* ================= Kessel live (ETA-Webservice über den Heimserver) ================= */
+// Der Heimserver fragt den ETA alle 2 Minuten ab (nur lesen). Die App holt die Werte von dort.
+var ETA_URL = (() => {
+  const o = lsGet("hb-eta-url", null); if (o) return o;
+  if (window.HB_DB) return String(window.HB_DB).replace(/\/db\/?$/, "") + "/eta-api";
+  return ON_HEIMSERVER ? location.origin + "/eta-api" : null;
+})();
+S.eta = null; S.synced = false;
+S.etaZ = { m: lsGet("hb-etazm", "hv"), r: lsGet("hb-etazr", "tage") };
+function etaFresh() { return S.eta?.live?.ok && Date.now() - S.eta.live.t < 10 * 60000; }
+function etaV() { return S.eta?.live?.v || {}; }
+function nowTemp() { return etaFresh() && etaV().aussen != null ? etaV().aussen : S.nowTemp; }
+function etaHeizt(z) { return typeof z === "string" && /heiz|zünd|anheiz|start/i.test(z) && !/aus|bereit|glut/i.test(z); }
+async function etaPost(p, body, method = "POST") {
+  try { await fetch(`${ETA_URL}/${p}`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); } catch {}
+}
+async function loadEta() {
+  if (!ETA_URL) return;
+  try {
+    const r = await fetch(`${ETA_URL}/alles?h=24`, { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    S.eta = await r.json(); S.eta.netErr = false;
+    etaImport();
+  } catch { if (S.eta) S.eta.netErr = true; else S.eta = { netErr: true }; }
+  if (S.tab === "heute") renderEta();
+  else if (S.tab === "vergleich") renderEtaZaehler();
+  render0Temp();
+}
+function render0Temp() {
+  const t = nowTemp();
+  $("wx").textContent = t != null ? `🌡 ${num(t, 1)} °C` : "🌡 –";
+}
+
+/* ---- Pelletsbrenner ein/aus automatisch eintragen (feste IDs → mehrere Geräte erzeugen nichts doppelt) ---- */
+function etaImport() {
+  if (!S.synced || !S.eta?.runs) return;
+  const near = (k, t) => list().some(e => e.k === k && Math.abs(e.t - t) < 30 * 60000);
+  for (const r of S.eta.runs) {
+    if (r.done) continue;
+    if (!near("on", r.s)) putEvent("eta-on-" + r.s, { t: r.s, k: "on", eta: 1 });
+    if (r.e) {
+      if (!near("off", r.e)) { const e = { t: r.e, k: "off", eta: 1 }; if (r.kg != null) e.kg = r.kg; if (r.vlh != null) e.vlh = r.vlh; putEvent("eta-off-" + r.e, e); }
+      r.done = "ja"; etaPost("erledigt", { id: r.id, wie: "eingetragen" });
+    }
+  }
+}
+/* ---- Vorschlag "Kessel befüllt" ---- */
+function etaVorschlaege() {
+  if (!S.eta?.vorschl) return [];
+  const ab = Date.now() - 3 * 864e5;
+  return S.eta.vorschl.filter(v => !v.done && v.t > ab && !list().some(e => e.k === "holz" && Math.abs(e.t - v.t) < 45 * 60000));
+}
+function etaVorTake(id, n) {
+  const v = S.eta?.vorschl?.find(x => x.id === id); if (!v) return;
+  v.done = n ? "ja" : "nein";
+  if (n) {
+    const e = { t: v.t, k: "holz", n, eta: 1 };
+    const vv = S.eta.verlauf?.find(x => Math.abs(x[0] - v.t) < 5 * 60000); if (vv && vv[3] != null) e.temp = vv[3];
+    const id2 = uid(); putEvent(id2, e); lastAdded = id2;
+    toast(`🪵 ${eventText(e)}`);
+  } else renderEta();
+  etaPost("erledigt", { id, wie: n ? "eingetragen" : "nein" });
+}
+
+/* ---- Anzeige: Karte "Kessel jetzt" ---- */
+const tempColor = t => t == null ? "#5a4a3e" : `hsl(${Math.round(Math.max(0, Math.min(210, 210 - (t - 25) / 55 * 210)))} 70% 45%)`;
+function etaSpark(V) {
+  if (!V || V.length < 2) return "";
+  const W = 640, H = 96, pl = 30, pr = 30, pt = 6, pb = 16, t1 = Date.now(), t0 = t1 - 24 * 3600e3;
+  const X = t => pl + (W - pl - pr) * (t - t0) / (t1 - t0), Yk = v => H - pb - (H - pb - pt) * Math.max(0, Math.min(100, v)) / 100;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img">`;
+  // Holz heizt / Pellets laufen als Hintergrund
+  for (const [idx, col] of [[5, "var(--ofen)"], [6, "var(--ok)"]]) {
+    let a = null;
+    V.forEach((p, i) => { if (p[idx] && a == null) a = p[0]; if ((!p[idx] || i === V.length - 1) && a != null) { s += `<rect x="${X(a)}" y="${pt}" width="${Math.max(1, X(p[0]) - X(a))}" height="${H - pb - pt}" fill="${col}" opacity=".13"/>`; a = null; } });
+  }
+  for (const v of [0, 50, 100]) s += `<line x1="${pl}" x2="${W - pr}" y1="${Yk(v)}" y2="${Yk(v)}" stroke="var(--line)" ${v ? 'stroke-dasharray="3 4"' : ""}/><text x="${pl - 5}" y="${Yk(v) + 4}" font-size="10" fill="var(--muted)" text-anchor="end">${v}</text>`;
+  const pts = V.filter(p => p[0] >= t0);
+  const area = pts.filter(p => p[2] != null).map(p => `${X(p[0]).toFixed(1)},${Yk(p[2]).toFixed(1)}`);
+  if (area.length > 1) s += `<polygon points="${X(pts.find(p => p[2] != null)[0])},${Yk(0)} ${area.join(" ")} ${X(pts.filter(p => p[2] != null).at(-1)[0])},${Yk(0)}" fill="var(--kalt)" opacity=".35"/>`;
+  const line = pts.filter(p => p[1] != null).map(p => `${X(p[0]).toFixed(1)},${Yk(p[1]).toFixed(1)}`);
+  if (line.length > 1) s += `<polyline points="${line.join(" ")}" fill="none" stroke="var(--holz)" stroke-width="2"/>`;
+  for (let h = 0; h <= 24; h += 6) { const t = t1 - h * 3600e3; s += `<text x="${X(t)}" y="${H - 3}" font-size="10" fill="var(--muted)" text-anchor="${h === 0 ? "end" : h === 24 ? "start" : "middle"}">${h ? fmtTime.format(t) : "jetzt"}</text>`; }
+  return s + `</svg>`;
+}
+function renderEta() {
+  const box = $("etaBox"); if (!box) return;
+  if (!ETA_URL || !S.eta) { box.innerHTML = ""; return; }
+  const L = S.eta.live, v = etaV();
+  let h = "";
+  for (const x of etaVorschlaege()) {
+    h += `<div class="eta-vor"><p>🪵 <b>Kessel befüllt um ${fmtTime.format(x.t)}${dkey(x.t) !== dkey(Date.now()) ? ` (${fmtShortDay.format(x.t)})` : ""}?</b><br><small>Vom Kessel erkannt: ${esc(x.grund)}</small></p>
+      <div class="chips">${FILLS.slice().reverse().map(([f, l]) => `<button class="chip" data-etavor="${x.id}" data-n="${f}">${l}</button>`).join("")}<button class="chip" data-etavor="${x.id}" data-n="0">✕ Nein</button></div></div>`;
+  }
+  if (!L || !L.t) { box.innerHTML = h + `<div class="card"><h3>🔥 Kessel jetzt</h3><div class="hint">${S.eta.netErr ? "Heimserver nicht erreichbar." : "Noch keine Daten vom Kessel."}</div></div>`; return; }
+  const alt = Date.now() - L.t, old = !L.ok || alt > 10 * 60000 || S.eta.netErr;
+  const heizt = etaHeizt(v.holzZ), pel = v.pelEin === "Ein";
+  const st = heizt ? `Holz: ${esc(v.holzZ)}` : pel ? `Pellets: ${esc(v.pelZ || "Ein")}` : `Holz: ${esc(v.holzZ || "–")}`;
+  const vt = (k, lbl, val, sub) => `<div><span>${lbl}</span><b>${val}</b>${sub ? `<em>${sub}</em>` : ""}</div>`;
+  const T = d => d == null ? "–" : `${num(d, 0)} °C`;
+  h += `<div class="card"><h3>🔥 Kessel jetzt <span class="sub">${old ? `<span class="eta-old">⚠ Stand ${fmtDayTime.format(L.t)}</span>` : `vor ${Math.max(1, Math.round(alt / 60000))} min`}</span></h3>
+    ${(L.err || []).length ? `<div class="eta-err">⚠️ <b>Störung:</b> ${L.err.map(e => esc(e.msg + (e.text ? " – " + e.text : ""))).join("<br>")}</div>` : ""}
+    <div class="eta-head"><span class="lamp ${heizt ? "heiz" : pel ? "on" : ""}"></span><span class="eta-st">${st} <small>· Pellets ${pel ? "ein" : "aus"}</small></span></div>
+    <div class="eta-grid">
+      <div><div class="tank">${["p1", "p2", "p3", "p4"].map(k => `<div style="background:${tempColor(v[k])}">${v[k] != null ? num(v[k], 0) + "°" : "–"}</div>`).join("")}</div>
+        <div class="tank-pct">${v.puf != null ? num(v.puf, 0) + " %" : "–"}</div><div class="tank-lbl">Puffer${v.pufZ ? ` · ${esc(v.pufZ)}` : ""}</div></div>
+      <div class="eta-vals">
+        ${vt("", "Kessel", T(v.kessel), v.soll != null ? `Soll ${num(v.soll, 0)} °C` : "")}
+        ${vt("", "Außen", v.aussen != null ? `${num(v.aussen, 1)} °C` : "–", "Kesselfühler")}
+        ${vt("", "Warmwasser", T(v.ww), "")}
+        ${vt("", "Abgas", T(v.abgas), v.o2 != null ? `O₂ ${num(v.o2, 1)} %` : "")}
+        ${vt("", "Pelletslager", v.lager != null ? `${num(v.lager, 0)} kg` : "–", v.behaelter != null ? `Behälter ${num(v.behaelter, 0)} kg` : "")}
+        ${vt("", "Anlagendruck", v.druck != null ? `${num(v.druck, 1)} bar` : "–", v.tuer && v.tuer !== "Geschlossen" ? "🚪 Tür offen" : "")}
+      </div>
+    </div>
+    <div class="eta-spark">${etaSpark(S.eta.verlauf)}<div class="eta-leg"><span><i style="background:var(--holz)"></i>Kessel °C</span><span><i style="background:var(--kalt);opacity:.6"></i>Puffer %</span><span><i style="background:var(--ofen);opacity:.35"></i>Holz heizt</span><span><i style="background:var(--ok);opacity:.35"></i>Pellets an</span></div></div>
+  </div>`;
+  box.innerHTML = h;
+}
+
+/* ---- Zähler & Diagramme (Vergleich-Tab) ---- */
+const ETA_ZM = {
+  hv:  { t: "🪵 Holz-Volllaststunden", u: "h", f: v => num(v, v && v < 10 ? 1 : 0), c: "var(--holz)", d: z => z.hv },
+  hb:  { t: "🔥 Heizbetriebe Holz", u: "Anzahl", f: v => num(v), c: "var(--ofen)", d: z => z.hb },
+  pkg: { t: "🛢️ Pellets verbraucht", u: "kg (Kesselzähler)", f: v => num(v), c: "var(--pellet)", d: z => z.pkg },
+  pv:  { t: "⚡ Pellets-Volllaststunden", u: "h", f: v => num(v, v && v < 10 ? 1 : 0), c: "var(--ok)", d: z => z.pv }
+};
+function etaDays() {   // je Tag: Zuwachs der Zähler (Stand Tagesende − Stand Vortag)
+  const T = S.eta?.tage || {}, ks = Object.keys(T).sort(), out = [];
+  ks.forEach((d, i) => {
+    const prev = i && T[ks[i - 1]].e, cur = T[d], base = prev || cur.a, o = { d, tmin: cur.tmin, tmax: cur.tmax, tavg: cur.tn ? cur.tsum / cur.tn : null };
+    for (const [k, M] of Object.entries(ETA_ZM)) { const a = M.d(base || {}), b = M.d(cur.e || {}); o[k] = a != null && b != null ? Math.max(0, b - a) : null; }
+    out.push(o);
+  });
+  return out;
+}
+function renderEtaZaehler() {
+  const c = $("etaZCard"); if (!c) return;
+  if (!ETA_URL || !S.eta?.live?.v) { c.style.display = "none"; return; }
+  c.style.display = "";
+  const v = etaV(), M = ETA_ZM[S.etaZ.m], days = etaDays();
+  let buckets, vals, temps;
+  if (S.etaZ.r === "tage") {
+    const n = 30, start = +startOfDay(addDays(Date.now(), -(n - 1)));
+    const by = Object.fromEntries(days.map(x => [x.d, x]));
+    buckets = Array.from({ length: n }, (_, i) => { const t = addDays(start, i); return { from: t, lbl: (i % (narrow() ? 7 : 5) === 0 || i === n - 1) ? fmtShortDay.format(t) : "", title: fmtDayShort.format(t) }; });
+    vals = buckets.map(b => by[dkey(b.from)]?.[S.etaZ.m] ?? 0);
+    temps = buckets.map(b => by[dkey(b.from)]?.tavg ?? null);
+  } else {
+    const now = new Date(), months = Array.from({ length: 12 }, (_, i) => new Date(now.getFullYear(), now.getMonth() - 11 + i, 1));
+    buckets = months.map(m => ({ from: +m, lbl: MONATE[m.getMonth()].slice(0, narrow() ? 1 : 3), title: `${MONATE[m.getMonth()]} ${m.getFullYear()}` }));
+    vals = months.map(m => days.filter(x => x.d.startsWith(`${m.getFullYear()}-${pad(m.getMonth() + 1)}`)).reduce((s, x) => s + (x[S.etaZ.m] || 0), 0));
+    temps = months.map(m => { const ds = days.filter(x => x.tavg != null && x.d.startsWith(`${m.getFullYear()}-${pad(m.getMonth() + 1)}`)); return ds.length ? ds.reduce((s, x) => s + x.tavg, 0) / ds.length : null; });
+  }
+  const seit = Object.keys(S.eta.tage || {}).sort()[0];
+  const tot = (lbl, val, sub) => `<div class="tile" style="--c:var(--line)"><div class="k">${lbl}</div><div class="v" style="font-size:19px">${val}</div><div class="s">${sub || ""}</div></div>`;
+  c.innerHTML = `<h3>📟 Kessel-Zähler <span class="sub">Stand laut ETA</span></h3>
+    <div class="eta-tot">
+      ${tot("Holz", v.holzVlh != null ? `${num(v.holzVlh)} h` : "–", `Volllaststunden · ${v.holzHb ?? "–"} Heizbetriebe`)}
+      ${tot("Holz Zündungen", v.holzZue ?? "–", v.gebl != null ? `Gebläse ${num(v.gebl)} h gelaufen` : "")}
+      ${tot("Pellets", v.pelVlh != null ? `${num(v.pelVlh)} h` : "–", `Volllaststunden · ${v.pelHb ?? "–"} Starts`)}
+      ${tot("Pellets gesamt", v.pelKg != null ? `${num(v.pelKg)} kg` : "–", "laut Kesselzähler")}
+    </div>
+    <div class="seg small" id="etaZM" style="margin-bottom:6px">${Object.entries(ETA_ZM).map(([k, m]) => `<button data-ezm="${k}" class="${k === S.etaZ.m ? "on" : ""}">${m.t.split(" ")[0]} ${k === "hv" ? "Holz h" : k === "hb" ? "Heizbetr." : k === "pkg" ? "Pellets kg" : "Pellets h"}</button>`).join("")}</div>
+    <div class="seg small" id="etaZR" style="margin-bottom:10px"><button data-ezr="tage" class="${S.etaZ.r === "tage" ? "on" : ""}">Letzte 30 Tage</button><button data-ezr="monate" class="${S.etaZ.r === "monate" ? "on" : ""}">12 Monate</button></div>
+    <div style="font-weight:600;font-size:14px;margin-bottom:4px">${M.t} <span style="color:var(--muted);font-weight:400">${M.u} je ${S.etaZ.r === "tage" ? "Tag" : "Monat"} · <span style="color:var(--kalt)">— Ø Außen (Kessel)</span></span></div>
+    ${barChart(buckets, vals, M.c, M.f, temps)}
+    <div class="hint" style="font-size:12px;color:var(--muted);margin-top:6px">Der Heimserver speichert die Zähler seit ${seit ? fmtDayShort.format(new Date(seit + "T12:00")) : "heute"} jeden Tag – das Diagramm füllt sich also mit der Zeit.</div>`;
+}
+
+/* ---- Hinweise aufs Handy (Web Push) ---- */
+const pushOk = () => "serviceWorker" in navigator && "PushManager" in window && window.isSecureContext;
+async function pushSub() { try { const r = await navigator.serviceWorker.getRegistration(); return r ? await r.pushManager.getSubscription() : null; } catch { return null; } }
+async function pushOn() {
+  const reg = await navigator.serviceWorker.register("sw.js");
+  if ((await Notification.requestPermission()) !== "granted") throw new Error("Mitteilungen wurden nicht erlaubt.");
+  const { key } = await (await fetch(`${ETA_URL}/key`)).json();
+  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)) });
+  const name = /Android/.test(navigator.userAgent) ? "Android-Handy" : /iPhone|iPad/.test(navigator.userAgent) ? "iPhone" : "PC";
+  const r = await fetch(`${ETA_URL}/sub`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sub, name, test: true }) });
+  if (!r.ok) throw new Error("Heimserver hat das Abo abgelehnt.");
+}
+async function pushOff() { const s = await pushSub(); if (s) { await etaPost("sub", { endpoint: s.endpoint }, "DELETE"); await s.unsubscribe(); } }
+function etaSettingsHtml() {
+  if (!ETA_URL) return "";
+  const c = S.eta?.cfg || { pufMin: 20, lagerMin: 100, stoerung: true, puffer: true, pellets: true, offline: true };
+  const cb = (k, l) => `<label style="display:flex;gap:8px;align-items:center;margin-top:6px;font-weight:400"><input type="checkbox" data-ecb="${k}" ${c[k] ? "checked" : ""} style="width:auto"> ${l}</label>`;
+  return `<h3 style="margin:22px 0 4px">🔔 Kessel-Hinweise</h3>
+    <div class="hint">Der Heimserver beobachtet den Kessel und schickt bei Bedarf eine Mitteilung aufs Handy – auch wenn das Heizbuch zu ist.</div>
+    ${cb("stoerung", "⚠️ Störung am Kessel")}
+    ${cb("puffer", "🔥 Puffer niedrig (Holz heizt nicht, Pellets aus)")}
+    <div class="inl" style="margin-top:4px"><span style="align-self:center;flex:1">… wenn unter</span><input id="ePuf" type="number" min="0" max="90" step="5" value="${c.pufMin}" style="width:90px;flex:none"><span style="align-self:center">%</span></div>
+    ${cb("pellets", "🛢️ Pelletsvorrat niedrig")}
+    <div class="inl" style="margin-top:4px"><span style="align-self:center;flex:1">… wenn unter</span><input id="eLager" type="number" min="0" step="10" value="${c.lagerMin}" style="width:90px;flex:none"><span style="align-self:center">kg</span></div>
+    ${cb("offline", "📡 Kessel 30 Minuten nicht erreichbar")}
+    <div class="btns" style="margin-top:10px"><button id="ePush">…</button></div>
+    <div class="hint" id="ePushHint">${S.eta?.abos ? `Hinweise gehen derzeit an ${S.eta.abos} ${S.eta.abos === 1 ? "Gerät" : "Geräte"}.` : "Noch kein Gerät angemeldet."}</div>`;
+}
+async function etaSettingsWire() {
+  const b = $("ePush"); if (!b) return;
+  const hint = $("ePushHint");
+  if (!pushOk()) {
+    b.textContent = "🔔 Auf diesem Gerät nicht möglich"; b.disabled = true;
+    hint.innerHTML += `<br>Mitteilungen gehen nur über die sichere Adresse: am Handy <b>https://heimserver.tail3903ae.ts.net/heizung/</b> öffnen (Tailscale an) und dort einschalten.`;
+    return;
+  }
+  const upd = async () => { const s = await pushSub(); b.textContent = s ? "🔕 Auf diesem Gerät ausschalten" : "🔔 Auf diesem Gerät einschalten"; b.dataset.on = s ? "1" : ""; };
+  await upd();
+  b.onclick = async () => {
+    b.disabled = true;
+    try { if (b.dataset.on) { await pushOff(); hint.textContent = "Auf diesem Gerät ausgeschaltet."; } else { await pushOn(); hint.textContent = "✓ Eingeschaltet – eine Test-Mitteilung ist unterwegs."; } }
+    catch (err) { hint.textContent = "Hat nicht geklappt: " + (err.message || err); }
+    b.disabled = false; upd();
+  };
+}
+async function etaSettingsSave() {
+  if (!ETA_URL || !$("ePuf")) return;
+  const nc = { pufMin: +$("ePuf").value || 0, lagerMin: +$("eLager").value || 0 };
+  $$("[data-ecb]").forEach(i => nc[i.dataset.ecb] = i.checked);
+  await etaPost("cfg", nc, "PUT");
+  if (S.eta) S.eta.cfg = { ...S.eta.cfg, ...nc };
+}
+document.addEventListener("click", ev => {
+  const v = ev.target.closest("[data-etavor]");
+  if (v) { etaVorTake(v.dataset.etavor, +v.dataset.n); return; }
+  const m = ev.target.closest("[data-ezm]");
+  if (m) { S.etaZ.m = m.dataset.ezm; lsSet("hb-etazm", S.etaZ.m); renderEtaZaehler(); return; }
+  const r = ev.target.closest("[data-ezr]");
+  if (r) { S.etaZ.r = r.dataset.ezr; lsSet("hb-etazr", S.etaZ.r); renderEtaZaehler(); }
+});
+
 /* ================= Umzug auf den Heimserver ================= */
 // Alte Version (GitHub/jsDelivr): Hinweis mit Knopf. Wer wechselt, wird ab dann auf diesem
 // Gerät immer automatisch zum Heimserver im Heimnetz weitergeleitet (auch nach Neustart).
@@ -2419,6 +2687,8 @@ if (!ON_HEIMSERVER && !window.HB_DB) {
 render();
 sync();
 loadRecentTemps();
+loadEta();
+setInterval(() => { if (document.visibilityState === "visible") loadEta(); }, 60000);
 setInterval(() => { if (document.visibilityState === "visible") sync(); }, 30000);
 setInterval(() => { if (document.visibilityState === "visible") loadRecentTemps(); }, 15 * 60000);
 setInterval(render, 60000);
