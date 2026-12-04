@@ -7,6 +7,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const reise = require("./reise");
+const zentrale = require("./zentrale");
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT || 80);
@@ -209,6 +210,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "OPTIONS") return send(res, 204, "");
     if (url.pathname === "/db" || url.pathname.startsWith("/db/")) return await handleDb(req, res, url);
     if (url.pathname.startsWith("/reise-api/")) return await reise.handle(req, res, url);
+    if (url.pathname.startsWith("/zentrale-api/")) return await zentrale.handle(req, res, url);
     if (url.pathname === "/status") return json(res, 200, { ok: true, uptime: process.uptime(), size: JSON.stringify(db).length });
     if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "nur GET" });
     return handleStatic(req, res, url);
