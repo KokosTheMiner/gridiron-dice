@@ -48,10 +48,43 @@ async function getJSON(url) {
 }
 const fb = p => getJSON(`${C.firebase}/tippspiel/${C.group}/${p}.json`);
 
+/* ---------- ESPN-Kopie in Firebase ----------
+   ESPN sperrt Anfragen aus VPNs/Rechenzentren (403). Darum legt der Heimserver eine
+   gekürzte Kopie der Spieldaten in tippspiel/<Gruppe>/espn/<Saison>/<Woche> ab;
+   die Webseite nimmt sie, wenn sie ESPN nicht direkt erreicht.
+   Abgeschlossene Wochen werden nur einmal gespiegelt. */
+const mirrored = new Set();
+function trimEvent(e) {
+  const c = e.competitions[0], o = (c.odds || [])[0], st = e.status.type;
+  const comp = x => ({homeAway: x.homeAway, score: x.score ?? "", winner: !!x.winner,
+    records: x.records?.[0] ? [{summary: x.records[0].summary}] : [],
+    team: {abbreviation: x.team.abbreviation, shortDisplayName: x.team.shortDisplayName, logo: x.team.logo || "",
+      color: x.team.color || "", alternateColor: x.team.alternateColor || ""}});
+  return {id: e.id, date: e.date,
+    status: {type: {state: st.state, completed: !!st.completed, shortDetail: st.shortDetail || ""}},
+    competitions: [{neutralSite: !!c.neutralSite, competitors: c.competitors.map(comp),
+      odds: o ? [{provider: {name: o.provider?.name || ""}, details: o.details || "", overUnder: o.overUnder ?? null,
+        homeTeamOdds: {favorite: !!o.homeTeamOdds?.favorite}, awayTeamOdds: {favorite: !!o.awayTeamOdds?.favorite},
+        moneyline: {home: {close: {odds: o.moneyline?.home?.close?.odds || ""}}, away: {close: {odds: o.moneyline?.away?.close?.odds || ""}}}}] : []}]};
+}
+async function fbPut(p, val) {
+  if (DRY) return;
+  const r = await fetch(`${C.firebase}/tippspiel/${C.group}/${p}.json`, {method: "PUT", body: JSON.stringify(val)});
+  if (!r.ok) throw new Error(`Firebase ${r.status} bei ${p}`);
+}
+async function mirror(season, key, d) {
+  const id = `${season}:${key}`;
+  if (mirrored.has(id)) return;
+  const events = (d.events || []).map(trimEvent);
+  await fbPut(`espn/${season}/${key}`, {ts: Date.now(), events}).catch(e => log("Kopie fehlgeschlagen:", e.message));
+  if (events.length && events.every(e => e.status.type.completed)) mirrored.add(id);
+}
+
 /* ---------- ESPN ---------- */
 async function loadWeek(season, key) {
   const [t, w] = key.split("-");
   const d = await getJSON(`${ESPN}?seasontype=${t}&week=${w}&dates=${season}`);
+  await mirror(season, key, d);
   const events = (d.events || []).map(e => {
     const c = e.competitions[0], st = e.status.type;
     const home = c.competitors.find(x => x.homeAway === "home"), away = c.competitors.find(x => x.homeAway === "away");
@@ -68,6 +101,7 @@ async function currentWeek() {
   const t = d.season.type, w = d.week?.number || 1;
   let key = t === 2 ? `2-${w}` : t === 3 ? (w === 4 ? "3-5" : `3-${w}`) : t === 1 ? "2-1" : "3-5";
   if (!WEEKS.includes(key)) key = "2-1";
+  await fbPut("espn/current", {ts: Date.now(), season: d.season.year, type: t, week: w}).catch(e => log("Kopie fehlgeschlagen:", e.message));
   return {season: d.season.year, key};
 }
 
@@ -213,6 +247,11 @@ async function check() {
 async function main() {
   if (args.includes("--test")) {
     await post("test", {title: "👋 Hallo vom Tippspiel!", description: `Ab jetzt melde ich hier, wenn eine Woche offen ist, erinnere vor der Sperre und verkünde die Wochensieger.\n\n👉 [Zum Tippspiel](${C.site})`});
+    return;
+  }
+  if (args.includes("--mirror-all")) {          // einmalig: ganze Saison bis zur aktuellen Woche spiegeln
+    const {season, key} = await currentWeek();
+    for (const k of WEEKS.slice(0, WEEKS.indexOf(key) + 2)) { await loadWeek(season, k); log("gespiegelt", k); }
     return;
   }
   if (DRY || INIT) { await check(); return; }
