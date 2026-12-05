@@ -81,6 +81,10 @@ case "$1" in
     exec journalctl -u "$2.service" -n 150 --no-pager -o short-iso ;;
   samba)
     exec smbstatus --json ;;
+  monatssicherung)
+    # Status der monatlichen Plattensicherung (Skript von kokos, nur diese eine Datei lesen)
+    F=/home/kokos/plattencheck/monatlich-status.json
+    if [ -f "$F" ]; then head -c 4000 "$F"; else echo null; fi ;;
   installiere)
     case "$2" in adguard) installiere_adguard ;; *) echo "Unbekanntes Modul: $2" >&2; exit 2 ;; esac ;;
   entferne)

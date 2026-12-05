@@ -214,6 +214,14 @@ function hinweise() {
   const ct = S.jetzt.temp && S.jetzt.temp.coretemp;
   if (ct >= 85) h.push(["schlecht", `🌡️ Prozessor sehr heiß: ${zahl(ct, 0)} °C`]);
   if (S.sicherung && S.sicherung.zeit && Date.now() - S.sicherung.zeit > 3 * 36e5) h.push(["warn", `🗄️ Letzte Datenbank-Sicherung ist ${vor(S.sicherung.zeit)} alt`]);
+  const ms = S.monatssicherung;
+  if (ms) {
+    const frei = ms.frei1 || ms.frei2 ? ` (frei: Sicherung1 ${ms.frei1 || "?"}, Sicherung2 ${ms.frei2 || "?"})` : "";
+    if (ms.fehlt || !ms.zeit) h.push(["warn", "🗄️ Monatssicherung: noch kein Ergebnis vorhanden"]);
+    else if (ms.ergebnis === "fehler") h.push(["schlecht", `🗄️ Monatssicherung: ${ms.text || "fehlgeschlagen"} – ${datum(ms.zeit)}`]);
+    else if (Date.now() - ms.zeit > 40 * 864e5) h.push(["warn", `🗄️ Monatssicherung lief seit ${vor(ms.zeit)} nicht mehr (zuletzt ${datum(ms.zeit)})`]);
+    else if (ms.ergebnis === "warn") h.push(["warn", `🗄️ Monatssicherung: ${ms.text || "mit Warnung"}${frei}`]);
+  }
   if (S.updates && S.updates.neustartNoetig) h.push(["warn", "🔄 Nach Updates ist ein Neustart des Servers nötig"]);
   if (S.tailscale && !S.tailscale.laeuft) h.push(["schlecht", "🔒 Tailscale ist nicht verbunden – kein Zugriff von unterwegs"]);
   return h;

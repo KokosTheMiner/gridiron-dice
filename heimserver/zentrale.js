@@ -262,6 +262,13 @@ function sicherung() {
   } catch { return { anzahl: 0 }; }
 }
 
+// Monatliche Plattensicherung (sicherung-monatlich.timer, Skript schreibt monatlich-status.json)
+async function monatssicherung() {
+  const r = await helfer("monatssicherung");
+  if (!r.ok) return { fehlt: true };
+  try { const j = JSON.parse(r.out); return j && typeof j === "object" ? j : { fehlt: true }; } catch { return { fehlt: true }; }
+}
+
 async function laufwerke() {
   const r = await run("lsblk", ["-J", "-b", "-o", "NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINT,LABEL,MODEL,SERIAL,TRAN,FSUSED,FSAVAIL,FSSIZE,UUID,ROTA"]);
   const mounts = {};
@@ -360,9 +367,9 @@ async function handle(req, res, url) {
   }
 
   if (p === "status" && m === "GET") {
-    const [d, ts, upd, smb, lw] = await Promise.all([
+    const [d, ts, upd, smb, lw, ms] = await Promise.all([
       gemerkt("dienste", 4, dienste), gemerkt("tailscale", 20, tailscale), gemerkt("updates", 3600, updates),
-      gemerkt("samba", 10, samba), laufwerke(),
+      gemerkt("samba", 10, samba), laufwerke(), gemerkt("monatssicherung", 300, monatssicherung),
     ]);
     const lan = {};
     for (const [n, v] of Object.entries(os.networkInterfaces())) {
@@ -377,7 +384,7 @@ async function handle(req, res, url) {
         cpu: os.cpus()[0].model.replace(/\s+/g, " "), kerne: os.cpus().length, laufzeit: os.uptime(), last: os.loadavg(), serverSeit: Date.now() - process.uptime() * 1000,
       },
       jetzt: aktuell, verlauf: url.searchParams.get("verlauf") === "0" ? undefined : verlauf, punkt: verlauf[verlauf.length - 1] || null,
-      netz: lan, tailscale: ts, updates: upd, samba: smb, sicherung: sicherung(), laufwerke: lw,
+      netz: lan, tailscale: ts, updates: upd, samba: smb, sicherung: sicherung(), monatssicherung: ms, laufwerke: lw,
       module: MODULE.map(mo => ({ ...mo, job: jobs[mo.id] || null, eingerichtet: TREIBER[mo.id] ? TREIBER[mo.id].eingerichtet() : undefined, dienst: mo.unit ? d && d[mo.unit] : null, mitDienste: (mo.mit || []).map(u => ({ unit: u, ...(d && d[u]) })) })),
     });
   }
