@@ -23,6 +23,7 @@ const log = (...a) => console.log(new Date().toISOString(), "[eta]", ...a);
 const VARS = {
   holzZ: "/48/10391/0/0/12000",   // Zustand Holzkessel (Text)
   kessel: "/48/10391/0/11109/0", soll: "/48/10391/0/0/12001", abgas: "/48/10391/0/11110/0",
+  leist: "/48/10391/0/0/12077",   // angeforderte Leistung kW (wie am Display)
   o2: "/48/10391/0/11108/2060", druck: "/48/10391/0/0/12180", tuer: "/48/10391/0/11193/0",
   holzVlh: "/48/10391/0/0/12153", holzHb: "/48/10391/0/0/12017", holzZue: "/48/10391/0/0/12018", gebl: "/48/10391/0/0/12299",
   pelZ: "/40/10401/0/0/19402", pelEin: "/40/10401/0/0/12080", pelVlh: "/40/10401/0/0/12153", pelKg: "/40/10401/0/0/12016",
@@ -42,7 +43,9 @@ function flush() { clearTimeout(saveTimer); saveTimer = null; const tmp = FILE +
 
 /* ---------------- Kessel lesen ---------------- */
 const attr = (s, n) => { const m = s.match(new RegExp(`\\b${n}="([^"]*)"`)); return m ? m[1] : null; };
-const unxml = s => String(s || "").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+const unxml = s => String(s || "").replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCharCode(+d)).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s*\n\s*/g, " ").trim();
+// "Nachricht" = normale Information des Kessels (z. B. Abbrand beendet), keine Störung
+const istStoerung = e => !/nachricht|info|hinweis/i.test(e.prio || "");
 async function getText(p, ms = 10000) {
   const r = await fetch(ETA + p, { signal: AbortSignal.timeout(ms) });   // nur GET!
   if (!r.ok) throw new Error(`${p}: HTTP ${r.status}`);
@@ -53,9 +56,9 @@ async function readVar(uri) {
   const m = x.match(/<value([^>]*)>([^<]*)<\/value>/);
   if (!m) throw new Error("kein Wert " + uri);
   const unit = attr(m[1], "unit") || "", str = unxml(attr(m[1], "strValue")), sc = +attr(m[1], "scaleFactor") || 1, raw = +m[2];
-  if (str === "xxx") return null;
+  if (str === "xxx" || /^-+$/.test(str)) return null;   // "---" = gerade kein Messwert
   if (unit === "s") return Math.round(raw / 36) / 100;                 // Sekunden → Stunden
-  if (unit === "°C" || unit === "%" || unit === "bar" || unit === "kg") return Math.round(raw / sc * 100) / 100;
+  if (unit === "°C" || unit === "%" || unit === "bar" || unit === "kg" || unit === "kW") return Math.round(raw / sc * 100) / 100;
   if (!unit && /^-?\d+$/.test(str)) return +str;                       // Zähler
   return str;                                                         // Text (Zustand)
 }
@@ -63,7 +66,8 @@ async function readErrors() {
   const x = await getText("/user/errors");
   const out = [];
   for (const m of x.matchAll(/<error([^>]*)>([^<]*)<\/error>/g)) {
-    out.push({ msg: unxml(attr(m[1], "msg") || ""), prio: attr(m[1], "priority") || "", zeit: attr(m[1], "time") || "", text: unxml(m[2]).trim() });
+    const e = { msg: unxml(attr(m[1], "msg") || ""), prio: attr(m[1], "priority") || "", zeit: attr(m[1], "time") || "", text: unxml(m[2]).trim() };
+    e.stoer = istStoerung(e); out.push(e);
   }
   return out;
 }
@@ -101,7 +105,7 @@ async function poll() {
 
 function verarbeite(t, v, err, pv) {
   // Verlauf (für das kleine Diagramm)
-  G.verlauf.push([t, v.kessel, v.puf, v.aussen, v.abgas, heizt(v.holzZ) ? 1 : 0, pelletAn(v) ? 1 : 0]);
+  G.verlauf.push([t, v.kessel, v.puf, v.aussen, v.abgas, heizt(v.holzZ) ? 1 : 0, pelletAn(v) ? 1 : 0, v.leist]);
   while (G.verlauf.length && G.verlauf[0][0] < t - KEEP_VERLAUF) G.verlauf.shift();
 
   // Tageszähler: erster und letzter Stand des Tages + Außentemperatur
@@ -146,7 +150,7 @@ function hinweise(t, v, err) {
   const c = G.cfg, W = G.warn;
   // Störungen
   const keys = err.map(e => e.msg + "|" + e.zeit);
-  const neu = err.filter((e, i) => !(W.err || []).includes(keys[i]));
+  const neu = err.filter((e, i) => e.stoer && !(W.err || []).includes(keys[i]));
   if (neu.length && c.stoerung) pushAll({ title: "⚠️ Kessel-Störung", body: neu.map(e => e.msg + (e.text ? ": " + e.text : "")).join("\n").slice(0, 200), tag: "eta-err" });
   W.err = keys;
   // Puffer niedrig (nur wenn weder Holz heizt noch Pellets laufen)
