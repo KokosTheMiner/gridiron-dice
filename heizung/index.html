@@ -119,6 +119,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1.2px; color: v
 .eta-vals b { display: block; white-space: nowrap; font-size: 17px; font-variant-numeric: tabular-nums; }
 .eta-vals span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
 .eta-vals em { font-style: normal; font-size: 12px; color: var(--muted); }
+.eta-vals .eta-dim b { color: var(--muted); }
 .eta-err { background: rgba(228,87,61,.15); border: 1px solid var(--ofen); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; font-size: 14px; }
 .eta-info { background: rgba(127,127,127,.1); border-radius: 10px; padding: 7px 10px; margin-bottom: 10px; font-size: 14px; }
 .eta-old { color: var(--ofen); font-size: 13px; }
@@ -2511,10 +2512,13 @@ function etaSpark(V) {
   const line = pts.filter(p => p[1] != null).map(p => `${X(p[0]).toFixed(1)},${Yk(p[1]).toFixed(1)}`);
   if (line.length > 1) s += `<polyline points="${line.join(" ")}" fill="none" stroke="var(--holz)" stroke-width="2"/>`;
   // angeforderte Leistung (kW) als eigene Linie, Skala rechts
-  const kw = pts.filter(p => p[7] != null);
+  // nur solange wirklich gefeuert wird (Holz heizt / Pellets an) – sonst ist es nur die Anforderung vom Puffer
+  const feuer = p => p[5] || p[6], kw = pts.filter(p => p[7] != null && feuer(p));
   if (kw.length > 1) {
     const kmax = Math.max(40, ...kw.map(p => p[7])), Yw = v => H - pb - (H - pb - pt) * v / kmax;
-    s += `<polyline points="${kw.map(p => `${X(p[0]).toFixed(1)},${Yw(p[7]).toFixed(1)}`).join(" ")}" fill="none" stroke="#c678dd" stroke-width="1.8" stroke-linejoin="round"/>`;
+    const segs = [[]];
+    for (const p of pts) { if (!feuer(p)) { if (segs.at(-1).length) segs.push([]); } else if (p[7] != null) segs.at(-1).push(p); }
+    for (const g of segs) if (g.length > 1) s += `<polyline points="${g.map(p => `${X(p[0]).toFixed(1)},${Yw(p[7]).toFixed(1)}`).join(" ")}" fill="none" stroke="#c678dd" stroke-width="1.8" stroke-linejoin="round"/>`;
     for (const v of [kmax / 2, kmax]) s += `<text x="${W - pr + 4}" y="${Yw(v) + 4}" font-size="10" fill="#c678dd">${num(v, 0)} kW</text>`;
   }
   for (let h = 0; h <= 24; h += 6) { const t = t1 - h * 3600e3; s += `<text x="${X(t)}" y="${H - 3}" font-size="10" fill="var(--muted)" text-anchor="${h === 0 ? "end" : h === 24 ? "start" : "middle"}">${h ? fmtTime.format(t) : "jetzt"}</text>`; }
@@ -2531,7 +2535,7 @@ function renderEta() {
   }
   if (!L || !L.t) { box.innerHTML = h + `<div class="card"><h3>🔥 Kessel jetzt</h3><div class="hint">${S.eta.netErr ? "Heimserver nicht erreichbar." : "Noch keine Daten vom Kessel."}</div></div>`; return; }
   const alt = Date.now() - L.t, old = !L.ok || alt > 10 * 60000 || S.eta.netErr;
-  const heizt = etaHeizt(v.holzZ), pel = v.pelEin === "Ein";
+  const heizt = etaHeizt(v.holzZ), pel = v.pelEin === "Ein", bereit = !heizt && /bereit/i.test(v.holzZ || "");
   const st = heizt ? `Holz: ${esc(v.holzZ)}` : pel ? `Pellets: ${esc(v.pelZ || "Ein")}` : `Holz: ${esc(v.holzZ || "–")}`;
   const vt = (k, lbl, val, sub) => `<div><span>${lbl}</span><b>${val}</b>${sub ? `<em>${sub}</em>` : ""}</div>`;
   const T = d => d == null ? "–" : `${num(d, 0)} °C`;
@@ -2543,13 +2547,14 @@ function renderEta() {
       return (st.length ? `<div class="eta-err">⚠️ <b>Störung:</b> ${st.map(e => esc(e.msg + (e.text ? " – " + e.text : "")) + zeit(e)).join("<br>")}</div>` : "")
         + info.map(e => `<div class="eta-info">ℹ️ ${esc(e.msg)}${zeit(e)}</div>`).join("");
     })()}
-    <div class="eta-head"><span class="lamp ${heizt ? "heiz" : pel ? "on" : ""}"></span><span class="eta-st">${st} <small>· Pellets ${pel ? "ein" : "aus"}</small></span></div>
+    <div class="eta-head"><span class="lamp ${heizt ? "heiz" : pel || bereit ? "on" : ""}"></span><span class="eta-st">${st} <small>${bereit ? "· wartet auf Zündung " : ""}· Pellets ${pel ? "ein" : "aus"}</small></span></div>
     <div class="eta-grid">
       <div><div class="tank">${["p1", "p2", "p3", "p4"].map(k => `<div style="background:${tempColor(v[k])}">${v[k] != null ? num(v[k], 0) + "°" : "–"}</div>`).join("")}</div>
         <div class="tank-pct">${v.puf != null ? num(v.puf, 0) + " %" : "–"}</div><div class="tank-lbl">Puffer${v.pufZ ? ` · ${esc(v.pufZ)}` : ""}</div></div>
       <div class="eta-vals">
         ${vt("", "Kessel", T(v.kessel), v.soll != null ? `Soll ${num(v.soll, 0)} °C` : "")}
-        ${vt("", "Leistung", typeof v.leist === "number" ? `${num(v.leist, 0)} kW` : "–", "angefordert")}
+        ${heizt || pel ? vt("", "Leistung", typeof v.leist === "number" ? `${num(v.leist, 0)} kW` : "–", "angefordert")
+          : `<div class="eta-dim"><span>Anforderung</span><b>${typeof v.leist === "number" ? `${num(v.leist, 0)} kW` : "–"}</b><em>Kessel ${bereit ? "wartet" : "aus"}</em></div>`}
         ${vt("", "Außen", v.aussen != null ? `${num(v.aussen, 1)} °C` : "–", "Kesselfühler")}
         ${vt("", "Warmwasser", T(v.ww), "")}
         ${vt("", "Abgas", T(v.abgas), typeof v.o2 === "number" ? `O₂ ${num(v.o2, 1)} %` : "")}
