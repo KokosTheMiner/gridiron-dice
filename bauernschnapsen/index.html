@@ -137,6 +137,7 @@ input{font:inherit;padding:.5em .7em;border-radius:9px;border:1px solid #c9b47a;
 #res .bmTab td{padding:2px 4px;border-bottom:1px solid #ffffff14}
 #res .bmPl{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:8px}
 #res .bmP{background:#ffffff14;border-radius:8px;padding:2px 8px;font-size:13px}
+#res .bmEin{font-size:15px}#res .bmEin tr.me td{color:#ffe08a;font-weight:700}
 #menu,#rules,#lastTrick{position:fixed;inset:0;z-index:1050;display:none;align-items:center;justify-content:center;background:#0008;padding:14px}
 #menu.show,#rules.show,#lastTrick.show{display:flex}
 #menu .panel button{width:100%;margin-top:8px}
@@ -702,7 +703,7 @@ function act(seat,a){
  }
  if(S.phase==='handEnd'&&a.type==='next'&&((seat===mySeat&&isHost)||(S.result&&S.result.bm&&S.seats[seat].type==='human'))){nextHand();}
  // Sitzordnung ändern (nur Gastgeber, nach einem Bummerl): zurück an den Tisch, Bummerl-Stand bleibt
- if(S.phase==='handEnd'&&a.type==='seats'&&isHost&&seat===mySeat&&S.result&&S.result.bm){S.scores=[0,0];S.phase='lobby';S.turn=null;swapSel=-1;commit();}
+ if(S.phase==='handEnd'&&a.type==='seats'&&isHost&&seat===mySeat&&S.result&&S.result.bm){S.scores=[0,0];S.bummerl=[0,0];S.phase='lobby';S.turn=null;swapSel=-1;commit();}
 }
 
 function finishBidding(){
@@ -1571,14 +1572,20 @@ function renderResult(v){
  h+=`<div style="margin-top:8px;font-size:18px">Wir <b>${v.scores[me]}</b> : <b>${v.scores[1-me]}</b> Sie</div>`;
  if(r.bm){const lost=r.bm.l===me;h+=`<div class="bm">${lost?'Ihr bekommt':'Die Gegner bekommen'} ${r.bm.n===4?'einen Retourschneider (4 Bummerl)':r.bm.n===2?'einen Schneider (2 Bummerl)':'ein Bummerl'}!</div>`;}
  if(r.bm){
-  // Bummerl-Übersicht: alle Bummerl dieser Runde + Stand je Spieler
+  // Bummerl-Übersicht: Einzelwertung je Spieler (Partner können wechseln) + Verlauf
   const log=v.bmLog||[],per={};
+  v.seats.forEach(s=>{if(s&&s.name&&per[s.name]==null)per[s.name]=0;});
   log.forEach(b=>{b.tm.forEach((names,t)=>names.forEach(n=>{per[n]=(per[n]||0)+(t===b.l?b.n:0);}));});
   const rows=log.map((b,i)=>`<tr><td>${i+1}.</td><td>${b.tm[b.l].map(esc).join(' &amp; ')}</td><td>${b.sc[1-b.l]}:${b.sc[b.l]}</td><td><b>${b.n}</b></td></tr>`).join('');
-  const pl=Object.keys(per).sort((a,b)=>per[a]-per[b]).map(n=>`<span class="bmP">${esc(n)} <b>${per[n]}</b></span>`).join('');
-  h+=`<div class="bmBox"><div class="bmT">Bummerl-Übersicht · Wir <b>${v.bummerl[me]}</b> : <b>${v.bummerl[1-me]}</b> Sie</div>
-   <table class="bmTab"><tr><th>#</th><th>bekommen</th><th>Stand</th><th>B.</th></tr>${rows}</table>
-   <div class="bmPl">${pl}</div></div>`;
+  const myName=v.seats[v.me]&&v.seats[v.me].name;
+  const names=Object.keys(per).sort((a,b)=>per[a]-per[b]||a.localeCompare(b));
+  let rk=0,last=null;
+  const ein=names.map((n,i)=>{if(per[n]!==last){rk=i+1;last=per[n];}return `<tr class="${n===myName?'me':''}"><td>${rk===1?'🏆':rk+'.'}</td><td>${esc(n)}${n===myName?' (du)':''}</td><td><b>${per[n]}</b></td></tr>`;}).join('');
+  h+=`<div class="bmBox"><div class="bmT">Einzelwertung</div>
+   <table class="bmTab bmEin"><tr><th>Platz</th><th>Spieler</th><th>Bummerl</th></tr>${ein}</table>
+   <div class="small" style="margin-top:4px">Wenig Bummerl ist gut.</div>
+   <div class="bmT" style="margin-top:10px">Verlauf</div>
+   <table class="bmTab"><tr><th>#</th><th>bekommen</th><th>Stand</th><th>B.</th></tr>${rows}</table></div>`;
   if(v.spect)h+=`<div class="small" style="margin-top:10px">Die Spieler entscheiden, wie es weitergeht …</div>`;
   else{
    h+=`<button id="btnNext" style="margin-top:10px;width:100%">Noch ein Bummerl</button>`;
