@@ -155,6 +155,12 @@ input{font:inherit;padding:.5em .7em;border-radius:9px;border:1px solid #c9b47a;
 #gamesDlg{position:fixed;inset:0;z-index:1060;display:none;align-items:center;justify-content:center;background:#0008;padding:14px}
 #gamesDlg.show{display:flex}
 #gamesDlg .panel{max-height:92vh;overflow:auto}
+#kibDlg{position:fixed;inset:0;z-index:1060;display:none;align-items:center;justify-content:center;background:#0008;padding:14px}
+#kibDlg.show{display:flex}
+#kibDlg .kibN{font-size:17px;padding:5px 2px;border-bottom:1px solid #ffffff1a}
+#kibDlg .kibN small{opacity:.7}
+#bar .chip.kib{cursor:pointer;background:#3d2a0a;border:1px solid #c9a14a}
+#lbWatch{cursor:pointer}
 #gdList label{display:flex;align-items:center;gap:10px;padding:7px 2px;border-bottom:1px solid #ffffff15;margin:0;font-size:15px}
 #gdList input{width:22px;height:22px;flex:0 0 22px}
 #gdList small{opacity:.7;display:block;font-size:12px}
@@ -240,11 +246,11 @@ input{font:inherit;padding:.5em .7em;border-radius:9px;border:1px solid #c9b47a;
  <div id="lvlInfo"></div>
  <div id="joinBox" style="display:none;border:2px solid #ffe08a;border-radius:12px;padding:10px;margin:8px 0;text-align:center">
   Einladung an Tisch <b id="joinCode" style="font-size:20px;letter-spacing:3px"></b>
-  <button class="big" id="btnJoinInv">Tisch beitreten</button>
+  <div class="row" style="margin-top:8px"><button class="big" id="btnJoinInv" style="flex:1;margin:0">🃏 Mitspün</button><button class="big sec" id="btnWatchInv" style="flex:1;margin:0">👁 Kiebitzen</button></div>
  </div>
  <button class="big" id="btnSolo">Spielen gegen 3 KI-Spieler</button>
  <button class="big sec" id="btnHost">Online-Tisch eröffnen</button>
- <div class="row"><input id="inCode" placeholder="CODE" maxlength="4" autocomplete="off"><button class="sec" id="btnJoin">Beitreten</button></div>
+ <div class="row"><input id="inCode" placeholder="CODE" maxlength="4" autocomplete="off"><button class="sec" id="btnJoin">Mitspün</button><button class="sec" id="btnWatch">Kiebitzen</button></div>
  <button class="link" id="btnRules1">Spielregeln</button>
 </div></div>
 
@@ -262,6 +268,7 @@ input{font:inherit;padding:.5em .7em;border-radius:9px;border:1px solid #c9b47a;
 </div></div>
 
 <div id="res"><div class="panel" id="resBody"></div></div>
+<div id="kibDlg"><div class="panel" style="min-width:min(86vw,300px)"><h2 style="margin:0 0 8px;color:#ffe08a;font-family:Georgia,serif">👁 Kiebitze</h2><div id="kibList"></div><div id="kibAct" style="margin-top:10px"></div><button class="sec" id="kibClose" style="width:100%;margin-top:10px">Schließen</button></div></div>
 
 <div id="menu"><div class="panel">
  <h2 style="margin:0 0 6px;color:#ffe08a;font-family:Georgia,serif">Menü</h2>
@@ -741,7 +748,7 @@ function viewFor(seat){
   seats:S.seats.map(x=>({name:x.name,type:x.type,off:!!x.off})),dealer:S.dealer,rufer:S.rufer,turn:S.turn,
  bmLog:S.bmLog||[],
   scores:S.scores,bummerl:S.bummerl,ev:S.ev,chat:S.chat,herz:S.herz,spritzOn:S.spritzOn,enabled:S.enabled,
-  watchers:(S.watchers||[]).map(w=>w.name),hostId:S.hostId||null,succ:successors()};
+  watchers:(S.watchers||[]).map(w=>w.name),wq:(S.watchers||[]).filter(w=>!w.k).map(w=>w.name),hostId:S.hostId||null,succ:successors()};
  if(S.phase==='spritz'&&S.sp)v.spPend=S.sp.pending.slice();
  if(S.phase==='lobby')return v;
  v.trump=S.trump;v.trumpShown=S.trumpShown;
@@ -768,9 +775,9 @@ function viewFor(seat){
  }
  return v;
 }
-// Zuschauer sehen den Tisch aus Sicht von Platz 0, aber keine Karten
-function spectView(){
- const v=viewFor(0);v.spect=true;v.host=false;v.prompt=null;v.eyes=null;v.hand=[];
+// Kiebitze sehen den Tisch aus Sicht von Platz 0, aber keine Karten
+function spectView(w){
+ const v=viewFor(0);v.spect=true;v.kib=!!(w&&w.k);v.host=false;v.prompt=null;v.eyes=null;v.hand=[];
  if(S.phase==='handEnd'&&S.hands[0].length){const g=GAME[S.game];v.open[0]=sortHand(S.hands[0],S.trump,g&&g.ten);}
  return v;
 }
@@ -779,7 +786,7 @@ function successors(){return S.seats.filter(x=>x.type==='human'&&x.id&&x.id!==S.
 function packState(){const o={};for(const k in S)o[k]=S[k];return JSON.parse(JSON.stringify(o));}
 function pushViews(){
  S.seats.forEach((x,i)=>{if(x.type==='human'&&x.id&&x.id!==myId)queuePut('views/'+x.id,viewFor(i));});
- (S.watchers||[]).forEach(w=>queuePut('views/'+w.id,spectView()));
+ (S.watchers||[]).forEach(w=>queuePut('views/'+w.id,spectView(w)));
 }
 function commit(){
  if(SIM)return;
@@ -1184,11 +1191,11 @@ function hostTick(){
  if(ch)commit();
  else pushViews(); // Lebenszeichen
 }
-// freie KI-Plätze an Zuschauer vergeben (der Reihe nach)
+// freie KI-Plätze an Kiebitze vergeben, die mitspün wollen (der Reihe nach)
 function fillFromWatchers(){
  let ch=false;if(!S.watchers)S.watchers=[];
- while(S.watchers.length){const s=S.seats.findIndex(x=>x.type==='ai');if(s<0)break;
-  const w=S.watchers.shift();S.seats[s]={type:'human',id:w.id,name:w.name};toast(w.name+' rückt nach und spielt jetzt mit.');ch=true;}
+ for(;;){const s=S.seats.findIndex(x=>x.type==='ai');if(s<0)break;const wi=S.watchers.findIndex(w=>!w.k);if(wi<0)break;
+  const w=S.watchers.splice(wi,1)[0];S.seats[s]={type:'human',id:w.id,name:w.name};toast(w.name+' rückt nach und spielt jetzt mit.');ch=true;}
  return ch;
 }
 function joinPlayer(id,d){
@@ -1198,11 +1205,13 @@ function joinPlayer(id,d){
  if(!S.watchers)S.watchers=[];
  const cur=S.seats.findIndex(x=>x.id===id&&x.type==='human');
  if(cur>=0){if(S.seats[cur].off){S.seats[cur].off=false;commit();}return;}
- if(S.watchers.some(w=>w.id===id))return; // Zuschauer – nur Lebenszeichen
+ const wi=S.watchers.findIndex(w=>w.id===id);
+ if(wi>=0){const w=S.watchers[wi],k=d.w?1:0;if((w.k||0)!==k){w.k=k;if(!k){toast(w.name+' will mitspün.');fillFromWatchers();}else toast(w.name+' kiebitzt nur.');commit();}return;}
+ if(d.w){const name=String(d.name||'Gast').slice(0,14);S.watchers.push({id,name,k:1});toast(name+' kiebitzt.');commit();return;}
  let s=S.seats.findIndex(x=>x.type==='ai'&&x.prevId===id);
  if(s<0)for(const i of [2,1,3,0])if(S.seats[i].type==='ai'){s=i;break;}
  const name=String(d.name||'Gast').slice(0,14);
- if(s<0){S.watchers.push({id,name});toast(name+' schaut zu.');commit();return;}
+ if(s<0){S.watchers.push({id,name});toast(name+' kiebitzt, bis ein Platz frei wird.');commit();return;}
  S.seats[s]={type:'human',id,name};
  if(S.phase!=='lobby')toast(name+' übernimmt den Platz.');
  commit();
@@ -1223,7 +1232,7 @@ function handOver(newId){
  const put=(p,d)=>fetch(fbUrl(p),{method:'PUT',body:JSON.stringify(d),keepalive:true}).catch(()=>{});
  put('state',JSON.stringify(packState()));put('meta/hostId',newId);
  S.seats.forEach((x,i)=>{if(x.type==='human'&&x.id)put('views/'+x.id,viewFor(i));});
- (S.watchers||[]).forEach(w=>put('views/'+w.id,spectView()));
+ (S.watchers||[]).forEach(w=>put('views/'+w.id,spectView(w)));
 }
 let takingOver=false;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1256,9 +1265,12 @@ function demoteHost(){
  const r=room;clearTimeout(aiTimer);aiTimer=null;clearTimeout(phaseTimer);clearTimeout(spTimer);
  stopNet();isHost=false;S=null;toast('Ein Mitspieler hat den Tisch übernommen.');clientJoin(r);
 }
-function clientJoin(code){
+let myWatch=false,clientReg=null;
+function clientJoin(code,watch){
+ if(watch!==undefined)myWatch=!!watch;
  room=code.toUpperCase();online=true;isHost=false;S=null;
- const reg=()=>fbPut('in/j/'+myId,{name:SET.name||'Gast',t:Date.now()}).catch(()=>{});
+ const reg=()=>fbPut('in/j/'+myId,{name:SET.name||'Gast',t:Date.now(),w:myWatch?1:0}).catch(()=>{});
+ clientReg=reg;
  fbGet('meta').then(m=>{
   if(!m){toast('Tisch '+room+' nicht gefunden.');leaveTable();return;}
   reg();chatStart();lastView=Date.now();
@@ -1282,7 +1294,7 @@ function clientJoin(code){
  }).catch(()=>{toast('Keine Internetverbindung?');leaveTable();});
 }
 function norm(v){
- v.watchers=v.watchers||[];v.succ=v.succ||[];v.bmLog=(v.bmLog||[]).map(b=>({...b,tm:b.tm||[[],[]],sc:b.sc||[0,0]}));if(v.phase==='spritz')v.spPend=v.spPend||[]; v.hand=v.hand||[];v.trick=v.trick||[];v.counts=v.counts||[0,0,0,0];v.open=v.open||{};v.melds=v.melds||[];v.ev=v.ev||[];v.tricks=v.tricks||[0,0,0,0];v.seats=v.seats||[];
+ v.watchers=v.watchers||[];v.wq=v.wq||[];v.succ=v.succ||[];v.bmLog=(v.bmLog||[]).map(b=>({...b,tm:b.tm||[[],[]],sc:b.sc||[0,0]}));if(v.phase==='spritz')v.spPend=v.spPend||[]; v.hand=v.hand||[];v.trick=v.trick||[];v.counts=v.counts||[0,0,0,0];v.open=v.open||{};v.melds=v.melds||[];v.ev=v.ev||[];v.tricks=v.tricks||[0,0,0,0];v.seats=v.seats||[];
  if(v.lastTrick)v.lastTrick.cards=v.lastTrick.cards||[];
  if(v.prompt&&v.prompt.type==='play'){v.prompt.legal=v.prompt.legal||[];v.prompt.melds=v.prompt.melds||{};}
  if(v.prompt&&v.prompt.type==='bid')v.prompt.opts=v.prompt.opts||[];
@@ -1297,7 +1309,7 @@ function leaveTable(){
  clearTimeout(aiTimer);aiTimer=null;clearTimeout(phaseTimer);
  if(online&&room){if(isHost&&S){const su=successors().filter(id=>id!==myId&&!(S.seats.find(x=>x.id===id)||{}).off).sort((a,b)=>(lastSeen[b]||0)-(lastSeen[a]||0));const all=successors().filter(id=>id!==myId);if(all.length){handOver(su[0]||all[0]);fetch(fbUrl("in/j/"+myId),{method:"DELETE",keepalive:true}).catch(()=>{});}else fetch(`${FB_ROOT}/${room}.json`,{method:'DELETE'});}else fbDel('in/j/'+myId);}
  clearTimeout(spTimer);
- stopNet();chatStop();S=null;V=null;online=false;isHost=false;room=null;
+ stopNet();chatStop();S=null;V=null;online=false;isHost=false;room=null;myWatch=false;clientReg=null;$('#kibDlg').classList.remove('show');
  EL.forEach(e=>e.remove());EL.clear();
  $('#res').classList.remove('show');$('#conn').style.display='none';
  history.replaceState(null,'',location.pathname);
@@ -1450,9 +1462,9 @@ function renderSeats(v,L){
  // Ansage-Schild nicht über den Rand hinausragen lassen
  const tw=$('#table').getBoundingClientRect();
  $('#seats').querySelectorAll('.ga').forEach(g=>{const r=g.getBoundingClientRect();let dx=0;if(r.left<tw.left+4)dx=tw.left+4-r.left;else if(r.right>tw.right-4)dx=tw.right-4-r.right;if(dx)g.style.transform='translateX('+dx+'px)';});
- // Zuschauer-Hinweis
+ // Kiebitz-Hinweis
  const wb=$('#watchBar');
- if(v.spect){wb.textContent='👁 Du schaust zu – sobald ein Platz frei wird, rückst du automatisch nach.';wb.style.top='auto';wb.style.bottom=(20+L.ch*L.so)+'px';wb.style.display='block';}
+ if(v.spect){wb.textContent=v.kib?'👁 Du kiebitzt. Mitspün? Tippe oben auf „Kiebitz“.':'👁 Du kiebitzt – sobald ein Platz frei wird, rückst du automatisch nach.';wb.style.top='auto';wb.style.bottom=(20+L.ch*L.so)+'px';wb.style.display='block';}
  else wb.style.display='none';
 }
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
@@ -1468,7 +1480,7 @@ function renderBar(v){
   const m=v.game.sp||1;if(m>1)gi+=`<span class="chip" style="background:#c62828">×${m}</span>`;}
  else if(v.phase==='bid'&&v.bid)gi+=`<span class="chip">Angesagt: ${GAME[v.bid.gid].name}</span>`;
  else if(v.phase==='trump')gi+=`<span class="chip">${v.rufer===v.me?'Du rufst Trumpf':esc(v.seats[v.rufer].name)+' ruft Trumpf'}</span>`;
- if(v.watchers&&v.watchers.length)gi+=`<span class="chip" title="Zuschauer: ${v.watchers.map(esc).join(', ')}">👁 ${v.watchers.length}</span>`;
+ if(online&&v.watchers&&v.watchers.length)gi+=`<span class="chip kib" id="kibChip">👁 Kiebitz: ${v.watchers.length}</span>`;
  $('#gameInfo').innerHTML=gi;
  // große Trumpfanzeige am Tisch
  const TB=$('#trumpBig');
@@ -1589,7 +1601,7 @@ function renderLobby(v){
  $('#lbShare').style.display='flex';
  $('#btnStart').style.display=host?'block':'none';
  $('#lbHelp').textContent=host?'Gegenüber sitzt dein Partner. Tippe zwei Plätze an, um sie zu tauschen. Freie Plätze spielt die KI – Freunde können auch später noch einsteigen.':'Warte, bis der Gastgeber das Spiel startet …';
- $('#lbWatch').textContent=v.spect?'👁 Du schaust zu – sobald ein Platz frei wird, rückst du nach.':(v.watchers&&v.watchers.length?'👁 Zuschauer: '+v.watchers.join(', '):'');
+ $('#lbWatch').textContent=v.spect?(v.kib?'👁 Du kiebitzt.':'👁 Du kiebitzt – sobald ein Platz frei wird, rückst du nach.'):(v.watchers&&v.watchers.length?'👁 Kiebitze: '+v.watchers.join(', '):'');
  const seats=v.seats||[];const me=v.me!=null?v.me:0;
  const cell=(s)=>{if(!seats[s])return `<div class="lseat"><small>…</small></div>`;const x=seats[s];
   const cls=['lseat','t'+teamOf(s)];if(host)cls.push('click');if(swapSel===s)cls.push('sel');
@@ -1622,8 +1634,10 @@ function initStart(){
  const nameOk=()=>{SET.name=$('#inName').value.trim().slice(0,14);if(!SET.name){toast('Bitte gib zuerst deinen Namen ein.');$('#inName').focus();return false;}saveSet();ac();return true;};
  $('#btnSolo').onclick=()=>{if(!nameOk())return;online=false;isHost=true;room=null;hostInit(freshSeats());lastEvN=0;startHand();};
  $('#btnHost').onclick=async()=>{if(!nameOk())return;$('#btnHost').disabled=true;const ok=await hostOnline();$('#btnHost').disabled=false;if(ok){lastEvN=0;commit();history.replaceState(null,'','#t='+room);}};
- $('#btnJoin').onclick=()=>{if(!nameOk())return;const c=$('#inCode').value.trim().toUpperCase();if(!/^[A-Z]{4}$/.test(c)){toast('Der Code hat 4 Buchstaben.');return;}lastEvN=null;clientJoin(c);};
- $('#btnJoinInv').onclick=()=>{if(!nameOk())return;lastEvN=null;clientJoin($('#joinCode').textContent);};
+ const joinCode=w=>{if(!nameOk())return;const c=$('#inCode').value.trim().toUpperCase();if(!/^[A-Z]{4}$/.test(c)){toast('Der Code hat 4 Buchstaben.');return;}lastEvN=null;clientJoin(c,w);};
+ $('#btnJoin').onclick=()=>joinCode(false);$('#btnWatch').onclick=()=>joinCode(true);
+ const joinInv=w=>{if(!nameOk())return;lastEvN=null;clientJoin($('#joinCode').textContent,w);};
+ $('#btnJoinInv').onclick=()=>joinInv(false);$('#btnWatchInv').onclick=()=>joinInv(true);
  $('#btnStart').onclick=()=>{ac();if(isHost&&S&&S.phase==='lobby'){S.herz=SET.herz;S.spritzOn=SET.spritz;startHand();}};
  $('#btnLeave').onclick=leaveTable;
  $('#btnCopy').onclick=()=>{navigator.clipboard.writeText(inviteLink()).then(()=>toast('Link kopiert!'),()=>prompt('Link kopieren:',inviteLink()));};
@@ -1677,6 +1691,22 @@ function saveGames(){
 $('#btnGames1').onclick=openGames;$('#btnGames2').onclick=()=>{$('#menu').classList.remove('show');openGames();};
 $('#gdClose').onclick=()=>$('#gamesDlg').classList.remove('show');
 $('#gdDefault').onclick=()=>{$('#gdList').querySelectorAll('input').forEach(i=>i.checked=DEF_GAMES.includes(i.dataset.g));saveGames();};
+
+// ---------- Kiebitze ----------
+function openKib(){
+ const v=V;if(!v)return;const ws=v.watchers||[],wq=v.wq||[];
+ $('#kibList').innerHTML=ws.length?ws.map(n=>`<div class="kibN">👁 ${esc(n)}${wq.includes(n)?' <small>(wartet auf einen Platz)</small>':''}</div>`).join(''):'<div class="small">Gerade kiebitzt niemand.</div>';
+ let a='';
+ if(v.spect)a=v.kib?`<button id="kibPlay" style="width:100%">🃏 Mitspün</button><div class="small" style="margin-top:4px">Du rückst nach, sobald ein Platz frei ist.</div>`:`<button class="sec" id="kibOnly" style="width:100%">Nur kiebitzen</button><div class="small" style="margin-top:4px">Dann rückst du nicht automatisch nach.</div>`;
+ $('#kibAct').innerHTML=a;
+ const p=$('#kibPlay');if(p)p.onclick=()=>{myWatch=false;if(clientReg)clientReg();$('#kibDlg').classList.remove('show');toast('Du rückst nach, sobald ein Platz frei ist.');};
+ const o=$('#kibOnly');if(o)o.onclick=()=>{myWatch=true;if(clientReg)clientReg();$('#kibDlg').classList.remove('show');};
+ $('#kibDlg').classList.add('show');
+}
+$('#gameInfo').addEventListener('click',e=>{if(e.target.closest('#kibChip'))openKib();});
+$('#lbWatch').onclick=()=>{if(V&&(V.spect||(V.watchers||[]).length))openKib();};
+$('#kibClose').onclick=()=>$('#kibDlg').classList.remove('show');
+$('#kibDlg').onclick=e=>{if(e.target.id==='kibDlg')$('#kibDlg').classList.remove('show');};
 
 // ---------- Chat ----------
 let chatSeen=new Set(),chatUnread=0,chatFirst=true;
