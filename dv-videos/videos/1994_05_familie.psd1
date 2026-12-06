@@ -1,6 +1,6 @@
 @{
     Quelle      = 'K:\Rohschnitt\1994\1994_05 Sommer Fuchsienaussstellung mit Fam Kaufmann.avi'
-    Ziel        = 'D:\DV-Videos fertig\1994\1994_05 Sommer Fuchsienausstellung mit Fam Kaufmann (Familienfassung).mp4'
+    Ziel        = 'D:\DV-Videos Familienfassung\1994\1994_05 Sommer Fuchsienausstellung mit Fam Kaufmann.mp4'
     Jahr        = '1994'
     Zeit        = 'Sommer 1994'
     Titel       = 'Fuchsienausstellung'
@@ -21,7 +21,7 @@
         ,@(86.0,  88.0, 'musik', 'cut')         # blaue Blueten (kurz)
         ,@(108.0, 111.0,'musik', 'wipeleft')    # Dame mit Handtasche
         ,@(112.0, 120.5,'ton',   'cut')         # Paerchen posiert
-        ,@(122.0, 128.5,'ton',   'zoomin')      # Damen vor der Schul-Wand
+        ,@(122.0, 128.5,'ton',   'fade')        # Damen vor der Schul-Wand
         ,@(130.0, 134.5,'ton',   'cut')         # Maedchen mit Haarband
         ,@(150.0, 156.0,'ton',   'fade')        # Dame lacht in die Kamera
         ,@(202.0, 205.0,'musik', 'slideright')  # Kakteen (kurz)

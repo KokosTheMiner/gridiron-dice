@@ -58,7 +58,28 @@ Invoke-FF ($in + @('-/filter_complex', (Join-Path $work 'intro.txt'), '-map', '[
 
 # ---------- 2) Hauptteil nach Schnittliste ----------
 Write-Host '2/4 Schnitte ...'
-$sl = $c.Schnitte
+# Szenenwechsel im Film (einmal ermitteln, dann zwischengespeichert)
+$scFile = Join-Path (Split-Path $Film) 'szenenwechsel.txt'
+if (-not (Test-Path $scFile)) {
+    $ErrorActionPreference = 'Continue'
+    $r = & $ff -hide_banner -i $Film -an -vf 'scale=192:144,scdet=threshold=12' -f null - 2>&1 | Out-String
+    $ErrorActionPreference = 'Stop'
+    $sc = [regex]::Matches($r, 'lavfi\.scd\.time:\s*([\d\.]+)') | ForEach-Object { $_.Groups[1].Value }
+    [IO.File]::WriteAllText($scFile, ($sc -join "`n"))
+}
+$cuts = [IO.File]::ReadAllLines($scFile) | Where-Object { $_ } | ForEach-Object { [double]::Parse($_, $inv) }
+# Schnitte an Szenenwechsel anpassen: liegt ein Wechsel knapp nach dem Start oder knapp vor dem Ende,
+# wird der Schnitt dorthin verschoben (sonst rutscht ein kurzer Fetzen der Nachbarszene hinein)
+$sl = @()
+foreach ($row in $c.Schnitte) {
+    $r2 = @($row); $s = [double]$r2[0]; $e = [double]$r2[1]
+    foreach ($k in $cuts) {
+        if ($k -gt $s -and $k -le $s + 1.5) { $s = $k + 0.08 }
+        if ($k -lt $e -and $k -ge $e - 1.5) { $e = $k - 0.08 }
+    }
+    if ($s -ne [double]$r2[0] -or $e -ne [double]$r2[1]) { Write-Host ("   Schnitt {0}-{1} angepasst auf {2}-{3}" -f $r2[0], $r2[1], (N $s), (N $e)) }
+    $r2[0] = $s; $r2[1] = $e; $sl += ,$r2
+}
 $in = @(); $g = @(); $lens = @()
 for ($i = 0; $i -lt $sl.Count; $i++) {
     $s = [double]$sl[$i][0]; $e = [double]$sl[$i][1]; $ton = $sl[$i][2]
@@ -102,7 +123,19 @@ $d1 = 0.4; $d2 = 1.0
 $T = $IL + $BL + $OL - $d1 - $d2
 # Musik: Anfang des Stuecks, dann weich in den Schluss des Stuecks, damit das Lied mit dem Video endet
 $md = [double](& $ffp -v error -show_entries format=duration -of csv=p=0 $Musik)
-$Bs = [math]::Max(0, $md - 103); $BLm = $md - $Bs; $xf = 3
+# hoerbares Ende des Stuecks finden (Stille am Dateiende abziehen), damit die Musik bis zum Schluss des Abspanns klingt
+$ErrorActionPreference = 'Continue'
+$sd = & $ff -hide_banner -i $Musik -af 'silencedetect=noise=-45dB:d=0.5' -f null - 2>&1 | Out-String
+$ErrorActionPreference = 'Stop'
+$mEnd = $md
+$lastS = [regex]::Matches($sd, 'silence_start:\s*([\d\.]+)') | Select-Object -Last 1
+$lastE = [regex]::Matches($sd, 'silence_end:\s*([\d\.]+)') | Select-Object -Last 1
+# Stille, die bis zum Dateiende reicht (ffmpeg meldet dort silence_end = Dateiende)
+if ($lastS -and (-not $lastE -or [double]::Parse($lastE.Groups[1].Value, $inv) -ge $md - 0.2)) {
+    $mEnd = [double]::Parse($lastS.Groups[1].Value, $inv) }
+Write-Host ("   Musik klingt bis {0} s" -f (N $mEnd))
+$mEnd = [math]::Min($md, $mEnd + 0.3)
+$Bs = [math]::Max(0, $mEnd - 103); $BLm = $mEnd - $Bs; $xf = 3
 $A = $T - $BLm + $xf
 $thumb = Join-Path $work 'thumb.jpg'
 $tTU = Save-Text 'cover_unter.txt' $c.Untertitel; $tZ = Save-Text 'cover_zeit.txt' (Spaced "$($c.Zeit)")
@@ -118,8 +151,8 @@ Invoke-FF @('-ss', (N $c.CoverBild), '-i', $c.Quelle, '-/vf', (Join-Path $work '
 
 $fj = "[0:v][1:v]xfade=transition=fade:duration=$(N $d1):offset=$(N ($IL-$d1))[j1];[j1][2:v]xfade=transition=fade:duration=$(N $d2):offset=$(N ($IL+$BL-$d1-$d2))[v];" +
       "[0:a][1:a]acrossfade=d=$(N $d1)[k1];[k1][2:a]acrossfade=d=$(N $d2)[orig];" +
-      "[3:a]aresample=48000,atrim=0:$(N $A),asetpts=PTS-STARTPTS[mA];[4:a]aresample=48000,atrim=$(N $Bs):$(N $md),asetpts=PTS-STARTPTS[mB];" +
-      "[mA][mB]acrossfade=d=$($xf),afade=t=in:d=0.3,volume=0.42,atrim=0:$(N $T)[mus];" +
+      "[3:a]aresample=48000,atrim=0:$(N $A),asetpts=PTS-STARTPTS[mA];[4:a]aresample=48000,atrim=$(N $Bs):$(N $mEnd),asetpts=PTS-STARTPTS[mB];" +
+      "[mA][mB]acrossfade=d=$($xf),afade=t=in:d=0.3,volume=0.42,apad,atrim=0:$(N $T),afade=t=out:st=$(N ($T-1.5)):d=1.5[mus];" +
       "[orig]asplit[o1][o2];[mus][o1]sidechaincompress=threshold=0.03:ratio=6:attack=60:release=800[duck];" +
       "[duck][o2]amix=inputs=2:normalize=0,alimiter=limit=0.95[a]"
 Save-Text 'join.txt' $fj | Out-Null
