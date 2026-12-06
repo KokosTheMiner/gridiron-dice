@@ -148,7 +148,11 @@ input{font:inherit;padding:.5em .7em;border-radius:9px;border:1px solid #c9b47a;
 #rules table{border-collapse:collapse;width:100%;font-size:13px}
 #rules td{border-bottom:1px solid #ffffff18;padding:3px 4px;vertical-align:top}
 #rules td:last-child{text-align:right;white-space:nowrap;color:#ffe08a}
-#lastTrick .panel{text-align:center;max-width:360px}
+#lastTrick .panel{text-align:center;max-width:360px;max-height:92vh;overflow-y:auto}
+#lastTrick .mtRow{display:flex;align-items:center;justify-content:center;gap:3px;margin:4px 0}
+#lastTrick .mtN{width:22px;font-size:13px;opacity:.75;text-align:right;margin-right:4px}
+#lastTrick .mtRow div{width:44px}
+#lastTrick .mtRow svg{width:44px;height:66px;display:block}
 #lastTrick .rv{display:flex;justify-content:center;gap:4px;margin:10px 0}
 #lastTrick .rv div{width:60px;text-align:center;font-size:11px}
 #lastTrick .rv svg{width:60px;height:90px}
@@ -223,7 +227,7 @@ input{font:inherit;padding:.5em .7em;border-radius:9px;border:1px solid #c9b47a;
   <div class="gi" id="gameInfo"></div>
   <div class="sc" title="Gegner"><span class="lbl">Sie</span><b id="scB">0</b><span class="bum" id="bmB"></span></div>
   <button class="ib sec" id="btnChat" title="Chat" style="display:none;position:relative">💬<span id="chBadge"></span></button>
-  <button class="ib sec" id="btnLast" title="Letzter Stich">⟲</button>
+  <button class="ib sec" id="btnLast" title="Letzter Stich &amp; deine Stiche">⟲</button>
   <button class="ib sec" id="btnFull" title="Vollbild">⛶</button>
   <button class="ib sec" id="btnMenu" title="Menü">☰</button>
  </header>
@@ -275,6 +279,8 @@ input{font:inherit;padding:.5em .7em;border-radius:9px;border:1px solid #c9b47a;
  <div class="tog">Französisches Blatt<input type="checkbox" id="tgDesign"></div>
  <div class="tog">Originalkarten (alte Scans)<input type="checkbox" id="tgPhoto"></div>
  <div class="tog">Sound<input type="checkbox" id="tgSound"></div>
+ <div class="tog">Klänge<select id="selSnd"><option value="1">Echte Karten</option><option value="0">Klassisch</option></select></div>
+ <div class="tog">Ansagen sprechen<select id="selVoice"><option value="lustig">Lustig (hoch)</option><option value="normal">Normal</option><option value="aus">Aus</option></select></div>
  <div class="tog">KI-Stärke<select id="selLvl"><option value="leicht">Schwach</option><option value="mittel">Mittel</option><option value="schwer">Stark</option></select></div>
  <input type="checkbox" id="tgHerz" hidden>
  <div class="tog" id="rowSpritz">Spritzen erlaubt<input type="checkbox" id="tgSpritz"></div>
@@ -286,7 +292,7 @@ input{font:inherit;padding:.5em .7em;border-radius:9px;border:1px solid #c9b47a;
  <button id="btnMenuClose">Zurück zum Spiel</button>
 </div></div>
 
-<div id="lastTrick"><div class="panel"><h3 style="margin:0;color:#ffe08a">Letzter Stich</h3><div class="rv" id="ltCards"></div><div id="ltInfo" class="small"></div><button id="btnLtClose" style="margin-top:8px">OK</button></div></div>
+<div id="lastTrick"><div class="panel"><h3 style="margin:0;color:#ffe08a">Letzter Stich</h3><div class="rv" id="ltCards"></div><div id="ltInfo" class="small"></div><div id="ltMine"></div><button id="btnLtClose" style="margin-top:8px">OK</button></div></div>
 
 <div id="rules"><div class="panel">
  <h2>Spielregeln Bauernschnapsen</h2>
@@ -361,7 +367,7 @@ const GAME={},GIDX={};GAMES.forEach((g,i)=>{GAME[g.id]=g;GIDX[g.id]=i;});
 
 // ================= Einstellungen =================
 const DEF_GAMES=["bauernschnapser","gang","schnapser","bettler","kontraschnapser"];
-const SET=Object.assign({level:'mittel',design:"fr",games:DEF_GAMES.slice(),sound:true,herz:true,spritz:true,eyes:true,name:''},JSON.parse(localStorage.getItem('bs-set')||'{}'));
+const SET=Object.assign({level:'mittel',design:"fr",games:DEF_GAMES.slice(),sound:true,realSnd:true,voice:'lustig',herz:true,spritz:true,eyes:true,name:''},JSON.parse(localStorage.getItem('bs-set')||'{}'));
 if(SET.v!==2){SET.v=2;SET.design="fr";SET.games=DEF_GAMES.slice();localStorage.setItem("bs-set",JSON.stringify(SET));}
 if(SET.photo===undefined){SET.photo=true;localStorage.setItem("bs-set",JSON.stringify(SET));}
 function saveSet(){localStorage.setItem('bs-set',JSON.stringify(SET));}
@@ -506,7 +512,7 @@ const cardName=(c,d=SET.design)=>DESIGNS[d].suits[sOf(c)]+'-'+DESIGNS[d].rn[rOf(
 // ================= Sound =================
 let AC=null,NOISE=null;
 function ac(){
- if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)();const n=AC.sampleRate;NOISE=AC.createBuffer(1,n,AC.sampleRate);const d=NOISE.getChannelData(0);for(let i=0;i<n;i++)d[i]=Math.random()*2-1;}catch(e){return null;}}
+ if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)();setTimeout(()=>smpPreload(),0);const n=AC.sampleRate;NOISE=AC.createBuffer(1,n,AC.sampleRate);const d=NOISE.getChannelData(0);for(let i=0;i<n;i++)d[i]=Math.random()*2-1;}catch(e){return null;}}
  if(AC.state==='suspended')AC.resume();
  return AC;
 }
@@ -532,6 +538,31 @@ const SND={
  lose(){if(!this.ok())return;const t=AC.currentTime;[440,370,311].forEach((f,i)=>tn(t+i*.18,f,.5,.16,'triangle'));},
  tick(){if(!this.ok())return;tn(AC.currentTime,1200,.05,.12,'square');}
 };
+// ---------- Aufgenommene Klänge (echte Karten, Applaus, Ansagen) ----------
+const SMP={},SMPL={};
+function smpLoad(p){
+ if(SMP[p]||SMPL[p]||!AC)return;SMPL[p]=1;
+ fetch('sounds/'+p+'.mp3').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer();}).then(b=>new Promise((ok,no)=>AC.decodeAudioData(b,ok,no))).then(buf=>{SMP[p]=buf;}).catch(()=>{SMP[p]=null;});
+}
+// spielt einen Clip; false, wenn (noch) nicht geladen
+function smpPlay(p,d=0,vol=1){
+ if(!SET.sound||!ac())return false;const b=SMP[p];if(!b){smpLoad(p);return false;}
+ const s=AC.createBufferSource();s.buffer=b;const g=AC.createGain();g.gain.value=vol;s.connect(g).connect(AC.destination);s.start(AC.currentTime+d);return true;
+}
+const FX=['shuffle1','shuffle2','deal1','deal2','card1','collect','applaus','buh'];
+const VOICE=['fr_herz','fr_karo','fr_kreuz','fr_pik','de_herz','de_schell','de_eichel','de_laub','aufdecken','neugeben','weiter','bettler','schnapser','plauderer','gang','zehnergang','bauernschnapser','kontraschnapser','farbenring','kontrabauer','herren','zwanzger','vierzger','spritz','retour','re','nein'];
+function smpPreload(){if(!SET.sound||!ac())return;FX.forEach(f=>smpLoad('fx/'+f));const vd=voiceDir();if(vd)VOICE.forEach(f=>smpLoad(vd+'/'+f));}
+const voiceDir=()=>SET.voice==='aus'?null:SET.voice==='normal'?'m':'v';
+// Ansage sprechen (leicht verzögert, damit sie nicht mit dem Klopfen/Klatschen zusammenfällt)
+function speak(id,d=.12){const vd=voiceDir();if(!vd||!id)return;smpPlay(vd+'/'+id,d,1);}
+const SUITKEY={fr:['herz','karo','kreuz','pik'],de:['herz','schell','eichel','laub']};
+{ // echte Karten-Klänge statt der erzeugten, sobald geladen
+ const syn={card:SND.card,deal:SND.deal,shuffle:SND.shuffle,collect:SND.collect};
+ SND.card=function(d=0){if(SET.realSnd&&smpPlay(Math.random()<.5?'fx/card1':'fx/deal2',d,.9))return;syn.card.call(SND,d);};
+ SND.deal=function(d=0){if(SET.realSnd&&smpPlay(Math.random()<.5?'fx/deal1':'fx/deal2',d,.7))return;syn.deal.call(SND,d);};
+ SND.shuffle=function(){if(SET.realSnd&&smpPlay(Math.random()<.6?'fx/shuffle1':'fx/shuffle2',0,.9))return;syn.shuffle.call(SND);};
+ SND.collect=function(){if(SET.realSnd&&smpPlay('fx/collect',0,.8))return;syn.collect.call(SND);};
+}
 
 // ================= Zustand =================
 let S=null;          // Host-Spielzustand
@@ -557,7 +588,7 @@ function startHand(){
  S.hands=[[],[],[],[]];
  for(let i=0;i<4;i++){const p=(S.rufer+i)%4;S.hands[p].push(deck.shift(),deck.shift(),deck.shift());}
  S.stock=deck;
- Object.assign(S,{phase:'trump',trump:null,trumpShown:null,game:null,bid:null,ann:null,declTeam:null,sitOut:null,trick:[],lastTrick:null,played:[],tricks:[0,0,0,0],won:[[],[],[],[]],melds:[],mult:1,sp:null,result:null,reveal:null,passes:0,voids:[0,1,2,3].map(()=>[false,false,false,false])});
+ Object.assign(S,{phase:'trump',trump:null,trumpShown:null,game:null,bid:null,ann:null,declTeam:null,sitOut:null,trick:[],lastTrick:null,played:[],tricks:[0,0,0,0],won:[[],[],[],[]],wonT:[[],[],[],[]],melds:[],mult:1,sp:null,result:null,reveal:null,passes:0,voids:[0,1,2,3].map(()=>[false,false,false,false])});
  S.turn=S.rufer;
  ev('shuffle');ev('deal',{count:12});
  commit();
@@ -618,7 +649,7 @@ function act(seat,a){
  const g=S.game?GAME[S.game]:null;
  if(S.phase==='trump'){
   if(seat!==S.rufer)return;
-  if(a.type==='redeal'){if(!threeUnter(seat))return;say(seat,'Neu geben!');startHand();return;}
+  if(a.type==='redeal'){if(!threeUnter(seat))return;ev('say',{s:seat,text:'Neu geben!',vo:'neugeben'});startHand();return;}
   if(a.type!=='trump')return;
   let suit=a.suit;
   if(a.blind){const c=S.stock[0];suit=sOf(c);S.trumpShown=c;}
@@ -632,7 +663,7 @@ function act(seat,a){
  if(S.phase==='bid'){
   if(seat!==S.turn)return;
   if(a.type==='pass'){S.passes++;say(seat,'Weiter','pass');}
-  else if(a.type==='bid'){if(!bidOptions(seat).includes(a.gid))return;S.bid={gid:a.gid,seat};S.passes=0;say(seat,GAME[a.gid].name+'!','bid');}
+  else if(a.type==='bid'){if(!bidOptions(seat).includes(a.gid))return;S.bid={gid:a.gid,seat};S.passes=0;ev('bid',{s:seat,text:GAME[a.gid].name+'!',gid:a.gid});}
   else return;
   if((!S.bid&&S.passes>=4)||(S.bid&&S.passes>=3)){finishBidding();return;}
   S.turn=nextSeat(S.turn);commit();return;
@@ -641,9 +672,9 @@ function act(seat,a){
   // alle Berechtigten werden gleichzeitig gefragt; der erste "Ja" zählt
   if(a.type!=='spritz'||!S.sp.pending.includes(seat))return;
   if(a.yes){
-   S.sp.level*=2;say(seat,['','Gespritzt!','Retour!','Re!'][S.sp.stage],'spritz');
+   S.sp.level*=2;ev('spritz',{s:seat,text:['','Gespritzt!','Retour!','Re!'][S.sp.stage],st:S.sp.stage});
    if(S.sp.stage<3){S.sp.stage++;S.sp.pending=S.sp.stage===2?declarers():defenders();}else S.sp.pending=[];
-  } else S.sp.pending=S.sp.pending.filter(p=>p!==seat);
+  } else {S.sp.pending=S.sp.pending.filter(p=>p!==seat);ev('spno',{s:seat});}
   if(!S.sp.pending.length){startPlay();return;}
   commit();return;
  }
@@ -691,7 +722,7 @@ function startPlay(){
 function resolveTrick(){
  const g=GAME[S.game];
  const w=S.trick[trickWinnerIdx(S.trick,curTrump(),!!g.ten)].s;
- S.tricks[w]++;S.won[w].push(...S.trick.map(t=>t.c));
+ S.tricks[w]++;S.won[w].push(...S.trick.map(t=>t.c));if(!S.wonT)S.wonT=[[],[],[],[]];S.wonT[w].push(S.trick.map(t=>({s:t.s,c:t.c})));
  S.lastTrick={cards:S.trick,winner:w};S.trick=[];ev('collect',{s:w});
  const t=teamOf(w),done=S.hands.every((h,i)=>h.length===0||i===S.sitOut);
  if(g.type==='normal'){
@@ -755,7 +786,7 @@ function viewFor(seat){
  v.hand=sortHand(S.hands[seat],S.trump,g&&g.ten);
  v.counts=S.hands.map(h=>h.length);
  if(g)v.game={id:g.id,name:g.name,ann:S.ann,mult:S.mult||1,sp:S.sp?S.sp.level:1,declTeam:S.declTeam};
- v.bid=S.bid;v.sitOut=S.sitOut;v.trick=S.trick;v.lastTrick=S.lastTrick;v.tricks=S.tricks;v.melds=S.melds;
+ v.bid=S.bid;v.sitOut=S.sitOut;v.trick=S.trick;v.lastTrick=S.lastTrick;v.myTricks=(S.wonT&&S.wonT[seat])||[];v.tricks=S.tricks;v.melds=S.melds;
  v.open={};
  if(g&&g.open&&S.ann!==seat&&S.tricks.some(x=>x>0))v.open[S.ann]=sortHand(S.hands[S.ann],null,false);
  if(S.phase==='handEnd'){for(let s=0;s<4;s++)if(s!==seat&&S.hands[s].length)v.open[s]=sortHand(S.hands[s],S.trump,g&&g.ten);}
@@ -777,7 +808,7 @@ function viewFor(seat){
 }
 // Kiebitze sehen den Tisch aus Sicht von Platz 0, aber keine Karten
 function spectView(w){
- const v=viewFor(0);v.spect=true;v.kib=!!(w&&w.k);v.host=false;v.prompt=null;v.eyes=null;v.hand=[];
+ const v=viewFor(0);v.spect=true;v.kib=!!(w&&w.k);v.host=false;v.prompt=null;v.eyes=null;v.hand=[];v.myTricks=[];
  if(S.phase==='handEnd'&&S.hands[0].length){const g=GAME[S.game];v.open[0]=sortHand(S.hands[0],S.trump,g&&g.ten);}
  return v;
 }
@@ -1295,7 +1326,7 @@ function clientJoin(code,watch){
 }
 function norm(v){
  v.watchers=v.watchers||[];v.wq=v.wq||[];v.succ=v.succ||[];v.bmLog=(v.bmLog||[]).map(b=>({...b,tm:b.tm||[[],[]],sc:b.sc||[0,0]}));if(v.phase==='spritz')v.spPend=v.spPend||[]; v.hand=v.hand||[];v.trick=v.trick||[];v.counts=v.counts||[0,0,0,0];v.open=v.open||{};v.melds=v.melds||[];v.ev=v.ev||[];v.tricks=v.tricks||[0,0,0,0];v.seats=v.seats||[];
- if(v.lastTrick)v.lastTrick.cards=v.lastTrick.cards||[];
+ if(v.lastTrick)v.lastTrick.cards=v.lastTrick.cards||[];v.myTricks=(v.myTricks||[]).map(t=>t||[]);
  if(v.prompt&&v.prompt.type==='play'){v.prompt.legal=v.prompt.legal||[];v.prompt.melds=v.prompt.melds||{};}
  if(v.prompt&&v.prompt.type==='bid')v.prompt.opts=v.prompt.opts||[];
  return v;
@@ -1568,16 +1599,18 @@ function processEvents(v){
 function onEvent(e,v){
  switch(e.type){
   case 'shuffle':SND.shuffle();break;
-  case 'deal':for(let i=0;i<e.count;i++)SND.deal(.75*(e.count===12)+i*.055);break;
+  case 'deal':if(SET.realSnd&&SMP['fx/deal1']){const n=Math.min(6,Math.ceil(e.count/2));for(let i=0;i<n;i++)SND.deal(.75*(e.count===12)+i*.15);}else for(let i=0;i<e.count;i++)SND.deal(.75*(e.count===12)+i*.055);break;
   case 'card':SND.card();break;
   case 'collect':setTimeout(()=>SND.collect(),60);break;
-  case 'trump':SND.knock();bubble(e.s,(e.blind?'Aufgedeckt: ':'Trumpf: ')+suitIcon(e.suit)+' '+suitName(e.suit),true);break;
-  case 'pass':SND.knock();bubble(e.s,'Weiter');break;
-  case 'bid':SND.slap();bubble(e.s,esc(e.text));break;
-  case 'spritz':SND.slap();bubble(e.s,esc(e.text));break;
-  case 'meld':SND.meld();bubble(e.s,esc(e.text));if(e.suit!=null)showMeld(e,v);break;
-  case 'say':bubble(e.s,esc(e.text));break;
-  case 'end':setTimeout(()=>(e.win===teamOf(v.me)?SND.win():SND.lose()),700);break;
+  case 'trump':SND.knock();speak(e.blind?'aufdecken':(SET.design==='de'?'de_':'fr_')+SUITKEY[SET.design==='de'?'de':'fr'][e.suit]);bubble(e.s,(e.blind?'Aufgedeckt: ':'Trumpf: ')+suitIcon(e.suit)+' '+suitName(e.suit),true);break;
+  case 'pass':SND.knock();speak('weiter');bubble(e.s,'Weiter');break;
+  case 'bid':SND.slap();speak(e.gid);bubble(e.s,esc(e.text));break;
+  case 'spritz':SND.slap();speak(['','spritz','retour','re'][e.st||1]);bubble(e.s,esc(e.text));break;
+  case 'spno':speak('nein',0);bubble(e.s,'Na, passt.');break;
+  case 'meld':SND.meld();speak(e.pts===40?'vierzger':'zwanzger');bubble(e.s,esc(e.text));if(e.suit!=null)showMeld(e,v);break;
+  case 'say':if(e.vo)speak(e.vo,0);bubble(e.s,esc(e.text));break;
+  case 'end':{const won=v.spect||e.win===teamOf(v.me),bm=v.result&&v.result.bm;
+   setTimeout(()=>{if(bm&&smpPlay(won?'fx/applaus':'fx/buh',0,1))return;won?SND.win():SND.lose();},bm?1000:700);break;}
  }
 }
 function bubble(s,html){
@@ -1646,7 +1679,7 @@ function initStart(){
  $('#btnRules1').onclick=openRules;$('#btnRules2').onclick=openRules;$('#btnRulesClose').onclick=()=>$('#rules').classList.remove('show');
  // Menü
  $('#btnMenu').onclick=()=>{
-  $('#selLvl').value=(S&&S.level)||SET.level;$('#selLvl').disabled=online&&!isHost;  $('#tgDesign').checked=SET.design==='fr';$('#tgPhoto').checked=!!SET.photo;$('#tgSound').checked=SET.sound;$('#tgHerz').checked=S?S.herz:SET.herz;$('#tgSpritz').checked=S?S.spritzOn:SET.spritz;$('#tgEyes').checked=SET.eyes;
+  $('#selLvl').value=(S&&S.level)||SET.level;$('#selLvl').disabled=online&&!isHost;  $('#tgDesign').checked=SET.design==='fr';$('#tgPhoto').checked=!!SET.photo;$('#tgSound').checked=SET.sound;$('#selSnd').value=SET.realSnd?'1':'0';$('#selVoice').value=SET.voice||'lustig';$('#tgHerz').checked=S?S.herz:SET.herz;$('#tgSpritz').checked=S?S.spritzOn:SET.spritz;$('#tgEyes').checked=SET.eyes;
   const host=isHost;$('#tgHerz').disabled=!host;$('#tgSpritz').disabled=!host;
   let ms='';
   if(isHost&&online&&S){ms='<div style="margin-top:8px;font-size:13px;opacity:.8">Plätze</div>'+S.seats.map((x,i)=>`<div class="tog">${esc(x.name)} ${x.type==='ai'?'🤖':''}${x.off?' (offline)':''}${x.type==='human'&&x.id!==myId?`<button class="red kick" data-k="${i}" style="width:auto;margin:0;padding:3px 8px;font-size:12px">KI übernimmt</button>`:''}</div>`).join('');}
@@ -1658,7 +1691,9 @@ function initStart(){
 $('#tgDesign').onchange=e=>{SET.design=e.target.checked?'fr':'de';saveSet();preloadPhotos();if(V)render(V);};
  $('#tgPhoto').onchange=e=>{SET.photo=e.target.checked;saveSet();preloadPhotos();if(V)render(V);};
 $('#selLvl').onchange=e=>setLevel(e.target.value);
- $('#tgSound').onchange=e=>{SET.sound=e.target.checked;saveSet();};
+ $('#tgSound').onchange=e=>{SET.sound=e.target.checked;saveSet();if(SET.sound)smpPreload();};
+ $('#selSnd').onchange=e=>{SET.realSnd=e.target.value==='1';saveSet();smpPreload();SND.shuffle();};
+ $('#selVoice').onchange=e=>{SET.voice=e.target.value;saveSet();smpPreload();setTimeout(()=>speak('bauernschnapser',0),400);};
  $('#tgHerz').onchange=e=>{SET.herz=e.target.checked;saveSet();if(isHost&&S){S.herz=SET.herz;commit();}};
  $('#tgSpritz').onchange=e=>{SET.spritz=e.target.checked;saveSet();if(isHost&&S){S.spritzOn=SET.spritz;}};
  $('#tgEyes').onchange=e=>{SET.eyes=e.target.checked;saveSet();if(V)render(V);};
@@ -1667,6 +1702,10 @@ $('#selLvl').onchange=e=>setLevel(e.target.value);
   if(!V||!V.lastTrick){toast('Noch kein Stich gespielt.');return;}
   $('#ltCards').innerHTML=V.lastTrick.cards.map(t=>`<div>${cardSVG(t.c,SET.design)}<br>${t.s===V.me&&!V.spect?'Du':esc(V.seats[t.s].name)}</div>`).join('');
   $('#ltInfo').textContent='Stich für '+(V.lastTrick.winner===V.me?'dich':V.seats[V.lastTrick.winner].name);
+  // alle eigenen Stiche dieses Spiels
+  const mt=V.spect?null:(V.myTricks||[]);
+  $('#ltMine').innerHTML=!mt?'':`<h3 style="margin:12px 0 4px;color:#ffe08a">Deine Stiche (${mt.length})</h3>`+
+   (mt.length?mt.map((t,i)=>`<div class="mtRow"><span class="mtN">${i+1}.</span>${t.map(x=>`<div>${cardSVG(x.c,SET.design)}</div>`).join('')}</div>`).join(''):'<div class="small">Du hast noch keinen Stich gemacht.</div>');
   $('#lastTrick').classList.add('show');
  };
  $('#btnLtClose').onclick=()=>$('#lastTrick').classList.remove('show');

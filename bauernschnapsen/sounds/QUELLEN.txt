@@ -1,0 +1,9 @@
+Geräusche (alle frei verwendbar):
+- fx/shuffle1: "Shuffling cards (riffle) 03" – VKProduktion, freesound.org/s/217503 – CC0
+- fx/shuffle2, fx/collect: "cards shuffling" – deraj, freesound.org/s/202544 – CC0
+- fx/deal1: "Playing Card Deal Variation 1" – el_boss, freesound.org/s/571577 – CC0
+- fx/deal2: "Card Deal" – RealSquink, freesound.org/s/787405 – CC0
+- fx/card1: "flipCard" – Splashdust, freesound.org/s/84322 – CC0
+- fx/applaus: "277021 sandermotions applause-2" – Sandermotions, Wikimedia Commons – CC0
+- fx/buh: "Soundgoats - Audience Booing" – Wikimedia Commons – gemeinfrei
+Ansagen: m/ = eigene Aufnahme, v/ = dieselbe, 6 Halbtöne höher ("lustig").
