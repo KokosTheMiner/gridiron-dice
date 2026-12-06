@@ -367,9 +367,9 @@ const GAME={},GIDX={};GAMES.forEach((g,i)=>{GAME[g.id]=g;GIDX[g.id]=i;});
 
 // ================= Einstellungen =================
 const DEF_GAMES=["bauernschnapser","gang","schnapser","bettler","kontraschnapser"];
-const SET=Object.assign({level:'mittel',design:"fr",games:DEF_GAMES.slice(),sound:false,realSnd:true,voice:'lustig',herz:true,spritz:true,eyes:true,name:''},JSON.parse(localStorage.getItem('bs-set')||'{}'));
-// Ton ist ab jetzt standardmäßig aus – einmalig auch für alle, die ihn schon gespeichert hatten
-if(!SET.sndOff1){SET.sound=false;SET.sndOff1=1;try{localStorage.setItem('bs-set',JSON.stringify(SET));}catch(e){}}
+const SET=Object.assign({level:'mittel',design:"fr",games:DEF_GAMES.slice(),sound:true,realSnd:true,voice:'aus',herz:true,spritz:true,eyes:true,name:''},JSON.parse(localStorage.getItem('bs-set')||'{}'));
+// Ton standardmäßig an, Ansage standardmäßig aus – einmalig auch für alle, die schon gespeichert hatten
+if(!SET.sndOn2){SET.sound=true;SET.voice='aus';SET.sndOn2=1;delete SET.sndOff1;try{localStorage.setItem('bs-set',JSON.stringify(SET));}catch(e){}}
 if(SET.v!==2){SET.v=2;SET.design="fr";SET.games=DEF_GAMES.slice();localStorage.setItem("bs-set",JSON.stringify(SET));}
 if(SET.photo===undefined){SET.photo=true;localStorage.setItem("bs-set",JSON.stringify(SET));}
 function saveSet(){localStorage.setItem('bs-set',JSON.stringify(SET));}
