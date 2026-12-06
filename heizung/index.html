@@ -120,6 +120,19 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1.2px; color: v
 .eta-vals span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
 .eta-vals em { font-style: normal; font-size: 12px; color: var(--muted); }
 .eta-vals .eta-dim b { color: var(--muted); }
+.kx-wrap { position: relative; margin-top: 8px; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.kx-wrap svg { display: block; width: 100%; cursor: grab; }
+.kx-wrap.drag svg { cursor: grabbing; }
+.kx-tip { position: absolute; top: 4px; pointer-events: none; background: rgba(28,22,18,.94); border: 1px solid var(--line); border-radius: 10px; padding: 6px 9px; font-size: 12px; line-height: 1.45; display: none; white-space: nowrap; z-index: 2; }
+.kx-tip b { display: block; margin-bottom: 2px; }
+.kx-tip i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
+.kx-grp { margin-top: 12px; }
+.kx-grp h4 { margin: 0 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; font-weight: 600; }
+.kx-grp div { display: flex; flex-wrap: wrap; gap: 6px; }
+.kx-grp button { background: var(--card2); border: 1px solid var(--line); border-radius: 999px; padding: 6px 11px; font-size: 13px; color: var(--muted); }
+.kx-grp button i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; opacity: .35; }
+.kx-grp button.on { color: var(--text); border-color: #6b5646; }
+.kx-grp button.on i { opacity: 1; }
 .eta-err { background: rgba(228,87,61,.15); border: 1px solid var(--ofen); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; font-size: 14px; }
 .eta-info { background: rgba(127,127,127,.1); border-radius: 10px; padding: 7px 10px; margin-bottom: 10px; font-size: 14px; }
 .eta-old { color: var(--ofen); font-size: 13px; }
@@ -317,7 +330,7 @@ body.printing .rp-pb { break-before: page; page-break-before: always; }
     <button class="iconbtn" id="btnSettings" title="Einstellungen">⚙</button>
   </div>
   <nav class="tabs" id="tabs">
-    <button data-t="heute">Heute</button><button data-t="nachtrag">Nachtragen</button><button data-t="lager">Lager</button><button data-t="vergleich">Vergleich</button>
+    <button data-t="heute">Heute</button><button data-t="nachtrag">Nachtragen</button><button data-t="lager">Lager</button><button data-t="vergleich">Vergleich</button><button data-t="kessel" id="tabBtnKessel" hidden>Kessel</button>
   </nav>
 </header>
 
@@ -508,6 +521,19 @@ body.printing .rp-pb { break-before: page; page-break-before: always; }
       <div class="card">
         <h3>Jahre im Überblick <span class="sub">HGT = Heizgradtage (20/12)</span></h3>
         <div class="tablewrap" id="cmpTable"></div>
+      </div>
+    </section>
+  </div>
+  <!-- ================= KESSEL (Statistik vom ETA) ================= -->
+  <div class="tab" id="tabKessel">
+    <section style="grid-column:1/-1">
+      <div class="card">
+        <h3>📈 Kesselstatistik <span class="sub" id="kxInfo"></span></h3>
+        <div class="seg small" id="kxSpan"></div>
+        <div class="nav"><button id="kxPrev" title="zurück">◀</button><div class="lbl" id="kxLbl"></div><button id="kxNext" title="weiter">▶</button><button id="kxNow" title="bis jetzt" style="font-size:14px;padding:0 10px">Jetzt</button></div>
+        <div class="kx-wrap" id="kxWrap"><svg id="kxSvg"></svg><div class="kx-tip" id="kxTip"></div></div>
+        <div class="hint" style="margin-top:6px">Ziehen = verschieben · Mausrad oder zwei Finger = zoomen · Antippen = Werte zum Zeitpunkt</div>
+        <div id="kxSel"></div>
       </div>
     </section>
   </div>
@@ -1080,6 +1106,7 @@ function render() {
   if (S.tab === "heute") renderHeute();
   else if (S.tab === "nachtrag") renderNachtrag();
   else if (S.tab === "lager") renderLager();
+  else if (S.tab === "kessel") renderKessel();
   else renderVergleich();
 }
 
@@ -2455,8 +2482,232 @@ async function loadEta() {
   } catch { if (S.eta) S.eta.netErr = true; else S.eta = { netErr: true }; }
   if (S.tab === "heute") renderEta();
   else if (S.tab === "vergleich") renderEtaZaehler();
+  else if (S.tab === "kessel" && S.kx && S.kx.end == null && Date.now() - (S.kx.geladen || 0) > 110000) kxFetch(true);
   render0Temp();
 }
+
+/* ---- Reiter "Kessel": große Statistik aus dem Archiv am Heimserver ---- */
+const KX_SERIEN = [   // k = Spalte im Archiv, p = Streifen (a = °C/%, w = kW, b = bar, u = Pumpen %, l = Ein/Aus-Balken)
+  { g: "Kessel", k: "kessel", n: "Kesseltemperatur", c: "#e08a3c", p: "a", u: "°C" },
+  { g: "Kessel", k: "soll", n: "Kessel-Soll", c: "#e08a3c", p: "a", u: "°C", dash: 1 },
+  { g: "Kessel", k: "ruecklauf", n: "Rücklauf", c: "#f2c14e", p: "a", u: "°C" },
+  { g: "Kessel", k: "abgas", n: "Abgas", c: "#e4573d", p: "a", u: "°C" },
+  { g: "Kessel", k: "o2", n: "Restsauerstoff", c: "#9fa8b3", p: "a", u: "%" },
+  { g: "Kessel", k: "leist", n: "Leistung", c: "#c678dd", p: "w", u: "kW" },
+  { g: "Kessel", k: "druck", n: "Anlagendruck", c: "#abb2bf", p: "b", u: "bar", d: 2 },
+  { g: "Puffer & Wasser", k: "puf", n: "Puffer Ladezustand", c: "#5fa8d3", p: "a", u: "%", area: 1 },
+  { g: "Puffer & Wasser", k: "p1", n: "Puffer oben", c: "#e06c75", p: "a", u: "°C" },
+  { g: "Puffer & Wasser", k: "p2", n: "Puffer 2", c: "#d19a66", p: "a", u: "°C" },
+  { g: "Puffer & Wasser", k: "p3", n: "Puffer 3", c: "#98c379", p: "a", u: "°C" },
+  { g: "Puffer & Wasser", k: "p4", n: "Puffer unten", c: "#56b6c2", p: "a", u: "°C" },
+  { g: "Puffer & Wasser", k: "ww", n: "Warmwasser", c: "#ff79c6", p: "a", u: "°C" },
+  { g: "Puffer & Wasser", k: "aussen", n: "Außentemperatur", c: "#9ad1ff", p: "a", u: "°C", d: 1 },
+  { g: "Pumpen", k: "kpumpe", n: "Kesselpumpe", c: "#98c379", p: "u", u: "%" },
+  { g: "Pumpen", k: "fwmPumpe", n: "Warmwasser-Pumpe", c: "#56b6c2", p: "u", u: "%" },
+  { g: "Pumpen", k: "beimisch", n: "Beimischpumpe", c: "#e5c07b", p: "u", u: "%" },
+  { g: "Pumpen", k: "hkpAlt", n: "HK Alt", c: "#61afef", p: "l" },
+  { g: "Pumpen", k: "hkpFbh", n: "Fußbodenheizung", c: "#4fa3a5", p: "l" },
+  { g: "Pumpen", k: "hkpNeu", n: "HK Neu", c: "#8f9cf5", p: "l" },
+  { g: "Zustand", k: "holz", n: "Holz heizt", c: "#e4573d", p: "l" },
+  { g: "Zustand", k: "pel", n: "Pellets an", c: "#7cbf6b", p: "l" },
+  { g: "Zustand", k: "holzEin", n: "Holzkessel Ein", c: "#d9b44a", p: "l" },
+  { g: "Zustand", k: "tuer", n: "Tür offen", c: "#c9a27a", p: "l" }
+];
+const KX_SPANS = [["6 h", 6 * 3600e3], ["24 h", 864e5], ["3 Tage", 3 * 864e5], ["Woche", 7 * 864e5], ["Monat", 30 * 864e5], ["Jahr", 365 * 864e5]];
+function kx() {
+  return S.kx || (S.kx = { span: +lsGet("hb-kxspan", 864e5) || 864e5, end: null, sel: lsGet("hb-kxsel", ["kessel", "puf", "aussen", "leist", "kpumpe", "holz", "pel", "holzEin"]), cache: null, tip: null });
+}
+const kxEnd = () => kx().end ?? Date.now();
+let kxTimer = null;
+function kxNeed() {   // passt der geladene Ausschnitt noch (Bereich + Auflösung)?
+  const K = kx(), c = K.cache, t1 = kxEnd(), t0 = t1 - K.span;
+  if (!c) return true;
+  if (t0 < c.von - 1 || t1 > c.bis + 1 && (K.end != null || t1 - c.bis > 150000)) return true;
+  const sp = (c.bis - c.von) / 3; return sp > K.span * 1.6 || sp < K.span / 1.6;
+}
+async function kxFetch(force) {
+  const K = kx(); if (!ETA_URL) return;
+  if (!force && !kxNeed()) return;
+  const t1 = kxEnd(), von = Math.round(t1 - 2 * K.span), bis = K.end == null ? Date.now() : Math.min(Date.now(), Math.round(t1 + K.span));
+  const id = (K.req = (K.req || 0) + 1);
+  try {
+    const r = await fetch(`${ETA_URL}/verlauf?von=${von}&bis=${bis}&max=2400`, { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json(); if (id !== K.req) return;
+    const ix = Object.fromEntries(d.spalten.map((s, i) => [s, i]));
+    K.cache = { von, bis, rows: d.rows, ix, erst: d.erst }; K.err = false; K.geladen = Date.now();
+  } catch { if (id === K.req) K.err = true; }
+  if (S.tab === "kessel") kxDraw();
+}
+function kxSoon() { clearTimeout(kxTimer); kxTimer = setTimeout(() => kxFetch(), 250); }
+
+function renderKessel() {
+  const K = kx();
+  if (!ETA_URL) { $("kxWrap").innerHTML = `<div class="hint">Die Kesselstatistik gibt es nur über den Heimserver.</div>`; return; }
+  $("kxSpan").innerHTML = KX_SPANS.map(([l, ms]) => `<button data-kxspan="${ms}" class="${Math.abs(K.span - ms) < 1000 ? "on" : ""}">${l}</button>`).join("");
+  const grp = [...new Set(KX_SERIEN.map(s => s.g))];
+  $("kxSel").innerHTML = grp.map(g => `<div class="kx-grp"><h4>${g}</h4><div>${KX_SERIEN.filter(s => s.g === g).map(s =>
+    `<button data-kxs="${s.k}" class="${K.sel.includes(s.k) ? "on" : ""}"><i style="background:${s.c}"></i>${s.n}</button>`).join("")}</div></div>`).join("");
+  kxDraw();
+  if (!K.cache) kxFetch(true); else kxSoon();
+}
+
+// Zeitraster: Stunden → Tage → Wochen → Monate, je nachdem wie weit gezoomt ist
+function kxRaster(t0, t1, pw) {
+  const span = t1 - t0, H = 3600e3, stufen = [[1, "h"], [2, "h"], [3, "h"], [6, "h"], [12, "h"], [1, "d"], [2, "d"], [7, "w"], [1, "m"], [3, "m"]];
+  const ungefaehr = ([n, u]) => n * (u === "h" ? H : u === "d" ? 864e5 : u === "w" ? 864e5 : 30 * 864e5);
+  const st = stufen.find(s => pw * ungefaehr(s) / span >= 34) || stufen.at(-1), [n, u] = st;
+  const d = new Date(t0);
+  if (u === "h") { d.setMinutes(0, 0, 0); while (d.getHours() % n) d.setHours(d.getHours() + 1); }
+  else { d.setHours(0, 0, 0, 0); if (u === "w") while (d.getDay() !== 1) d.setDate(d.getDate() - 1); if (u === "m") { d.setDate(1); while (d.getMonth() % n) d.setMonth(d.getMonth() - 1); } }
+  const out = [];
+  for (let i = 0; i < 500 && +d <= t1; i++) {
+    if (+d >= t0) {
+      const major = u === "h" ? d.getHours() === 0 : u === "m" ? d.getMonth() === 0 : u === "w" ? d.getDate() <= 7 : d.getDate() === 1;
+      const lbl = u === "h" ? (d.getHours() === 0 ? d.toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" }) : `${String(d.getHours()).padStart(2, "0")}:00`)
+        : u === "m" ? d.toLocaleDateString("de-DE", { month: "short", year: "2-digit" })
+        : u === "w" ? d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" })
+        : d.toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" });
+      out.push({ t: +d, major, lbl });
+    }
+    if (u === "h") d.setHours(d.getHours() + n); else if (u === "m") d.setMonth(d.getMonth() + n); else d.setDate(d.getDate() + n);
+  }
+  return out;
+}
+
+function kxDraw() {
+  const K = kx(), svg = $("kxSvg"); if (!svg) return;
+  const W = Math.max(320, $("kxWrap").clientWidth || 800), t1 = kxEnd(), t0 = t1 - K.span;
+  const pl = 52, pr = 44, X = t => pl + (W - pl - pr) * (t - t0) / K.span;
+  const c = K.cache, ix = c?.ix || {}, rows = (c?.rows || []).filter(r => r[0] >= t0 - K.span * .02 && r[0] <= t1 + K.span * .02);
+  const sel = KX_SERIEN.filter(s => K.sel.includes(s.k));
+  const lanes = sel.filter(s => s.p === "l");
+  // Streifen untereinander
+  const panels = [];
+  if (sel.some(s => s.p === "a")) panels.push({ p: "a", h: W < 600 ? 200 : 260 });
+  if (sel.some(s => s.p === "w")) panels.push({ p: "w", h: 70 });
+  if (sel.some(s => s.p === "b")) panels.push({ p: "b", h: 60 });
+  if (sel.some(s => s.p === "u")) panels.push({ p: "u", h: 70 });
+  let y = 8; for (const P of panels) { P.y = y; y += P.h + 18; }
+  const laneY = y, laneH = 14; y += lanes.length * (laneH + 3) + (lanes.length ? 4 : 0);
+  const H = y + 18;
+  // Lücken (Server aus, Kessel nicht erreichbar) nicht verbinden
+  const gapMs = Math.max(20 * 60000, c && c.rows.length ? (c.bis - c.von) / Math.min(c.rows.length, 2400) * 3 : 0);
+  const val = (r, k) => { const i = ix[k]; return i == null ? null : r[i]; };
+  let s = "";
+  // Hintergrund: Raster
+  const ras = kxRaster(t0, t1, W - pl - pr);
+  for (const g of ras) s += `<line x1="${X(g.t).toFixed(1)}" x2="${X(g.t).toFixed(1)}" y1="4" y2="${H - 16}" stroke="#fff" stroke-opacity="${g.major ? .22 : .08}" stroke-width="1"/>`;
+  const lblEvery = Math.max(1, Math.ceil(70 / ((W - pl - pr) / Math.max(1, ras.length))));
+  ras.forEach((g, i) => { if (i % lblEvery === 0 || g.major && lblEvery < 3) { const x = X(g.t); if (x > pl + 10 && x < W - pr - 10) s += `<text x="${x.toFixed(1)}" y="${H - 4}" font-size="10" fill="${g.major ? "var(--text)" : "var(--muted)"}" text-anchor="middle">${g.lbl}</text>`; } });
+  const linie = (S2, Y) => {
+    let seg = [], out = "", prevT = null;
+    const flush = () => { if (seg.length > 1) out += S2.area ? `<polygon points="${seg[0].split(",")[0]},${Y.base} ${seg.join(" ")} ${seg.at(-1).split(",")[0]},${Y.base}" fill="${S2.c}" opacity=".25"/>` : `<polyline points="${seg.join(" ")}" fill="none" stroke="${S2.c}" stroke-width="${S2.dash ? 1.2 : 1.7}" ${S2.dash ? 'stroke-dasharray="5 4"' : ""} stroke-linejoin="round"/>`; seg = []; };
+    for (const r of rows) { const v = val(r, S2.k); if (v == null) continue; if (prevT != null && r[0] - prevT > gapMs) flush(); seg.push(`${X(r[0]).toFixed(1)},${Y(v).toFixed(1)}`); prevT = r[0]; }
+    flush(); return out;
+  };
+  for (const P of panels) {
+    const ss = sel.filter(x => x.p === P.p);
+    let lo, hi;
+    if (P.p === "a") { lo = 0; hi = 100; for (const x of ss) for (const r of rows) { const v = val(r, x.k); if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } } lo = Math.floor(lo / 10) * 10; hi = Math.ceil(hi / 10) * 10; }
+    else if (P.p === "w") { lo = 0; hi = 50; for (const r of rows) { const v = val(r, "leist"); if (v != null) hi = Math.max(hi, Math.ceil(v / 10) * 10); } }
+    else if (P.p === "u") { lo = 0; hi = 100; }
+    else { lo = Infinity; hi = -Infinity; for (const r of rows) { const v = val(r, "druck"); if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } } if (!isFinite(lo)) { lo = 1; hi = 2; } lo = Math.floor(lo * 10 - 1) / 10; hi = Math.ceil(hi * 10 + 1) / 10; }
+    const Y = v => P.y + P.h - P.h * (v - lo) / (hi - lo || 1); Y.base = Y(Math.max(lo, 0));
+    P.Y = Y; P.lo = lo; P.hi = hi;
+    const unit = P.p === "w" ? " kW" : P.p === "b" ? " bar" : P.p === "u" ? " %" : "";
+    const ticks = P.p === "a" ? (() => { const st = (hi - lo) > 150 ? 50 : (hi - lo) > 60 ? 25 : 10, t = []; for (let v = Math.ceil(lo / st) * st; v <= hi; v += st) t.push(v); return t; })() : [lo, (lo + hi) / 2, hi];
+    for (const v of ticks) s += `<line x1="${pl}" x2="${W - pr}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" stroke-dasharray="${v === 0 ? "" : "3 4"}"/><text x="${pl - 5}" y="${(Y(v) + 3.5).toFixed(1)}" font-size="10" fill="var(--muted)" text-anchor="end">${num(v, P.p === "b" ? 1 : 0)}</text>`;
+    s += `<text x="${W - pr + 5}" y="${P.y + 10}" font-size="10" fill="var(--muted)">${P.p === "a" ? "°C / %" : unit.trim()}</text>`;
+    for (const x of ss.filter(x => x.area)) s += linie(x, Y);
+    for (const x of ss.filter(x => !x.area)) s += linie(x, Y);
+  }
+  // Ein/Aus-Balken
+  lanes.forEach((L, i) => {
+    const yy = laneY + i * (laneH + 3);
+    s += `<rect x="${pl}" y="${yy}" width="${W - pl - pr}" height="${laneH}" fill="rgba(127,127,127,.07)" rx="3"/><text x="${pl - 5}" y="${yy + 10.5}" font-size="9.5" fill="var(--muted)" text-anchor="end">${L.n.replace("Fußbodenheizung", "FBH").replace("Holzkessel Ein", "Ein").replace("Holz heizt", "Holz").replace("Pellets an", "Pellets").replace("Tür offen", "Tür").replace("HK ", "")}</text>`;
+    let a = null, prevT = null;
+    const zu = t => { if (a != null) s += `<rect x="${X(a).toFixed(1)}" y="${yy}" width="${Math.max(1.5, X(t) - X(a)).toFixed(1)}" height="${laneH}" fill="${L.c}" opacity=".85" rx="2"/>`; a = null; };
+    for (const r of rows) { const v = val(r, L.k); if (prevT != null && r[0] - prevT > gapMs) zu(prevT); if (v && a == null) a = r[0]; if (!v && a != null) zu(r[0]); prevT = r[0]; }
+    if (a != null) zu(prevT);
+  });
+  // Fadenkreuz
+  if (K.tip != null && K.tip >= t0 && K.tip <= t1) s += `<line x1="${X(K.tip).toFixed(1)}" x2="${X(K.tip).toFixed(1)}" y1="4" y2="${H - 16}" stroke="#fff" stroke-opacity=".6"/>`;
+  if (!rows.length) s += `<text x="${W / 2}" y="${Math.min(H / 2, 120)}" text-anchor="middle" font-size="13" fill="var(--muted)">${K.err ? "Heimserver nicht erreichbar" : c ? "Keine Daten in diesem Zeitraum" : "Lade …"}</text>`;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H); svg.innerHTML = s;
+  K.geo = { W, pl, pr, t0, t1, panels };
+  // Beschriftung oben
+  const f = t => new Date(t).toLocaleString("de-DE", K.span > 3 * 864e5 ? { day: "2-digit", month: "2-digit", year: "2-digit" } : { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  $("kxLbl").innerHTML = `${f(t0)} – ${K.end == null ? "jetzt" : f(t1)}<small>${c && c.rows.length ? (K.span > 2 * 864e5 ? "zusammengefasst" : "alle 2 Minuten") : ""}</small>`;
+  $("kxNext").disabled = K.end == null; $("kxNow").disabled = K.end == null;
+  $("kxInfo").textContent = c?.erst ? `aufgezeichnet seit ${new Date(c.erst + "T12:00").toLocaleDateString("de-DE")}` : "";
+  kxTipShow();
+}
+function kxTipShow() {
+  const K = kx(), tip = $("kxTip"), c = K.cache;
+  if (K.tip == null || !c || !c.rows.length || !K.geo) { tip.style.display = "none"; return; }
+  let best = null; for (const r of c.rows) if (!best || Math.abs(r[0] - K.tip) < Math.abs(best[0] - K.tip)) best = r;
+  if (!best || Math.abs(best[0] - K.tip) > Math.max(15 * 60000, K.span / 100)) { tip.style.display = "none"; return; }
+  const sel = KX_SERIEN.filter(s => K.sel.includes(s.k));
+  const z = sel.map(s => { const v = best[c.ix[s.k]]; if (v == null) return ""; return `<div><i style="background:${s.c}"></i>${s.n}: <b style="display:inline">${s.p === "l" ? (v ? "ein" : "aus") : num(v, s.d ?? (s.u === "°C" || s.u === "%" || s.u === "kW" ? 0 : 1)) + " " + s.u}</b></div>`; }).join("");
+  tip.innerHTML = `<b>${new Date(best[0]).toLocaleString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</b>${z || "–"}`;
+  tip.style.display = "block";
+  const G = K.geo, wrapW = $("kxWrap").clientWidth, x = (G.pl + (G.W - G.pl - G.pr) * (best[0] - G.t0) / (G.t1 - G.t0)) * wrapW / G.W;
+  const tw = tip.offsetWidth; tip.style.left = Math.max(0, Math.min(wrapW - tw, x > wrapW / 2 ? x - tw - 12 : x + 12)) + "px";
+}
+function kxSetSpan(ms, um) {
+  const K = kx(); ms = Math.max(3600e3, Math.min(400 * 864e5, ms));
+  if (um == null) um = kxEnd() - K.span / 2;   // Mitte festhalten? Nein: rechter Rand bleibt, wenn "jetzt"
+  if (K.end == null) { K.span = ms; }
+  else { const frac = (um - (K.end - K.span)) / K.span; let e = um + (1 - frac) * ms; K.span = ms; K.end = e >= Date.now() ? null : e; }
+  lsSet("hb-kxspan", K.span);
+}
+function kxShift(dt) {
+  const K = kx(), e = kxEnd() + dt;
+  K.end = e >= Date.now() - 30000 ? null : Math.max(e, Date.now() - 400 * 864e5);
+}
+(() => {
+  const wrap = $("kxWrap");
+  $("kxSpan").onclick = ev => { const b = ev.target.closest("[data-kxspan]"); if (!b) return; kx().span = +b.dataset.kxspan; lsSet("hb-kxspan", kx().span); renderKessel(); };
+  $("kxSel").onclick = ev => { const b = ev.target.closest("[data-kxs]"); if (!b) return; const K = kx(), k = b.dataset.kxs; K.sel = K.sel.includes(k) ? K.sel.filter(x => x !== k) : [...K.sel, k]; lsSet("hb-kxsel", K.sel); b.classList.toggle("on"); kxDraw(); };
+  $("kxPrev").onclick = () => { kxShift(-kx().span * .75); kxDraw(); kxSoon(); };
+  $("kxNext").onclick = () => { kxShift(kx().span * .75); kxDraw(); kxSoon(); };
+  $("kxNow").onclick = () => { kx().end = null; kxDraw(); kxFetch(true); };
+  const tAt = clientX => { const G = kx().geo, r = wrap.getBoundingClientRect(), x = (clientX - r.left) * G.W / r.width; return G.t0 + (x - G.pl) / (G.W - G.pl - G.pr) * (G.t1 - G.t0); };
+  const ptr = new Map(); let drag = null, pinch = null;
+  wrap.addEventListener("pointerdown", e => {
+    if (!kx().geo) return;
+    ptr.set(e.pointerId, e.clientX); wrap.setPointerCapture(e.pointerId);
+    if (ptr.size === 1) drag = { x: e.clientX, end: kxEnd(), moved: false };
+    if (ptr.size === 2) { const xs = [...ptr.values()]; pinch = { d: Math.abs(xs[0] - xs[1]) || 1, span: kx().span, um: tAt((xs[0] + xs[1]) / 2) }; drag = null; }
+  });
+  wrap.addEventListener("pointermove", e => {
+    const K = kx(); if (!K.geo) return;
+    if (ptr.has(e.pointerId)) ptr.set(e.pointerId, e.clientX);
+    if (pinch && ptr.size === 2) { const xs = [...ptr.values()], d = Math.abs(xs[0] - xs[1]) || 1; K.end = K.end ?? Date.now(); kxSetSpan(pinch.span * pinch.d / d, pinch.um); kxDraw(); kxSoon(); return; }
+    if (drag) {
+      const dx = e.clientX - drag.x; if (Math.abs(dx) > 4) drag.moved = true;
+      if (drag.moved) { wrap.classList.add("drag"); const r = wrap.getBoundingClientRect(); const dt = -dx / (r.width * (K.geo.W - K.geo.pl - K.geo.pr) / K.geo.W) * K.span; K.end = drag.end; kxShift(dt - (kxEnd() - drag.end)); K.tip = null; kxDraw(); kxSoon(); }
+      return;
+    }
+    if (e.pointerType === "mouse") { K.tip = tAt(e.clientX); kxDraw(); }
+  });
+  const up = e => {
+    const K = kx();
+    if (drag && !drag.moved && K.geo) { K.tip = tAt(e.clientX); kxDraw(); }
+    ptr.delete(e.pointerId); if (ptr.size < 2) pinch = null; if (!ptr.size) drag = null;
+    wrap.classList.remove("drag");
+  };
+  wrap.addEventListener("pointerup", up); wrap.addEventListener("pointercancel", up);
+  wrap.addEventListener("pointerleave", e => { if (e.pointerType === "mouse" && !drag) { kx().tip = null; kxDraw(); } });
+  wrap.addEventListener("wheel", e => {
+    if (!kx().geo) return; e.preventDefault();
+    const K = kx(), um = tAt(e.clientX); K.end = K.end ?? Date.now();
+    kxSetSpan(K.span * (e.deltaY > 0 ? 1.25 : 0.8), um); renderKessel();
+  }, { passive: false });
+  let rz = null; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (S.tab === "kessel") kxDraw(); }, 150); });
+  if (ETA_URL) $("tabBtnKessel").hidden = false;
+})();
 function render0Temp() {
   const t = nowTemp();
   $("wx").textContent = t != null ? `🌡 ${num(t, 1)} °C` : "🌡 –";
@@ -2535,8 +2786,10 @@ function renderEta() {
   }
   if (!L || !L.t) { box.innerHTML = h + `<div class="card"><h3>🔥 Kessel jetzt</h3><div class="hint">${S.eta.netErr ? "Heimserver nicht erreichbar." : "Noch keine Daten vom Kessel."}</div></div>`; return; }
   const alt = Date.now() - L.t, old = !L.ok || alt > 10 * 60000 || S.eta.netErr;
-  const heizt = etaHeizt(v.holzZ), pel = v.pelEin === "Ein", bereit = !heizt && /bereit/i.test(v.holzZ || "");
-  const st = heizt ? `Holz: ${esc(v.holzZ)}` : pel ? `Pellets: ${esc(v.pelZ || "Ein")}` : `Holz: ${esc(v.holzZ || "–")}`;
+  // "Bereit" meldet der Kessel auch nach dem Abbrand – scharf (automatische Zündung) nur, wenn die Ein/Aus-Taste auf Ein steht
+  const heizt = etaHeizt(v.holzZ), pel = v.pelEin === "Ein", holzAus = v.holzEin === "Aus",
+    bereit = !heizt && !holzAus && /bereit/i.test(v.holzZ || "");
+  const st = heizt ? `Holz: ${esc(v.holzZ)}` : pel ? `Pellets: ${esc(v.pelZ || "Ein")}` : holzAus && !heizt ? "Holz: aus" : `Holz: ${esc(v.holzZ || "–")}`;
   const vt = (k, lbl, val, sub) => `<div><span>${lbl}</span><b>${val}</b>${sub ? `<em>${sub}</em>` : ""}</div>`;
   const T = d => d == null ? "–" : `${num(d, 0)} °C`;
   h += `<div class="card"><h3>🔥 Kessel jetzt <span class="sub">${old ? `<span class="eta-old">⚠ Stand ${fmtDayTime.format(L.t)}</span>` : `vor ${Math.max(1, Math.round(alt / 60000))} min`}</span></h3>

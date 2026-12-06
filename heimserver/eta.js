@@ -30,8 +30,18 @@ const VARS = {
   pelHb: "/40/10401/0/0/12017", behaelter: "/40/10401/0/0/12011", lager: "/40/10201/0/0/12015", lagerWarn: "/40/10201/0/0/12042",
   puf: "/120/10601/0/0/12528", p1: "/120/10601/0/11327/0", p2: "/120/10601/0/11328/0", p3: "/120/10601/0/11329/0", p4: "/120/10601/0/11330/0",
   pufZ: "/120/10601/0/0/12208", aussen: "/120/10601/0/0/12197", ww: "/79/10531/0/11148/0",
-  hkAlt: "/120/10101/0/0/12090", fbh: "/120/10102/0/0/12090", hkNeu: "/120/10103/0/0/12090"
+  hkAlt: "/120/10101/0/0/12090", fbh: "/120/10102/0/0/12090", hkNeu: "/120/10103/0/0/12090",
+  holzEin: "/48/10391/0/0/12080",   // Ein/Aus-Taste Holzkessel (Ein = Bereitschaft/automatische Zündung aktiv)
+  ruecklauf: "/48/10391/0/11163/0", kpumpe: "/48/10391/0/11123/0",   // Rücklaufmischer °C, Kesselpumpe %
+  fwmPumpe: "/79/10531/0/11280/0", beimisch: "/79/10531/0/11270/0",   // Frischwassermodul: Pufferpumpe %, Beimischpumpe %
+  hkpAlt: "/120/10101/0/11124/0", hkpFbh: "/120/10102/0/11124/0", hkpNeu: "/120/10103/0/11124/0"   // Heizkreispumpen Ein/Aus
 };
+// Dauerhafte Aufzeichnung (Reiter "Kessel"): eine Datei je Tag, eine Zeile (JSON-Array) je Abfrage.
+// Neue Spalten nur hinten anhängen!
+const SPALTEN = ["t", "kessel", "soll", "ruecklauf", "abgas", "o2", "puf", "p1", "p2", "p3", "p4", "aussen", "ww", "leist", "druck",
+  "kpumpe", "fwmPumpe", "beimisch", "hkpAlt", "hkpFbh", "hkpNeu", "holz", "pel", "tuer", "holzEin"];
+const ARCHIV = path.join(DIR, "archiv");
+fs.mkdirSync(ARCHIV, { recursive: true });
 const DEFAULT_CFG = { pufMin: 20, lagerMin: 100, stoerung: true, puffer: true, pellets: true, offline: true };
 
 /* ---------------- Speicher ---------------- */
@@ -107,6 +117,7 @@ function verarbeite(t, v, err, pv) {
   // Verlauf (für das kleine Diagramm)
   G.verlauf.push([t, v.kessel, v.puf, v.aussen, v.abgas, heizt(v.holzZ) ? 1 : 0, pelletAn(v) ? 1 : 0, v.leist]);
   while (G.verlauf.length && G.verlauf[0][0] < t - KEEP_VERLAUF) G.verlauf.shift();
+  archiviere(t, v);
 
   // Tageszähler: erster und letzter Stand des Tages + Außentemperatur
   const d = ymd(t), Z = { hv: v.holzVlh, hb: v.holzHb, hz: v.holzZue, pv: v.pelVlh, pkg: v.pelKg, pb: v.pelHb, lager: v.lager };
@@ -139,6 +150,53 @@ function verarbeite(t, v, err, pv) {
 
   hinweise(t, v, err);
 }
+/* ---------------- Archiv (Tagesdateien) ---------------- */
+const onoff = x => x == null ? null : /^(ein|an|on)\b/i.test(String(x)) ? 1 : /^(aus|off)\b/i.test(String(x)) ? 0 : (typeof x === "number" ? (x > 0 ? 1 : 0) : null);
+function zeile(t, v) {
+  const r = { t, ...v, holz: heizt(v.holzZ) ? 1 : 0, pel: pelletAn(v) ? 1 : 0, tuer: v.tuer == null ? null : v.tuer !== "Geschlossen" ? 1 : 0,
+    holzEin: onoff(v.holzEin), hkpAlt: onoff(v.hkpAlt), hkpFbh: onoff(v.hkpFbh), hkpNeu: onoff(v.hkpNeu) };
+  return SPALTEN.map(k => { const x = r[k]; return typeof x === "number" && isFinite(x) ? x : null; });
+}
+function archiviere(t, v) {
+  try { fs.appendFileSync(path.join(ARCHIV, ymd(t) + ".jsonl"), JSON.stringify(zeile(t, v)) + "\n"); }
+  catch (e) { log("Archiv-Fehler", e.message); }
+}
+// Beim ersten Start mit Archiv: die vorhandenen 48 h aus dem kurzen Verlauf übernehmen
+if (!fs.readdirSync(ARCHIV).some(f => f.endsWith(".jsonl")) && G.verlauf.length) {
+  for (const p of G.verlauf) {
+    const r = { t: p[0], kessel: p[1], puf: p[2], aussen: p[3], abgas: p[4], holz: p[5], pel: p[6], leist: p[7] };
+    fs.appendFileSync(path.join(ARCHIV, ymd(p[0]) + ".jsonl"), JSON.stringify(SPALTEN.map(k => r[k] ?? null)) + "\n");
+  }
+  log("Archiv aus Verlauf angelegt:", G.verlauf.length, "Zeilen");
+}
+const AN_AUS = new Set(["hkpAlt", "hkpFbh", "hkpNeu", "holz", "pel", "tuer", "holzEin"]);
+function archivLesen(von, bis, max) {
+  const rows = [];
+  for (let d = new Date(ymd(von) + "T12:00:00Z"), ende = ymd(bis), n = 0; n < 400; n++, d.setUTCDate(d.getUTCDate() + 1)) {
+    const tag = d.toISOString().slice(0, 10);
+    if (tag > ende) break;
+    let s; try { s = fs.readFileSync(path.join(ARCHIV, tag + ".jsonl"), "utf8"); } catch { continue; }
+    for (const l of s.split("\n")) { if (!l) continue; try { const r = JSON.parse(l); if (r[0] >= von && r[0] <= bis) rows.push(r); } catch {} }
+  }
+  if (rows.length <= max) return rows;
+  // Zusammenfassen: Messwerte gemittelt, Ein/Aus = "war an" (Maximum)
+  const step = (bis - von) / max, out = [];
+  let b = null, cnt = null, cur = -1;
+  const fertig = () => { if (!b) return; out.push(b.map((x, i) => i === 0 ? x : x == null ? null : AN_AUS.has(SPALTEN[i]) ? x : Math.round(x / cnt[i] * 100) / 100)); };
+  for (const r of rows) {
+    const k = Math.floor((r[0] - von) / step);
+    if (k !== cur) { fertig(); cur = k; b = r.map((x, i) => i === 0 ? r[0] : x); cnt = r.map(x => x == null ? 0 : 1); continue; }
+    for (let i = 1; i < r.length; i++) {
+      const x = r[i]; if (x == null) continue;
+      if (b[i] == null) { b[i] = x; cnt[i] = 1; }
+      else if (AN_AUS.has(SPALTEN[i])) b[i] = Math.max(b[i], x);
+      else { b[i] += x; cnt[i]++; }
+    }
+  }
+  fertig();
+  return out;
+}
+
 function vorschlag(t, grund) {
   if (G.vorschl.some(x => Math.abs(x.t - t) < 45 * 60000)) return;   // schon gemeldet
   G.vorschl.push({ id: "f" + t, t, grund });
@@ -226,6 +284,13 @@ async function handle(req, res, url) {
     return send(res, 200, { live: G.live, verlauf: G.verlauf.filter(x => x[0] >= ab), tage: G.tage, vorschl: G.vorschl, runs: G.runs, cfg: G.cfg, seit: G.seit, abos: Object.keys(G.subs).length });
   }
   if (M === "GET" && p[0] === "live") return send(res, 200, G.live);
+  // Archiv für den Reiter "Kessel": ?von=&bis= (ms), höchstens ~1500 Punkte (sonst zusammengefasst)
+  if (M === "GET" && p[0] === "verlauf") {
+    const bis = +url.searchParams.get("bis") || Date.now(), von = Math.max(+url.searchParams.get("von") || bis - 864e5, bis - 400 * 864e5);
+    const max = Math.min(3000, Math.max(100, +url.searchParams.get("max") || 1500));
+    let erst = null; try { const f = fs.readdirSync(ARCHIV).filter(f => f.endsWith(".jsonl")).sort()[0]; if (f) erst = f.slice(0, 10); } catch {}
+    return send(res, 200, { spalten: SPALTEN, von, bis, erst, rows: archivLesen(von, bis, max) });
+  }
   if (M === "GET" && p[0] === "key") return send(res, 200, { key: G.vapid.pub });
   // Vorschlag oder Pellets-Lauf erledigt (übernommen oder abgelehnt) – gilt für alle Geräte
   if (M === "POST" && p[0] === "erledigt") {
