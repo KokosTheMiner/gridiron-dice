@@ -34,18 +34,21 @@ const VARS = {
   holzEin: "/48/10391/0/0/12080",   // Ein/Aus-Taste Holzkessel (Ein = Bereitschaft/automatische Zündung aktiv)
   ruecklauf: "/48/10391/0/11163/0", kpumpe: "/48/10391/0/11123/0",   // Rücklaufmischer °C, Kesselpumpe %
   fwmPumpe: "/79/10531/0/11280/0", beimisch: "/79/10531/0/11270/0",   // Frischwassermodul: Pufferpumpe %, Beimischpumpe %
-  hkpAlt: "/120/10101/0/11124/0", hkpFbh: "/120/10102/0/11124/0", hkpNeu: "/120/10103/0/11124/0"   // Heizkreispumpen Ein/Aus
+  hkpAlt: "/120/10101/0/11124/0", hkpFbh: "/120/10102/0/11124/0", hkpNeu: "/120/10103/0/11124/0",   // Heizkreispumpen Ein/Aus
+  geblU: "/48/10391/0/11120/2111"   // Abgasgebläse Ist-Drehzahl U/min
 };
 // Dauerhafte Aufzeichnung (Reiter "Kessel"): eine Datei je Tag, eine Zeile (JSON-Array) je Abfrage.
 // Neue Spalten nur hinten anhängen!
 const SPALTEN = ["t", "kessel", "soll", "ruecklauf", "abgas", "o2", "puf", "p1", "p2", "p3", "p4", "aussen", "ww", "leist", "druck",
-  "kpumpe", "fwmPumpe", "beimisch", "hkpAlt", "hkpFbh", "hkpNeu", "holz", "pel", "tuer", "holzEin"];
+  "kpumpe", "fwmPumpe", "beimisch", "hkpAlt", "hkpFbh", "hkpNeu", "holz", "pel", "tuer", "holzEin",
+  "kwHolz", "kwPel", "holzSt", "pelSt", "pelTaste", "holzVlh", "pelVlh", "geblU"];   // ab 6.12.: pel = Brenner brennt (vorher Taste)
 const ARCHIV = path.join(DIR, "archiv");
 fs.mkdirSync(ARCHIV, { recursive: true });
-const DEFAULT_CFG = { pufMin: 20, lagerMin: 100, stoerung: true, puffer: true, pellets: true, offline: true };
+const DEFAULT_CFG = { pufMin: 20, lagerMin: 100, stoerung: true, puffer: true, pellets: true, offline: true,
+  holzNenn: 40, pelNenn: 20, kwhVoll: 160, lernen: 5 };   // kW Nennleistung, kWh je voller Füllung (wird eingelernt), Anzahl Bestätigungen
 
 /* ---------------- Speicher ---------------- */
-let G = { cfg: { ...DEFAULT_CFG }, live: null, verlauf: [], tage: {}, vorschl: [], runs: [], subs: {}, warn: {}, seit: Date.now() };
+let G = { cfg: { ...DEFAULT_CFG }, live: null, verlauf: [], tage: {}, vorschl: [], runs: [], fuell: [], storno: [], subs: {}, warn: {}, seit: Date.now() };
 try { G = Object.assign(G, JSON.parse(fs.readFileSync(FILE, "utf8"))); G.cfg = { ...DEFAULT_CFG, ...G.cfg }; } catch (e) {}
 let saveTimer = null;
 function touch() { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 500); }
@@ -67,8 +70,8 @@ async function readVar(uri) {
   if (!m) throw new Error("kein Wert " + uri);
   const unit = attr(m[1], "unit") || "", str = unxml(attr(m[1], "strValue")), sc = +attr(m[1], "scaleFactor") || 1, raw = +m[2];
   if (str === "xxx" || /^-+$/.test(str)) return null;   // "---" = gerade kein Messwert
-  if (unit === "s") return Math.round(raw / 36) / 100;                 // Sekunden → Stunden
-  if (unit === "°C" || unit === "%" || unit === "bar" || unit === "kg" || unit === "kW") return Math.round(raw / sc * 100) / 100;
+  if (unit === "s") return Math.round(raw / 3.6) / 1000;               // Sekunden → Stunden (fein genug für kW-Berechnung)
+  if (unit === "°C" || unit === "%" || unit === "bar" || unit === "kg" || unit === "kW" || unit === "U/min") return Math.round(raw / sc * 100) / 100;
   if (!unit && /^-?\d+$/.test(str)) return +str;                       // Zähler
   return str;                                                         // Text (Zustand)
 }
@@ -84,8 +87,21 @@ async function readErrors() {
 
 /* ---------------- Hilfen ---------------- */
 const ymd = t => new Date(t).toLocaleDateString("sv-SE", { timeZone: "Europe/Vienna" });
-const heizt = z => typeof z === "string" && /heiz|zünd|anheiz|start/i.test(z) && !/aus|bereit|glut/i.test(z);
-const pelletAn = v => v.pelEin === "Ein";
+const heizt = z => typeof z === "string" && /heiz|zünd|anheiz|start/i.test(z) && !/aus|bereit|glut|verriegel/i.test(z);
+// Pellets laufen nur, wenn der Brenner wirklich brennt – "Ein" an der Taste heißt nur Bereitschaft (z. B. "Verriegelt")
+const pelletAn = v => heizt(v.pelZ);
+// echtes Feuer (nicht nur "Startvorgang" beim Türöffnen)
+const feuer = z => typeof z === "string" && /heizen|zünd/i.test(z) && !/bereit|verriegel/i.test(z);
+// Zustand als Zahl fürs Archiv: 0 aus · 1 bereit/wartet · 2 Zündung/Start · 3 Heizen · 4 Glut/Ausbrennen
+function zustCode(z) {
+  if (typeof z !== "string" || !z) return null;
+  if (/verriegel|bereit|wartet/i.test(z)) return 1;
+  if (/zünd|start|anheiz/i.test(z)) return 2;
+  if (/glut|ausbrenn|nachlauf/i.test(z)) return 4;
+  if (/heiz/i.test(z)) return 3;
+  return 0;
+}
+const kwRund = x => x == null || !isFinite(x) ? null : Math.round(Math.max(0, x) * 10) / 10;
 
 /* ---------------- Abfrage ---------------- */
 let busy = false;
@@ -113,9 +129,28 @@ async function poll() {
   } finally { busy = false; }
 }
 
+// Echte Leistung aus den Volllaststunden: 1 h Zähler-Zuwachs je Stunde = Nennleistung (über ~6 min gemittelt)
+function leistung(t, v) {
+  const H = G.vlhHist || (G.vlhHist = []);
+  H.push([t, v.holzVlh, v.pelVlh]);
+  while (H.length && H[0][0] < t - 7 * 60000) H.shift();
+  const a = H[0], out = { kwHolz: null, kwPel: null };
+  if (!a || t - a[0] < 3 * 60000) {   // noch zu wenig Abstand: letzten Wert weiterführen
+    const l = G.kwLast; if (l && t - l.t < 10 * 60000) return { kwHolz: l.kwHolz, kwPel: l.kwPel };
+    return out;
+  }
+  const h = (t - a[0]) / 3600e3;
+  if (v.holzVlh != null && a[1] != null) out.kwHolz = kwRund(Math.min(60, (v.holzVlh - a[1]) / h * G.cfg.holzNenn));
+  if (v.pelVlh != null && a[2] != null) out.kwPel = kwRund(Math.min(40, (v.pelVlh - a[2]) / h * G.cfg.pelNenn));
+  G.kwLast = { t, ...out };
+  return out;
+}
+
 function verarbeite(t, v, err, pv) {
-  // Verlauf (für das kleine Diagramm)
-  G.verlauf.push([t, v.kessel, v.puf, v.aussen, v.abgas, heizt(v.holzZ) ? 1 : 0, pelletAn(v) ? 1 : 0, v.leist]);
+  const kw = leistung(t, v);
+  v.kwHolz = kw.kwHolz; v.kwPel = kw.kwPel;
+  // Verlauf (für das kleine Diagramm) – Index 8/9 = echte Leistung Holz/Pellets
+  G.verlauf.push([t, v.kessel, v.puf, v.aussen, v.abgas, heizt(v.holzZ) ? 1 : 0, pelletAn(v) ? 1 : 0, v.leist, v.kwHolz, v.kwPel]);
   while (G.verlauf.length && G.verlauf[0][0] < t - KEEP_VERLAUF) G.verlauf.shift();
   archiviere(t, v);
 
@@ -130,15 +165,19 @@ function verarbeite(t, v, err, pv) {
   const tk = Object.keys(G.tage).sort(); while (tk.length > KEEP_TAGE) delete G.tage[tk.shift()];
 
   if (pv) {
-    // Kessel befüllt? Isoliertür geht auf → merken; heizt der Kessel danach (oder neuer Heizbetrieb) → Vorschlag
+    // Kessel befüllt? Tür geht auf → merken. Danach Tür zu UND (Bereitschaft "Ein" ODER echtes Feuer) → Füllung.
+    // Nur Tür auf/zu ohne Bereitschaft und ohne Anheizen (z. B. Putzen) zählt nicht.
     const tuerAuf = v.tuer && v.tuer !== "Geschlossen", warAuf = pv.tuer && pv.tuer !== "Geschlossen";
-    if (tuerAuf && !warAuf) G.tuerSeit = t;
+    if (tuerAuf && !warAuf) G.tuer = { t: t - 60000, vlh: pv.holzVlh ?? v.holzVlh };   // Tür ging zwischen den Abfragen auf
+    if (G.tuer && !tuerAuf) {
+      if (v.holzEin === "Ein" || feuer(v.holzZ)) {
+        neueFuellung(G.tuer.t, G.tuer.vlh, feuer(v.holzZ) ? (feuer(pv.holzZ) ? "Tür auf während des Abbrands – nachgelegt" : "Tür auf, danach angeheizt") : "Tür auf, danach Bereitschaft (automatische Zündung)");
+        G.tuer = null;
+      } else if (t - G.tuer.t > 90 * 60000) G.tuer = null;
+    }
     const neuerBetrieb = v.holzHb != null && pv.holzHb != null && v.holzHb > pv.holzHb;
-    if (G.tuerSeit && (heizt(v.holzZ) && !tuerAuf || neuerBetrieb)) {
-      vorschlag(G.tuerSeit, neuerBetrieb ? "Tür geöffnet, danach neuer Heizbetrieb" : "Tür geöffnet, Kessel heizt");
-      G.tuerSeit = null;
-    } else if (neuerBetrieb) vorschlag(t, "neuer Heizbetrieb gestartet");
-    if (G.tuerSeit && t - G.tuerSeit > 90 * 60000) G.tuerSeit = null;   // Tür nur zum Putzen geöffnet
+    if (neuerBetrieb && !G.tuer && !G.fuell.some(f => t - f.t < 6 * 3600e3)) neueFuellung(t, pv.holzVlh, "neuer Heizbetrieb (Tür nicht erkannt)");
+    fuellungFortschreiben(t, v);
 
     // Pelletsbrenner ein/aus
     if (pelletAn(v) && !pelletAn(pv)) G.runs.push({ id: "p" + t, s: t, kg0: v.pelKg, vlh0: v.pelVlh });
@@ -146,6 +185,7 @@ function verarbeite(t, v, err, pv) {
   }
   const alt = t - KEEP_EVENTS;
   G.vorschl = G.vorschl.filter(x => x.t > alt);
+  G.fuell = G.fuell.filter(f => !f.fertig || f.t > t - 120 * 864e5);
   G.runs = G.runs.filter(r => !r.e || r.e > alt);
 
   hinweise(t, v, err);
@@ -154,7 +194,8 @@ function verarbeite(t, v, err, pv) {
 const onoff = x => x == null ? null : /^(ein|an|on)\b/i.test(String(x)) ? 1 : /^(aus|off)\b/i.test(String(x)) ? 0 : (typeof x === "number" ? (x > 0 ? 1 : 0) : null);
 function zeile(t, v) {
   const r = { t, ...v, holz: heizt(v.holzZ) ? 1 : 0, pel: pelletAn(v) ? 1 : 0, tuer: v.tuer == null ? null : v.tuer !== "Geschlossen" ? 1 : 0,
-    holzEin: onoff(v.holzEin), hkpAlt: onoff(v.hkpAlt), hkpFbh: onoff(v.hkpFbh), hkpNeu: onoff(v.hkpNeu) };
+    holzEin: onoff(v.holzEin), hkpAlt: onoff(v.hkpAlt), hkpFbh: onoff(v.hkpFbh), hkpNeu: onoff(v.hkpNeu),
+    holzSt: zustCode(v.holzZ), pelSt: zustCode(v.pelZ), pelTaste: onoff(v.pelEin) };
   return SPALTEN.map(k => { const x = r[k]; return typeof x === "number" && isFinite(x) ? x : null; });
 }
 function archiviere(t, v) {
@@ -169,7 +210,7 @@ if (!fs.readdirSync(ARCHIV).some(f => f.endsWith(".jsonl")) && G.verlauf.length)
   }
   log("Archiv aus Verlauf angelegt:", G.verlauf.length, "Zeilen");
 }
-const AN_AUS = new Set(["hkpAlt", "hkpFbh", "hkpNeu", "holz", "pel", "tuer", "holzEin"]);
+const AN_AUS = new Set(["hkpAlt", "hkpFbh", "hkpNeu", "holz", "pel", "tuer", "holzEin", "holzSt", "pelSt", "pelTaste", "holzVlh", "pelVlh"]);   // beim Zusammenfassen Maximum statt Mittel
 function archivLesen(von, bis, max) {
   const rows = [];
   for (let d = new Date(ymd(von) + "T12:00:00Z"), ende = ymd(bis), n = 0; n < 400; n++, d.setUTCDate(d.getUTCDate() + 1)) {
@@ -197,6 +238,40 @@ function archivLesen(von, bis, max) {
   return out;
 }
 
+/* ---------------- Füllungen: automatisch erkennen + Füllmenge aus der gelieferten Wärme ---------------- */
+const viertel = x => Math.min(1, Math.max(0.25, Math.round(x * 4) / 4));
+function neueFuellung(t, vlh, grund) {
+  if (G.fuell.some(f => Math.abs(f.t - t) < 45 * 60000)) return;
+  const vor = G.fuell.filter(f => !f.fertig && f.t < t).pop();
+  if (vor && !vor.brannte) return;   // vor dem Anzünden nochmal Tür auf (mehr Holz rein) = dieselbe Füllung
+  if (vor) { vor.vlhE = vlh; vor.geteilt = true; abschliessen(vor, t); }   // Wärme davor gehört zur vorigen Füllung
+  G.fuell.push({ id: "f" + t, t, grund, vlh0: vlh, brannte: false });
+  log("Füllung erkannt:", new Date(t).toLocaleString("de-AT"), grund);
+}
+function abschliessen(f, t) {
+  f.fertig = t;
+  f.kwh = f.vlhE != null && f.vlh0 != null ? Math.round((f.vlhE - f.vlh0) * G.cfg.holzNenn) : null;
+  if (f.kwh != null && f.kwh > 5) {
+    f.anteil = viertel(f.kwh / G.cfg.kwhVoll);
+    if (f.ok != null && f.kwh > 20) { f.best = t; lerne(); }          // Menge vorher schon von Hand angegeben → daraus lernen
+    else if (gelernt() >= G.cfg.lernen) f.ok = f.anteil;   // genug eingelernt → ohne Nachfrage übernehmen
+  } else f.anteil = null;                             // kein Abbrand erkannt
+  log("Füllung abgeschlossen:", new Date(f.t).toLocaleString("de-AT"), f.kwh, "kWh →", f.anteil);
+}
+function fuellungFortschreiben(t, v) {
+  const f = G.fuell.filter(f => !f.fertig).pop(); if (!f) return;
+  if (feuer(v.holzZ)) f.brannte = true;
+  if (v.holzVlh != null && (f.vlhL == null || v.holzVlh > f.vlhL + 0.001)) { f.vlhL = v.holzVlh; f.vlhLT = t; }
+  // Abbrand zu Ende: es hat gebrannt, Kessel heizt nicht mehr und der Zähler steht seit 20 min
+  if (f.brannte && !heizt(v.holzZ) && t - (f.vlhLT || t) > 20 * 60000) { f.vlhE = v.holzVlh; abschliessen(f, t); }
+  else if (!f.brannte && t - f.t > 36 * 3600e3) { f.vlhE = v.holzVlh; abschliessen(f, t); }
+}
+const gelernt = () => G.fuell.filter(f => f.best).length;
+function lerne() {   // kWh je voller Füllung = Median der bestätigten Füllungen (die letzten 10)
+  const w = G.fuell.filter(f => f.best && f.kwh > 20 && f.ok > 0).slice(-10).map(f => f.kwh / f.ok).sort((a, b) => a - b);
+  if (w.length) G.cfg.kwhVoll = Math.round(w[Math.floor(w.length / 2)]);
+}
+
 function vorschlag(t, grund) {
   if (G.vorschl.some(x => Math.abs(x.t - t) < 45 * 60000)) return;   // schon gemeldet
   G.vorschl.push({ id: "f" + t, t, grund });
@@ -213,7 +288,7 @@ function hinweise(t, v, err) {
   W.err = keys;
   // Puffer niedrig (nur wenn weder Holz heizt noch Pellets laufen)
   if (v.puf != null) {
-    if (v.puf < c.pufMin && !heizt(v.holzZ) && !pelletAn(v)) {
+    if (v.puf < c.pufMin && !heizt(v.holzZ) && !pelletAn(v) && v.pelEin !== "Ein") {   // Pellets in Bereitschaft übernehmen von selbst
       if (!W.puf && c.puffer) pushAll({ title: `🔥 Puffer nur noch ${Math.round(v.puf)} %`, body: `Puffer oben ${v.p1 != null ? Math.round(v.p1) + " °C" : "–"} – Zeit zum Nachlegen.`, tag: "eta-puf" });
       W.puf = t;
     } else if (v.puf >= c.pufMin + 10) W.puf = null;
@@ -281,7 +356,7 @@ async function handle(req, res, url) {
   const p = url.pathname.replace(/^\/eta-api\/?/, "").split("/").filter(Boolean), M = req.method;
   if (M === "GET" && (!p.length || p[0] === "alles")) {
     const h = Math.min(48, +url.searchParams.get("h") || 24), ab = Date.now() - h * 3600e3;
-    return send(res, 200, { live: G.live, verlauf: G.verlauf.filter(x => x[0] >= ab), tage: G.tage, vorschl: G.vorschl, runs: G.runs, cfg: G.cfg, seit: G.seit, abos: Object.keys(G.subs).length });
+    return send(res, 200, { live: G.live, verlauf: G.verlauf.filter(x => x[0] >= ab), tage: G.tage, vorschl: G.vorschl, runs: G.runs, fuell: G.fuell.filter(f => f.t > Date.now() - 14 * 864e5), storno: G.storno, gelernt: gelernt(), cfg: G.cfg, seit: G.seit, abos: Object.keys(G.subs).length });
   }
   if (M === "GET" && p[0] === "live") return send(res, 200, G.live);
   // Archiv für den Reiter "Kessel": ?von=&bis= (ms), höchstens ~1500 Punkte (sonst zusammengefasst)
@@ -292,10 +367,18 @@ async function handle(req, res, url) {
     return send(res, 200, { spalten: SPALTEN, von, bis, erst, rows: archivLesen(von, bis, max) });
   }
   if (M === "GET" && p[0] === "key") return send(res, 200, { key: G.vapid.pub });
+  // Füllmenge bestätigt oder korrigiert (lernt daraus die kWh je voller Füllung)
+  if (M === "POST" && p[0] === "fuell") {
+    const b = await readJson(req), f = G.fuell.find(x => x.id === String(b.id || "")), a = +b.anteil;
+    if (!f) return send(res, 404, { error: "unbekannt" });
+    if (!(a >= 0.25 && a <= 1)) return send(res, 400, { error: "anteil" });
+    f.ok = a; if (f.kwh > 20) f.best = Date.now(); lerne(); touch();
+    return send(res, 200, { ok: true, kwhVoll: G.cfg.kwhVoll, gelernt: gelernt() });
+  }
   // Vorschlag oder Pellets-Lauf erledigt (übernommen oder abgelehnt) – gilt für alle Geräte
   if (M === "POST" && p[0] === "erledigt") {
     const b = await readJson(req), id = String(b.id || "");
-    const x = G.vorschl.find(v => v.id === id) || G.runs.find(r => r.id === id);
+    const x = G.vorschl.find(v => v.id === id) || G.runs.find(r => r.id === id) || G.fuell.find(f => f.id === id);
     if (!x) return send(res, 404, { error: "unbekannt" });
     x.done = b.wie || "ja"; touch();
     return send(res, 200, { ok: true });
@@ -321,6 +404,29 @@ async function handle(req, res, url) {
     return send(res, 200, { ok: true });
   }
   return send(res, 404, { error: "unbekannt" });
+}
+
+// Einmalig (6.12.2026): Pellets wurden bisher über die Taste erkannt → offene "Pellets ein" aus der Bereitschaft stornieren,
+// und eine heute schon erfolgte Füllung (Tür auf → Bereitschaft) aus dem Archiv nachholen
+if (!G.mig61) {
+  for (const r of G.runs.filter(r => !r.e)) { G.storno.push("eta-on-" + r.s); log("Pellets-Lauf storniert (nur Bereitschaft):", new Date(r.s).toLocaleString("de-AT")); }
+  G.runs = G.runs.filter(r => r.e);
+  try {
+    const I = k => SPALTEN.indexOf(k), rows = [];
+    for (const d of [ymd(Date.now() - 864e5), ymd(Date.now())]) { try { for (const l of fs.readFileSync(path.join(ARCHIV, d + ".jsonl"), "utf8").split("\n")) if (l) rows.push(JSON.parse(l)); } catch {} }
+    let tuer = null, fund = null;
+    for (let i = 1; i < rows.length; i++) {
+      const r = rows[i], p = rows[i - 1];
+      if (r[I("holz")]) { tuer = null; fund = null; continue; }   // danach schon gebrannt → nicht nachholen
+      if (r[I("tuer")] && !p[I("tuer")]) tuer = r[0] - 60000;
+      if (tuer && !r[I("tuer")] && r[I("holzEin")]) { if (r[0] - tuer < 90 * 60000) fund = tuer; tuer = null; }
+    }
+    if (fund && G.live && G.live.v && G.live.v.holzVlh != null && !G.fuell.some(f => Math.abs(f.t - fund) < 45 * 60000)) {
+      G.fuell.push({ id: "f" + fund, t: fund, grund: "Tür auf, danach Bereitschaft (automatische Zündung)", vlh0: G.live.v.holzVlh, brannte: false });
+      log("Füllung aus Archiv nachgeholt:", new Date(fund).toLocaleString("de-AT"));
+    }
+  } catch (e) { log("Nachholen fehlgeschlagen", e.message); }
+  G.mig61 = Date.now(); touch();
 }
 
 setInterval(poll, POLL);

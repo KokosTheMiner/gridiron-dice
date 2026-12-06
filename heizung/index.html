@@ -1070,7 +1070,7 @@ function monthsHtml(start) {
 function eventText(e) { const t = eventText0(e); return e.est ? t + " · ≈ geschätzt" : t; }
 function eventText0(e) {
   if (e.k === "gift") return `Kisten abgegeben${e.an ? ` an ${e.an}` : ""}: ${kistenTxt(e.g, e.kl)}`;
-  if (e.k === "holz") return `Holz nachgelegt (${fillLabel(e.n || 1)}) · ~${num((e.n || 1) * S.cfg.kgFuell)} kg${e.eta ? " · vom Kessel erkannt" : ""}`;
+  if (e.k === "holz") return e.pend ? `Holz nachgelegt · vom Kessel erkannt · Menge folgt nach dem Abbrand` : `Holz nachgelegt (${fillLabel(e.n || 1)}) · ~${num((e.n || 1) * S.cfg.kgFuell)} kg${e.eta ? " · vom Kessel erkannt" : ""}${e.kwh != null && !e.kein ? ` · ${num(e.kwh)} kWh` : ""}${e.kein ? " · kein Abbrand erkannt" : ""}`;
   if (e.k === "on") return `Pelletsofen eingeschaltet${e.eta ? " · automatisch vom Kessel" : ""}`;
   if (e.k === "off") return `Pelletsofen ausgeschaltet${e.eta ? ` · automatisch vom Kessel${e.kg != null ? ` · ${num(e.kg)} kg Pellets verbraucht` : ""}` : ""}`;
   if (e.k === "sack") return `Pellets: ${e.n} ${e.n === 1 ? "Sack" : "Säcke"} · ${num(e.n * S.cfg.sackKg)} kg`;
@@ -2298,6 +2298,8 @@ function editEvent(id) {
     if ($("mN")) ne.n = Math.max(e.k === "sack" ? 1 : 0.25, +$("mN").value || 1);
     if ($("mEur")) { const v = parseFloat($("mEur").value.replace(",", ".")); if (v > 0) ne.eur = v; else delete ne.eur; }
     if ($("mK")) ne.k = $("mK").value;
+    // automatisch erkannte Füllung von Hand geändert → Menge gilt, der Kessel lernt daraus
+    if (id.startsWith("eta-fill-") && $("mN")) { delete ne.pend; etaPost("fuell", { id: "f" + id.slice(9), anteil: ne.n }); const f = S.eta?.fuell?.find(x => x.id === "f" + id.slice(9)); if (f) f.ok = ne.n; }
     putEvent(id, ne); closeModal();
   };
 }
@@ -2468,7 +2470,7 @@ S.etaZ = { m: lsGet("hb-etazm", "hv"), r: lsGet("hb-etazr", "tage") };
 function etaFresh() { return S.eta?.live?.ok && Date.now() - S.eta.live.t < 10 * 60000; }
 function etaV() { return S.eta?.live?.v || {}; }
 function nowTemp() { return etaFresh() && etaV().aussen != null ? etaV().aussen : S.nowTemp; }
-function etaHeizt(z) { return typeof z === "string" && /heiz|zünd|anheiz|start/i.test(z) && !/aus|bereit|glut/i.test(z); }
+function etaHeizt(z) { return typeof z === "string" && /heiz|zünd|anheiz|start/i.test(z) && !/aus|bereit|glut|verriegel/i.test(z); }
 async function etaPost(p, body, method = "POST") {
   try { await fetch(`${ETA_URL}/${p}`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); } catch {}
 }
@@ -2493,7 +2495,11 @@ const KX_SERIEN = [   // k = Spalte im Archiv, p = Streifen (a = °C/%, w = kW, 
   { g: "Kessel", k: "ruecklauf", n: "Rücklauf", c: "#f2c14e", p: "a", u: "°C" },
   { g: "Kessel", k: "abgas", n: "Abgas", c: "#e4573d", p: "a", u: "°C" },
   { g: "Kessel", k: "o2", n: "Restsauerstoff", c: "#9fa8b3", p: "a", u: "%" },
-  { g: "Kessel", k: "leist", n: "Leistung", c: "#c678dd", p: "w", u: "kW", nurFeuer: 1 },
+  { g: "Kessel", k: "kwHolz", n: "Leistung Holz", c: "#c678dd", p: "w", u: "kW",
+    alt: (r, val) => val(r, "holzSt") == null && val(r, "holz") != null ? (val(r, "holz") ? val(r, "leist") : 0) : null },   // vor 6.12.: Anforderung während des Abbrands
+  { g: "Kessel", k: "kwPel", n: "Leistung Pellets", c: "#7cbf6b", p: "w", u: "kW" },
+  { g: "Kessel", k: "leist", n: "Anforderung", c: "#c678dd", p: "w", u: "kW", dash: 1 },
+  { g: "Kessel", k: "geblU", n: "Abgasgebläse", c: "#9fa8b3", p: "r", u: "U/min" },
   { g: "Kessel", k: "druck", n: "Anlagendruck", c: "#abb2bf", p: "b", u: "bar", d: 2 },
   { g: "Puffer & Wasser", k: "puf", n: "Puffer Ladezustand", c: "#5fa8d3", p: "a", u: "%", area: 1 },
   { g: "Puffer & Wasser", k: "p1", n: "Puffer oben", c: "#e06c75", p: "a", u: "°C" },
@@ -2508,14 +2514,26 @@ const KX_SERIEN = [   // k = Spalte im Archiv, p = Streifen (a = °C/%, w = kW, 
   { g: "Pumpen", k: "hkpAlt", n: "HK Alt", c: "#61afef", p: "l" },
   { g: "Pumpen", k: "hkpFbh", n: "Fußbodenheizung", c: "#4fa3a5", p: "l" },
   { g: "Pumpen", k: "hkpNeu", n: "HK Neu", c: "#8f9cf5", p: "l" },
-  { g: "Zustand", k: "holz", n: "Holz heizt", c: "#e4573d", p: "l" },
-  { g: "Zustand", k: "pel", n: "Pellets an", c: "#7cbf6b", p: "l" },
+  { g: "Zustand", k: "holzSt", n: "Holzkessel", c: "#e4573d", p: "z", alt: (r, val) => val(r, "holz") ? 3 : val(r, "holzEin") ? 1 : val(r, "holz") == null ? null : 0 },
+  { g: "Zustand", k: "pelSt", n: "Pelletsbrenner", c: "#7cbf6b", p: "z" },
+  { g: "Zustand", k: "holz", n: "Holz heizt", c: "#e4573d", p: "l", alt: (r, val) => { const s = val(r, "holzSt"); return s == null ? null : s >= 2 && s <= 3 ? 1 : 0; } },
+  { g: "Zustand", k: "pel", n: "Pellets brennen", c: "#7cbf6b", p: "l" },
   { g: "Zustand", k: "holzEin", n: "Holzkessel Ein", c: "#d9b44a", p: "l" },
   { g: "Zustand", k: "tuer", n: "Tür offen", c: "#c9a27a", p: "l" }
 ];
 const KX_SPANS = [["6 h", 6 * 3600e3], ["24 h", 864e5], ["3 Tage", 3 * 864e5], ["Woche", 7 * 864e5], ["Monat", 30 * 864e5], ["Jahr", 365 * 864e5]];
+function kxSelLaden() {   // gemerkte Auswahl; ab 6.12. echte Leistung + Zustände statt Anforderung/Holz heizt
+  let s = lsGet("hb-kxsel", null);
+  if (!s) return ["kessel", "puf", "aussen", "kwHolz", "kwPel", "kpumpe", "holzSt", "pelSt"];
+  if (!lsGet("hb-kxsel2", false)) {
+    s = s.flatMap(k => k === "leist" ? ["kwHolz", "kwPel"] : k === "holz" ? ["holzSt"] : k === "pel" ? ["pelSt"] : [k]);
+    lsSet("hb-kxsel", s); lsSet("hb-kxsel2", true);
+  }
+  return s;
+}
+const KX_ZUST = ["aus", "bereit / wartet", "Zündung / Start", "heizt", "Glut / Ausbrennen"];
 function kx() {
-  return S.kx || (S.kx = { span: +lsGet("hb-kxspan", 864e5) || 864e5, end: null, sel: lsGet("hb-kxsel", ["kessel", "puf", "aussen", "leist", "kpumpe", "holz", "pel", "holzEin"]), cache: null, tip: null });
+  return S.kx || (S.kx = { span: +lsGet("hb-kxspan", 864e5) || 864e5, end: null, sel: kxSelLaden(), cache: null, tip: null });
 }
 const kxEnd = () => kx().end ?? Date.now();
 let kxTimer = null;
@@ -2581,19 +2599,21 @@ function kxDraw() {
   const pl = 52, pr = 44, X = t => pl + (W - pl - pr) * (t - t0) / K.span;
   const c = K.cache, ix = c?.ix || {}, rows = (c?.rows || []).filter(r => r[0] >= t0 - K.span * .02 && r[0] <= t1 + K.span * .02);
   const sel = KX_SERIEN.filter(s => K.sel.includes(s.k));
-  const lanes = sel.filter(s => s.p === "l");
+  const lanes = sel.filter(s => s.p === "l" || s.p === "z");
   // Streifen untereinander
   const panels = [];
   if (sel.some(s => s.p === "a")) panels.push({ p: "a", h: W < 600 ? 200 : 260 });
   if (sel.some(s => s.p === "w")) panels.push({ p: "w", h: 70 });
   if (sel.some(s => s.p === "b")) panels.push({ p: "b", h: 60 });
   if (sel.some(s => s.p === "u")) panels.push({ p: "u", h: 70 });
+  if (sel.some(s => s.p === "r")) panels.push({ p: "r", h: 60 });
   let y = 8; for (const P of panels) { P.y = y; y += P.h + 18; }
   const laneY = y, laneH = 14; y += lanes.length * (laneH + 3) + (lanes.length ? 4 : 0);
   const H = y + 18;
   // Lücken (Server aus, Kessel nicht erreichbar) nicht verbinden
   const gapMs = Math.max(20 * 60000, c && c.rows.length ? (c.bis - c.von) / Math.min(c.rows.length, 2400) * 3 : 0);
   const val = (r, k) => { const i = ix[k]; return i == null ? null : r[i]; };
+  const valS = (r, S2) => val(r, S2.k) ?? (S2.alt ? S2.alt(r, val) : null);   // ältere Zeilen: Ersatzwert
   let s = "";
   // Hintergrund: Raster
   const ras = kxRaster(t0, t1, W - pl - pr);
@@ -2603,19 +2623,20 @@ function kxDraw() {
   const linie = (S2, Y) => {
     let seg = [], out = "", prevT = null;
     const flush = () => { if (seg.length > 1) out += S2.area ? `<polygon points="${seg[0].split(",")[0]},${Y.base} ${seg.join(" ")} ${seg.at(-1).split(",")[0]},${Y.base}" fill="${S2.c}" opacity=".25"/>` : `<polyline points="${seg.join(" ")}" fill="none" stroke="${S2.c}" stroke-width="${S2.dash ? 1.2 : 1.7}" ${S2.dash ? 'stroke-dasharray="5 4"' : ""} stroke-linejoin="round"/>`; seg = []; };
-    for (const r of rows) { const v = val(r, S2.k); if (S2.nurFeuer && !(val(r, "holz") || val(r, "pel"))) { flush(); prevT = null; continue; } if (v == null) continue; if (prevT != null && r[0] - prevT > gapMs) flush(); seg.push(`${X(r[0]).toFixed(1)},${Y(v).toFixed(1)}`); prevT = r[0]; }
+    for (const r of rows) { const v = valS(r, S2); if (v == null) continue; if (prevT != null && r[0] - prevT > gapMs) flush(); seg.push(`${X(r[0]).toFixed(1)},${Y(v).toFixed(1)}`); prevT = r[0]; }
     flush(); return out;
   };
   for (const P of panels) {
     const ss = sel.filter(x => x.p === P.p);
     let lo, hi;
     if (P.p === "a") { lo = 0; hi = 100; for (const x of ss) for (const r of rows) { const v = val(r, x.k); if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } } lo = Math.floor(lo / 10) * 10; hi = Math.ceil(hi / 10) * 10; }
-    else if (P.p === "w") { lo = 0; hi = 50; for (const r of rows) { const v = val(r, "leist"); if (v != null) hi = Math.max(hi, Math.ceil(v / 10) * 10); } }
+    else if (P.p === "w") { lo = 0; hi = 50; for (const x of ss) for (const r of rows) { const v = valS(r, x); if (v != null) hi = Math.max(hi, Math.ceil(v / 10) * 10); } }
     else if (P.p === "u") { lo = 0; hi = 100; }
+    else if (P.p === "r") { lo = 0; hi = 1000; for (const r of rows) { const v = val(r, "geblU"); if (v != null) hi = Math.max(hi, Math.ceil(v / 500) * 500); } }
     else { lo = Infinity; hi = -Infinity; for (const r of rows) { const v = val(r, "druck"); if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } } if (!isFinite(lo)) { lo = 1; hi = 2; } lo = Math.floor(lo * 10 - 1) / 10; hi = Math.ceil(hi * 10 + 1) / 10; }
     const Y = v => P.y + P.h - P.h * (v - lo) / (hi - lo || 1); Y.base = Y(Math.max(lo, 0));
     P.Y = Y; P.lo = lo; P.hi = hi;
-    const unit = P.p === "w" ? " kW" : P.p === "b" ? " bar" : P.p === "u" ? " %" : "";
+    const unit = P.p === "w" ? " kW" : P.p === "b" ? " bar" : P.p === "u" ? " %" : P.p === "r" ? " U/min" : "";
     const ticks = P.p === "a" ? (() => { const st = (hi - lo) > 150 ? 50 : (hi - lo) > 60 ? 25 : 10, t = []; for (let v = Math.ceil(lo / st) * st; v <= hi; v += st) t.push(v); return t; })() : [lo, (lo + hi) / 2, hi];
     for (const v of ticks) s += `<line x1="${pl}" x2="${W - pr}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" stroke-dasharray="${v === 0 ? "" : "3 4"}"/><text x="${pl - 5}" y="${(Y(v) + 3.5).toFixed(1)}" font-size="10" fill="var(--muted)" text-anchor="end">${num(v, P.p === "b" ? 1 : 0)}</text>`;
     s += `<text x="${W - pr + 5}" y="${P.y + 10}" font-size="10" fill="var(--muted)">${P.p === "a" ? "°C / %" : unit.trim()}</text>`;
@@ -2625,10 +2646,18 @@ function kxDraw() {
   // Ein/Aus-Balken
   lanes.forEach((L, i) => {
     const yy = laneY + i * (laneH + 3);
-    s += `<rect x="${pl}" y="${yy}" width="${W - pl - pr}" height="${laneH}" fill="rgba(127,127,127,.07)" rx="3"/><text x="${pl - 5}" y="${yy + 10.5}" font-size="9.5" fill="var(--muted)" text-anchor="end">${L.n.replace("Fußbodenheizung", "FBH").replace("Holzkessel Ein", "Ein").replace("Holz heizt", "Holz").replace("Pellets an", "Pellets").replace("Tür offen", "Tür").replace("HK ", "")}</text>`;
-    let a = null, prevT = null;
-    const zu = t => { if (a != null) s += `<rect x="${X(a).toFixed(1)}" y="${yy}" width="${Math.max(1.5, X(t) - X(a)).toFixed(1)}" height="${laneH}" fill="${L.c}" opacity=".85" rx="2"/>`; a = null; };
-    for (const r of rows) { const v = val(r, L.k); if (prevT != null && r[0] - prevT > gapMs) zu(prevT); if (v && a == null) a = r[0]; if (!v && a != null) zu(r[0]); prevT = r[0]; }
+    s += `<rect x="${pl}" y="${yy}" width="${W - pl - pr}" height="${laneH}" fill="rgba(127,127,127,.07)" rx="3"/><text x="${pl - 5}" y="${yy + 10.5}" font-size="9.5" fill="var(--muted)" text-anchor="end">${L.n.replace("Fußbodenheizung", "FBH").replace("Holzkessel Ein", "Ein").replace("Holzkessel", "Holz").replace("Pelletsbrenner", "Pellets").replace("Holz heizt", "Holz an").replace("Pellets brennen", "Pel. an").replace("Tür offen", "Tür").replace("HK ", "")}</text>`;
+    // Zustandsstreifen: Farbe je Zustand (bereit gelb, Zündung orange, heizt = Farbe der Reihe, Glut braun)
+    const farbe = v => L.p === "l" ? L.c : ["", "#d9b44a", "#e5a050", L.c, "#9b5a3c"][v] || L.c;
+    let a = null, av = null, prevT = null;
+    const zu = t => { if (a != null) s += `<rect x="${X(a).toFixed(1)}" y="${yy}" width="${Math.max(1.5, X(t) - X(a)).toFixed(1)}" height="${laneH}" fill="${farbe(av)}" opacity=".85" rx="2"/>`; a = null; av = null; };
+    for (const r of rows) {
+      const v = valS(r, L);
+      if (prevT != null && r[0] - prevT > gapMs) zu(prevT);
+      if (a != null && v !== av) zu(r[0]);
+      if (v && a == null) { a = r[0]; av = v; }
+      prevT = r[0];
+    }
     if (a != null) zu(prevT);
   });
   // Fadenkreuz
@@ -2649,7 +2678,8 @@ function kxTipShow() {
   let best = null; for (const r of c.rows) if (!best || Math.abs(r[0] - K.tip) < Math.abs(best[0] - K.tip)) best = r;
   if (!best || Math.abs(best[0] - K.tip) > Math.max(15 * 60000, K.span / 100)) { tip.style.display = "none"; return; }
   const sel = KX_SERIEN.filter(s => K.sel.includes(s.k));
-  const z = sel.map(s => { const v = best[c.ix[s.k]]; if (v == null) return ""; if (s.nurFeuer && !(best[c.ix.holz] || best[c.ix.pel])) return `<div><i style="background:${s.c};opacity:.35"></i>Anforderung: ${num(v, 0)} kW (kein Feuer)</div>`; return `<div><i style="background:${s.c}"></i>${s.n}: <b style="display:inline">${s.p === "l" ? (v ? "ein" : "aus") : num(v, s.d ?? (s.u === "°C" || s.u === "%" || s.u === "kW" ? 0 : 1)) + " " + s.u}</b></div>`; }).join("");
+  const bval = (r, k) => { const i = c.ix[k]; return i == null ? null : r[i]; };
+  const z = sel.map(s => { const v = bval(best, s.k) ?? (s.alt ? s.alt(best, bval) : null); if (v == null) return ""; if (s.p === "z") return `<div><i style="background:${s.c}"></i>${s.n}: <b style="display:inline">${KX_ZUST[v] || "–"}</b></div>`; return `<div><i style="background:${s.c}"></i>${s.n}: <b style="display:inline">${s.p === "l" ? (v ? "ein" : "aus") : num(v, s.d ?? (s.u === "°C" || s.u === "%" || s.u === "kW" ? 0 : 1)) + " " + s.u}</b></div>`; }).join("");
   tip.innerHTML = `<b>${new Date(best[0]).toLocaleString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</b>${z || "–"}`;
   tip.style.display = "block";
   const G = K.geo, wrapW = $("kxWrap").clientWidth, x = (G.pl + (G.W - G.pl - G.pr) * (best[0] - G.t0) / (G.t1 - G.t0)) * wrapW / G.W;
@@ -2715,7 +2745,9 @@ function render0Temp() {
 
 /* ---- Pelletsbrenner ein/aus automatisch eintragen (feste IDs → mehrere Geräte erzeugen nichts doppelt) ---- */
 function etaImport() {
-  if (!S.synced || !S.eta?.runs) return;
+  if (!S.synced || !S.eta) return;
+  etaFuellImport();
+  if (!S.eta.runs) return;
   const near = (k, t) => list().some(e => e.k === k && Math.abs(e.t - t) < 30 * 60000);
   for (const r of S.eta.runs) {
     if (r.done) continue;
@@ -2726,7 +2758,47 @@ function etaImport() {
     }
   }
 }
-/* ---- Vorschlag "Kessel befüllt" ---- */
+/* ---- "Kessel befüllt" automatisch (Füllung vom Kessel erkannt, Menge nach dem Abbrand aus der gelieferten Wärme) ---- */
+function etaFuellImport() {
+  if (!S.synced || !S.eta) return;
+  for (const id of S.eta.storno || []) if (S.events[id]?.eta) putEvent(id, null);   // fälschlich eingetragen (z. B. Pellets nur in Bereitschaft)
+  for (const f of S.eta.fuell || []) {
+    const eid = "eta-fill-" + f.t, e = S.events[eid], n = f.ok ?? f.anteil;
+    if (!e) {
+      if (String(f.done || "").startsWith("manuell:")) {   // selbst eingetragen → nach dem Abbrand daraus lernen
+        const m = S.events[f.done.slice(8)];
+        if (m && f.fertig && f.kwh > 20 && f.ok == null) { f.ok = m.n || 1; etaPost("fuell", { id: f.id, anteil: f.ok }); }
+        continue;
+      }
+      if (f.done) continue;   // schon eingetragen (und evtl. gelöscht) → nicht nochmal
+      const man = list().find(x => x.k === "holz" && !String(x.id).startsWith("eta-fill-") && Math.abs(x.t - f.t) < 45 * 60000);
+      if (man) { f.done = "manuell:" + man.id; etaPost("erledigt", { id: f.id, wie: f.done }); continue; }
+      const ne = { t: f.t, k: "holz", n: n ?? 1, eta: 1 };
+      if (!f.fertig) ne.pend = 1;
+      if (f.kwh != null) ne.kwh = f.kwh;
+      const vv = S.eta.verlauf?.find(x => Math.abs(x[0] - f.t) < 5 * 60000); if (vv && vv[3] != null) ne.temp = vv[3];
+      putEvent(eid, ne); f.done = "ja"; etaPost("erledigt", { id: f.id, wie: "ja" });
+    } else if (e.pend && f.fertig) {
+      const ne = { ...e }; delete ne.pend;
+      if (n != null) ne.n = n; else ne.kein = 1;
+      if (f.kwh != null) ne.kwh = f.kwh;
+      putEvent(eid, ne);
+    } else if (!e.pend && f.ok != null && e.n !== f.ok) putEvent(eid, { ...e, n: f.ok });   // an einem anderen Gerät bestätigt
+  }
+}
+function etaFuellFragen() {   // nach dem Abbrand: berechnete Menge bestätigen lassen, bis genug eingelernt ist
+  if (!S.eta?.fuell) return [];
+  return S.eta.fuell.filter(f => f.fertig && f.anteil != null && f.ok == null && f.done === "ja" && S.events["eta-fill-" + f.t] && f.t > Date.now() - 4 * 864e5);
+}
+function etaFuellOk(id, a) {
+  const f = S.eta?.fuell?.find(x => x.id === id); if (!f) return;
+  f.ok = a; if (f.kwh > 20) S.eta.gelernt = (S.eta.gelernt || 0) + 1;
+  etaPost("fuell", { id, anteil: a });
+  const eid = "eta-fill-" + f.t, e = S.events[eid];
+  if (e) { putEvent(eid, { ...e, n: a }); toast(`🪵 ${eventText({ ...e, n: a })}`); } else renderEta();
+}
+
+/* ---- Vorschlag "Kessel befüllt" (alt – nur noch für frühere Vorschläge) ---- */
 function etaVorschlaege() {
   if (!S.eta?.vorschl) return [];
   const ab = Date.now() - 3 * 864e5;
@@ -2762,14 +2834,15 @@ function etaSpark(V) {
   if (area.length > 1) s += `<polygon points="${X(pts.find(p => p[2] != null)[0])},${Yk(0)} ${area.join(" ")} ${X(pts.filter(p => p[2] != null).at(-1)[0])},${Yk(0)}" fill="var(--kalt)" opacity=".35"/>`;
   const line = pts.filter(p => p[1] != null).map(p => `${X(p[0]).toFixed(1)},${Yk(p[1]).toFixed(1)}`);
   if (line.length > 1) s += `<polyline points="${line.join(" ")}" fill="none" stroke="var(--holz)" stroke-width="2"/>`;
-  // angeforderte Leistung (kW) als eigene Linie, Skala rechts
-  // nur solange wirklich gefeuert wird (Holz heizt / Pellets an) – sonst ist es nur die Anforderung vom Puffer
-  const feuer = p => p[5] || p[6], kw = pts.filter(p => p[7] != null && feuer(p));
+  // echte Leistung (kW, aus den Volllaststunden: Holz + Pellets) als durchgehende Linie, Skala rechts
+  // ältere Punkte ohne echte Leistung: Anforderung nur während gefeuert wurde, sonst 0
+  const kwOf = p => p.length > 8 ? (p[8] == null && p[9] == null ? null : (p[8] || 0) + (p[9] || 0)) : p[7] == null ? null : (p[5] || p[6] ? p[7] : 0);
+  const kw = pts.filter(p => kwOf(p) != null);
   if (kw.length > 1) {
-    const kmax = Math.max(40, ...kw.map(p => p[7])), Yw = v => H - pb - (H - pb - pt) * v / kmax;
-    const segs = [[]];
-    for (const p of pts) { if (!feuer(p)) { if (segs.at(-1).length) segs.push([]); } else if (p[7] != null) segs.at(-1).push(p); }
-    for (const g of segs) if (g.length > 1) s += `<polyline points="${g.map(p => `${X(p[0]).toFixed(1)},${Yw(p[7]).toFixed(1)}`).join(" ")}" fill="none" stroke="#c678dd" stroke-width="1.8" stroke-linejoin="round"/>`;
+    const kmax = Math.max(40, ...kw.map(kwOf)), Yw = v => H - pb - (H - pb - pt) * v / kmax;
+    const segs = [[]]; let prevT = null;
+    for (const p of kw) { if (prevT != null && p[0] - prevT > 12 * 60000) segs.push([]); segs.at(-1).push(p); prevT = p[0]; }
+    for (const g of segs) if (g.length > 1) s += `<polyline points="${g.map(p => `${X(p[0]).toFixed(1)},${Yw(kwOf(p)).toFixed(1)}`).join(" ")}" fill="none" stroke="#c678dd" stroke-width="1.8" stroke-linejoin="round"/>`;
     for (const v of [kmax / 2, kmax]) s += `<text x="${W - pr + 4}" y="${Yw(v) + 4}" font-size="10" fill="#c678dd">${num(v, 0)} kW</text>`;
   }
   for (let h = 0; h <= 24; h += 6) { const t = t1 - h * 3600e3; s += `<text x="${X(t)}" y="${H - 3}" font-size="10" fill="var(--muted)" text-anchor="${h === 0 ? "end" : h === 24 ? "start" : "middle"}">${h ? fmtTime.format(t) : "jetzt"}</text>`; }
@@ -2780,6 +2853,12 @@ function renderEta() {
   if (!ETA_URL || !S.eta) { box.innerHTML = ""; return; }
   const L = S.eta.live, v = etaV();
   let h = "";
+  const rest = Math.max(0, (S.eta.cfg?.lernen ?? 5) - (S.eta.gelernt || 0));
+  for (const f of etaFuellFragen()) {
+    h += `<div class="eta-vor"><p>🪵 <b>Abbrand fertig – Füllung von ${dkey(f.t) !== dkey(Date.now()) ? fmtShortDay.format(f.t) + " " : ""}${fmtTime.format(f.t)}</b><br>
+      <small>Geliefert ca. ${num(f.kwh)} kWh → berechnet <b>${fillLabel(f.anteil)}</b> (≈ ${num(f.anteil * S.cfg.kgFuell)} kg). Stimmt das? Sonst die richtige Menge antippen.${rest ? ` Noch ${rest}× bestätigen, dann rechnet das Heizbuch alleine.` : ""}</small></p>
+      <div class="chips">${FILLS.map(([a, l]) => `<button class="chip ${a === f.anteil ? "on" : ""}" data-etafill="${f.id}" data-a="${a}">${l}</button>`).join("")}</div></div>`;
+  }
   for (const x of etaVorschlaege()) {
     h += `<div class="eta-vor"><p>🪵 <b>Kessel befüllt um ${fmtTime.format(x.t)}${dkey(x.t) !== dkey(Date.now()) ? ` (${fmtShortDay.format(x.t)})` : ""}?</b><br><small>Vom Kessel erkannt: ${esc(x.grund)}</small></p>
       <div class="chips">${FILLS.slice().reverse().map(([f, l]) => `<button class="chip" data-etavor="${x.id}" data-n="${f}">${l}</button>`).join("")}<button class="chip" data-etavor="${x.id}" data-n="0">✕ Nein</button></div></div>`;
@@ -2787,9 +2866,11 @@ function renderEta() {
   if (!L || !L.t) { box.innerHTML = h + `<div class="card"><h3>🔥 Kessel jetzt</h3><div class="hint">${S.eta.netErr ? "Heimserver nicht erreichbar." : "Noch keine Daten vom Kessel."}</div></div>`; return; }
   const alt = Date.now() - L.t, old = !L.ok || alt > 10 * 60000 || S.eta.netErr;
   // "Bereit" meldet der Kessel auch nach dem Abbrand – scharf (automatische Zündung) nur, wenn die Ein/Aus-Taste auf Ein steht
-  const heizt = etaHeizt(v.holzZ), pel = v.pelEin === "Ein", holzAus = v.holzEin === "Aus",
+  // Pellets: "Ein" an der Taste heißt nur Bereitschaft (z. B. "Verriegelt") – an ist er erst, wenn er wirklich brennt
+  const heizt = etaHeizt(v.holzZ), pel = etaHeizt(v.pelZ), pelBereit = !pel && v.pelEin === "Ein", holzAus = v.holzEin === "Aus",
     bereit = !heizt && !holzAus && /bereit/i.test(v.holzZ || "");
   const st = heizt ? `Holz: ${esc(v.holzZ)}` : pel ? `Pellets: ${esc(v.pelZ || "Ein")}` : holzAus && !heizt ? "Holz: aus" : `Holz: ${esc(v.holzZ || "–")}`;
+  const kwEcht = v.kwHolz == null && v.kwPel == null ? null : (v.kwHolz || 0) + (v.kwPel || 0);
   const vt = (k, lbl, val, sub) => `<div><span>${lbl}</span><b>${val}</b>${sub ? `<em>${sub}</em>` : ""}</div>`;
   const T = d => d == null ? "–" : `${num(d, 0)} °C`;
   h += `<div class="card"><h3>🔥 Kessel jetzt <span class="sub">${old ? `<span class="eta-old">⚠ Stand ${fmtDayTime.format(L.t)}</span>` : `vor ${Math.max(1, Math.round(alt / 60000))} min`}</span></h3>
@@ -2800,13 +2881,13 @@ function renderEta() {
       return (st.length ? `<div class="eta-err">⚠️ <b>Störung:</b> ${st.map(e => esc(e.msg + (e.text ? " – " + e.text : "")) + zeit(e)).join("<br>")}</div>` : "")
         + info.map(e => `<div class="eta-info">ℹ️ ${esc(e.msg)}${zeit(e)}</div>`).join("");
     })()}
-    <div class="eta-head"><span class="lamp ${heizt ? "heiz" : pel || bereit ? "on" : ""}"></span><span class="eta-st">${st} <small>${bereit ? "· wartet auf Zündung " : ""}· Pellets ${pel ? "ein" : "aus"}</small></span></div>
+    <div class="eta-head"><span class="lamp ${heizt ? "heiz" : pel || bereit ? "on" : ""}"></span><span class="eta-st">${st} <small>${bereit ? "· wartet auf Zündung " : ""}· Pellets ${pel ? "ein" : pelBereit ? "in Bereitschaft" : "aus"}</small></span></div>
     <div class="eta-grid">
       <div><div class="tank">${["p1", "p2", "p3", "p4"].map(k => `<div style="background:${tempColor(v[k])}">${v[k] != null ? num(v[k], 0) + "°" : "–"}</div>`).join("")}</div>
         <div class="tank-pct">${v.puf != null ? num(v.puf, 0) + " %" : "–"}</div><div class="tank-lbl">Puffer${v.pufZ ? ` · ${esc(v.pufZ)}` : ""}</div></div>
       <div class="eta-vals">
         ${vt("", "Kessel", T(v.kessel), v.soll != null ? `Soll ${num(v.soll, 0)} °C` : "")}
-        ${heizt || pel ? vt("", "Leistung", typeof v.leist === "number" ? `${num(v.leist, 0)} kW` : "–", "angefordert")
+        ${kwEcht != null || heizt || pel ? vt("", "Leistung", kwEcht != null ? `${num(kwEcht, 0)} kW` : "–", typeof v.leist === "number" ? `angefordert ${num(v.leist, 0)} kW` : "")
           : `<div class="eta-dim"><span>Anforderung</span><b>${typeof v.leist === "number" ? `${num(v.leist, 0)} kW` : "–"}</b><em>Kessel ${bereit ? "wartet" : "aus"}</em></div>`}
         ${vt("", "Außen", v.aussen != null ? `${num(v.aussen, 1)} °C` : "–", "Kesselfühler")}
         ${vt("", "Warmwasser", T(v.ww), "")}
@@ -2925,6 +3006,8 @@ async function etaSettingsSave() {
 document.addEventListener("click", ev => {
   const v = ev.target.closest("[data-etavor]");
   if (v) { etaVorTake(v.dataset.etavor, +v.dataset.n); return; }
+  const fb = ev.target.closest("[data-etafill]");
+  if (fb) { etaFuellOk(fb.dataset.etafill, +fb.dataset.a); return; }
   const m = ev.target.closest("[data-ezm]");
   if (m) { S.etaZ.m = m.dataset.ezm; lsSet("hb-etazm", S.etaZ.m); renderEtaZaehler(); return; }
   const r = ev.target.closest("[data-ezr]");
