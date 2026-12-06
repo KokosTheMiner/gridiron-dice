@@ -129,11 +129,14 @@ async function poll() {
   } finally { busy = false; }
 }
 
-// Echte Leistung aus den Volllaststunden: 1 h Zähler-Zuwachs je Stunde = Nennleistung (über ~6 min gemittelt)
+// Echte Leistung aus den Volllaststunden: 1 h Zähler-Zuwachs je Stunde = Nennleistung.
+// Der Zähler springt in 100-s-Schritten → über 20 min mitteln, sonst hüpft die Linie (33/44 kW bei 40 kW).
+const KW_FENSTER = 20 * 60000;
 function leistung(t, v) {
   const H = G.vlhHist || (G.vlhHist = []);
   H.push([t, v.holzVlh, v.pelVlh]);
-  while (H.length && H[0][0] < t - 7 * 60000) H.shift();
+  while (H.length > 1 && H[1][0] <= t - KW_FENSTER) H.shift();
+  if (H[0][0] < t - KW_FENSTER - 15 * 60000) H.splice(0, H.length - 1);   // Lücke (Server aus) → neu anfangen
   const a = H[0], out = { kwHolz: null, kwPel: null };
   if (!a || t - a[0] < 3 * 60000) {   // noch zu wenig Abstand: letzten Wert weiterführen
     const l = G.kwLast; if (l && t - l.t < 10 * 60000) return { kwHolz: l.kwHolz, kwPel: l.kwPel };
@@ -211,14 +214,32 @@ if (!fs.readdirSync(ARCHIV).some(f => f.endsWith(".jsonl")) && G.verlauf.length)
   log("Archiv aus Verlauf angelegt:", G.verlauf.length, "Zeilen");
 }
 const AN_AUS = new Set(["hkpAlt", "hkpFbh", "hkpNeu", "holz", "pel", "tuer", "holzEin", "holzSt", "pelSt", "pelTaste", "holzVlh", "pelVlh"]);   // beim Zusammenfassen Maximum statt Mittel
+function kwNachrechnen(rows) {
+  const iT = 0, iHV = SPALTEN.indexOf("holzVlh"), iPV = SPALTEN.indexOf("pelVlh"), iKH = SPALTEN.indexOf("kwHolz"), iKP = SPALTEN.indexOf("kwPel");
+  let j = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i]; if (r[iHV] == null && r[iPV] == null) continue;
+    while (j < i && rows[j + 1][iT] <= r[iT] - KW_FENSTER) j++;
+    // Anfang des Fensters: ältester Punkt mit Zählerstand, ohne Lücke dazwischen
+    let a = null; for (let k = j; k < i; k++) if (rows[k][iHV] != null && r[iT] - rows[k][iT] <= KW_FENSTER + 15 * 60000) { a = rows[k]; break; }
+    if (!a || r[iT] - a[iT] < 3 * 60000) continue;
+    const h = (r[iT] - a[iT]) / 3600e3;
+    if (r[iHV] != null && a[iHV] != null) r[iKH] = kwRund(Math.min(60, (r[iHV] - a[iHV]) / h * G.cfg.holzNenn));
+    if (r[iPV] != null && a[iPV] != null) r[iKP] = kwRund(Math.min(40, (r[iPV] - a[iPV]) / h * G.cfg.pelNenn));
+  }
+  return rows;
+}
 function archivLesen(von, bis, max) {
-  const rows = [];
+  const rows = [], von0 = von; von -= KW_FENSTER;   // für die kW-Glättung etwas früher anfangen
   for (let d = new Date(ymd(von) + "T12:00:00Z"), ende = ymd(bis), n = 0; n < 400; n++, d.setUTCDate(d.getUTCDate() + 1)) {
     const tag = d.toISOString().slice(0, 10);
     if (tag > ende) break;
     let s; try { s = fs.readFileSync(path.join(ARCHIV, tag + ".jsonl"), "utf8"); } catch { continue; }
     for (const l of s.split("\n")) { if (!l) continue; try { const r = JSON.parse(l); if (r[0] >= von && r[0] <= bis) rows.push(r); } catch {} }
   }
+  kwNachrechnen(rows);
+  while (rows.length && rows[0][0] < von0) rows.shift();
+  von = von0;
   if (rows.length <= max) return rows;
   // Zusammenfassen: Messwerte gemittelt, Ein/Aus = "war an" (Maximum)
   const step = (bis - von) / max, out = [];
@@ -428,6 +449,14 @@ if (!G.mig61) {
   } catch (e) { log("Nachholen fehlgeschlagen", e.message); }
   G.mig61 = Date.now(); touch();
 }
+
+// Beim Start: kW im kurzen Verlauf (Karte "Kessel jetzt") mit der geglätteten Berechnung aus dem Archiv neu setzen
+try {
+  const iKH = SPALTEN.indexOf("kwHolz"), iKP = SPALTEN.indexOf("kwPel"), m = new Map();
+  for (const r of archivLesen(Date.now() - KEEP_VERLAUF, Date.now(), 1e9)) if (r[iKH] != null || r[iKP] != null) m.set(r[0], [r[iKH], r[iKP]]);
+  let n = 0; for (const p of G.verlauf) { const k = m.get(p[0]); if (k) { p[8] = k[0]; p[9] = k[1]; n++; } }
+  if (n) log("kW im Verlauf neu berechnet:", n, "Punkte");
+} catch (e) { log("kW-Neuberechnung fehlgeschlagen", e.message); }
 
 setInterval(poll, POLL);
 setTimeout(poll, 3000);
