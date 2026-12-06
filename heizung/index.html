@@ -2493,7 +2493,7 @@ const KX_SERIEN = [   // k = Spalte im Archiv, p = Streifen (a = °C/%, w = kW, 
   { g: "Kessel", k: "ruecklauf", n: "Rücklauf", c: "#f2c14e", p: "a", u: "°C" },
   { g: "Kessel", k: "abgas", n: "Abgas", c: "#e4573d", p: "a", u: "°C" },
   { g: "Kessel", k: "o2", n: "Restsauerstoff", c: "#9fa8b3", p: "a", u: "%" },
-  { g: "Kessel", k: "leist", n: "Leistung", c: "#c678dd", p: "w", u: "kW" },
+  { g: "Kessel", k: "leist", n: "Leistung", c: "#c678dd", p: "w", u: "kW", nurFeuer: 1 },
   { g: "Kessel", k: "druck", n: "Anlagendruck", c: "#abb2bf", p: "b", u: "bar", d: 2 },
   { g: "Puffer & Wasser", k: "puf", n: "Puffer Ladezustand", c: "#5fa8d3", p: "a", u: "%", area: 1 },
   { g: "Puffer & Wasser", k: "p1", n: "Puffer oben", c: "#e06c75", p: "a", u: "°C" },
@@ -2603,7 +2603,7 @@ function kxDraw() {
   const linie = (S2, Y) => {
     let seg = [], out = "", prevT = null;
     const flush = () => { if (seg.length > 1) out += S2.area ? `<polygon points="${seg[0].split(",")[0]},${Y.base} ${seg.join(" ")} ${seg.at(-1).split(",")[0]},${Y.base}" fill="${S2.c}" opacity=".25"/>` : `<polyline points="${seg.join(" ")}" fill="none" stroke="${S2.c}" stroke-width="${S2.dash ? 1.2 : 1.7}" ${S2.dash ? 'stroke-dasharray="5 4"' : ""} stroke-linejoin="round"/>`; seg = []; };
-    for (const r of rows) { const v = val(r, S2.k); if (v == null) continue; if (prevT != null && r[0] - prevT > gapMs) flush(); seg.push(`${X(r[0]).toFixed(1)},${Y(v).toFixed(1)}`); prevT = r[0]; }
+    for (const r of rows) { const v = val(r, S2.k); if (S2.nurFeuer && !(val(r, "holz") || val(r, "pel"))) { flush(); prevT = null; continue; } if (v == null) continue; if (prevT != null && r[0] - prevT > gapMs) flush(); seg.push(`${X(r[0]).toFixed(1)},${Y(v).toFixed(1)}`); prevT = r[0]; }
     flush(); return out;
   };
   for (const P of panels) {
@@ -2649,7 +2649,7 @@ function kxTipShow() {
   let best = null; for (const r of c.rows) if (!best || Math.abs(r[0] - K.tip) < Math.abs(best[0] - K.tip)) best = r;
   if (!best || Math.abs(best[0] - K.tip) > Math.max(15 * 60000, K.span / 100)) { tip.style.display = "none"; return; }
   const sel = KX_SERIEN.filter(s => K.sel.includes(s.k));
-  const z = sel.map(s => { const v = best[c.ix[s.k]]; if (v == null) return ""; return `<div><i style="background:${s.c}"></i>${s.n}: <b style="display:inline">${s.p === "l" ? (v ? "ein" : "aus") : num(v, s.d ?? (s.u === "°C" || s.u === "%" || s.u === "kW" ? 0 : 1)) + " " + s.u}</b></div>`; }).join("");
+  const z = sel.map(s => { const v = best[c.ix[s.k]]; if (v == null) return ""; if (s.nurFeuer && !(best[c.ix.holz] || best[c.ix.pel])) return `<div><i style="background:${s.c};opacity:.35"></i>Anforderung: ${num(v, 0)} kW (kein Feuer)</div>`; return `<div><i style="background:${s.c}"></i>${s.n}: <b style="display:inline">${s.p === "l" ? (v ? "ein" : "aus") : num(v, s.d ?? (s.u === "°C" || s.u === "%" || s.u === "kW" ? 0 : 1)) + " " + s.u}</b></div>`; }).join("");
   tip.innerHTML = `<b>${new Date(best[0]).toLocaleString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</b>${z || "–"}`;
   tip.style.display = "block";
   const G = K.geo, wrapW = $("kxWrap").clientWidth, x = (G.pl + (G.W - G.pl - G.pr) * (best[0] - G.t0) / (G.t1 - G.t0)) * wrapW / G.W;
