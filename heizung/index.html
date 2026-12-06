@@ -103,6 +103,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1.2px; color: v
 .status { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; color: var(--muted); font-size: 14px; }
 .lamp { width: 14px; height: 14px; border-radius: 50%; background: #5a4a3e; flex: none; }
 .lamp.on { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+.lamp.wart { background: var(--pellet); box-shadow: 0 0 8px var(--pellet); }
 /* Kessel live (ETA) */
 .eta-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .eta-st { font-size: 18px; font-weight: 800; }
@@ -350,6 +351,7 @@ body.printing .rp-pb { break-before: page; page-break-before: always; }
         <h3>⚡ Pelletsofen</h3>
         <div class="status"><span class="lamp" id="lamp"></span><span id="ofenStatus"></span></div>
         <button class="big" id="btnOfen"></button>
+        <div class="hint" id="ofenAuto" hidden>wird automatisch vom Kessel eingetragen · <a href="#" id="ofenHand" style="color:var(--muted)">von Hand eintragen</a></div>
       </div>
       <div class="card">
         <h3>🛢️ Pelletsspeicher befüllt</h3>
@@ -1123,6 +1125,18 @@ function renderHeute() {
     : "noch kein Eintrag – Ofen gilt als aus";
   $("btnOfen").textContent = st.on ? "Pelletsofen ausschalten" : "Pelletsofen einschalten";
   $("btnOfen").className = "big " + (st.on ? "b-off" : "b-on");
+  // Kesseldaten da → echter Zustand des Pelletsbrenners statt der Heizbuch-Einträge; Einträge macht der Kessel selbst
+  const live = ETA_URL && etaFresh();
+  if (live) {
+    const v = etaV(), brennt = etaHeizt(v.pelZ), bereit = !brennt && v.pelEin === "Ein";
+    const lauf = (S.eta.runs || []).filter(r => !r.e).pop(), seit = lauf?.s || (st.on ? st.since : null);
+    $("lamp").className = "lamp" + (brennt ? " on" : bereit ? " wart" : "");
+    $("ofenStatus").textContent = brennt ? `läuft${seit ? ` seit ${fmtDayTime.format(seit)} (${fmtDur((Date.now() - seit) / 36e5)})` : ""} · ${v.pelZ}`
+      : bereit ? `In Bereitschaft (${v.pelZ || "Ein"}) – übernimmt automatisch nach dem Holzabbrand`
+      : "aus – am Kessel ausgeschaltet";
+  }
+  $("btnOfen").style.display = live && !S.ofenHand ? "none" : "";
+  $("ofenAuto").hidden = !live || S.ofenHand;
 
   $("when").classList.toggle("active", !!S.when);
   $("whenSum").textContent = S.when ? `🕓 Nächster Eintrag: ${fmtDayTime.format(S.when)}` : "🕓 Eintrag für einen anderen Zeitpunkt";
@@ -1301,6 +1315,7 @@ $("tabs").onclick = ev => { const b = ev.target.closest("[data-t]"); if (!b) ret
 $("fillChips").onclick = ev => { const b = ev.target.closest("[data-f]"); if (!b) return; S.fill = +b.dataset.f; lsSet("hb-fill", S.fill); render(); };
 $("btnHolz").onclick = () => add("holz", S.fill);
 $("btnOfen").onclick = () => add(ofenOnAt(S.when || Date.now()).on ? "off" : "on");
+$("ofenHand").onclick = ev => { ev.preventDefault(); S.ofenHand = true; render(); };
 $("btnSack").onclick = () => add("sack", S.sacks);
 document.addEventListener("click", ev => {
   const sb = ev.target.closest("[data-sack]");
