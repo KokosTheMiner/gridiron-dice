@@ -81,7 +81,7 @@ input{font:inherit;padding:.5em .7em;border-radius:9px;border:1px solid #c9b47a;
 #prompt .opts{display:flex;flex-wrap:wrap;gap:7px;justify-content:center}
 #prompt .opts button{display:flex;align-items:center;gap:5px}
 #prompt .opts button small{font-weight:400;opacity:.8}
-#prompt .si{width:22px;height:22px}
+#prompt .si{width:22px;height:22px;background:#fff8e6;border-radius:50%;padding:2px;vertical-align:middle;box-sizing:content-box}
 #prompt .note{font-size:12px;opacity:.8;margin-top:7px}
 #prompt .timer{height:4px;background:#ffe08a;border-radius:2px;margin-top:8px;transform-origin:left;animation:tm linear forwards}
 @keyframes tm{from{transform:scaleX(1)}to{transform:scaleX(0)}}
@@ -129,6 +129,14 @@ input{font:inherit;padding:.5em .7em;border-radius:9px;border:1px solid #c9b47a;
 #res .rv div{width:46px;height:69px;margin:0 2px}
 #res .rv svg{width:100%;height:100%}
 #res .bm{background:#c62828;color:#fff;border-radius:10px;padding:6px;margin:8px 0;font-weight:700}
+#res .panel{max-height:94vh;overflow-y:auto}
+#res .bmBox{background:#0005;border:1px solid #c9a14a88;border-radius:10px;padding:8px;margin-top:8px}
+#res .bmT{font-size:16px;color:#ffe08a;margin-bottom:6px}
+#res .bmTab{width:100%;border-collapse:collapse;font-size:13px}
+#res .bmTab th{color:#ffe08a;font-weight:600;border-bottom:1px solid #ffffff33;padding:2px 4px}
+#res .bmTab td{padding:2px 4px;border-bottom:1px solid #ffffff14}
+#res .bmPl{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:8px}
+#res .bmP{background:#ffffff14;border-radius:8px;padding:2px 8px;font-size:13px}
 #menu,#rules,#lastTrick{position:fixed;inset:0;z-index:1050;display:none;align-items:center;justify-content:center;background:#0008;padding:14px}
 #menu.show,#rules.show,#lastTrick.show{display:flex}
 #menu .panel button{width:100%;margin-top:8px}
@@ -161,6 +169,7 @@ input{font:inherit;padding:.5em .7em;border-radius:9px;border:1px solid #c9b47a;
 #chMsgs .me b{color:#9fe3a8}
 #chQuick{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;padding:4px 8px}
 #chQuick button{padding:3px 8px;font-size:13px;white-space:nowrap;flex:0 0 auto}
+@media (hover:hover) and (pointer:fine){#chQuick{flex-wrap:wrap;overflow:visible}}
 #chForm{display:flex;gap:6px;padding:8px;border-top:1px solid #ffffff22}
 #chForm input{flex:1;min-width:0;user-select:text;-webkit-user-select:text}
 #chMic{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;font-size:18px;padding:6px 10px}
@@ -651,7 +660,9 @@ function act(seat,a){
   } else {S.turn=nextActive(seat);commit();}
   return;
  }
- if(S.phase==='handEnd'&&a.type==='next'&&seat===mySeat&&isHost){nextHand();}
+ if(S.phase==='handEnd'&&a.type==='next'&&((seat===mySeat&&isHost)||(S.result&&S.result.bm&&S.seats[seat].type==='human'))){nextHand();}
+ // Sitzordnung ändern (nur Gastgeber, nach einem Bummerl): zurück an den Tisch, Bummerl-Stand bleibt
+ if(S.phase==='handEnd'&&a.type==='seats'&&isHost&&seat===mySeat&&S.result&&S.result.bm){S.scores=[0,0];S.phase='lobby';S.turn=null;swapSel=-1;commit();}
 }
 
 function finishBidding(){
@@ -706,10 +717,12 @@ function endHand(win,base,text){
  if(S.scores[win]>=24){
   const l=1-win;const n=(prev[l]===23&&prev[win]===0)?4:S.scores[l]===0?2:1;
   S.bummerl[l]+=n;S.result.bm={l,n};
+  if(!S.bmLog)S.bmLog=[];S.bmLog.push({l,n,sc:S.scores.slice(),tm:[0,1].map(t=>[t,t+2].map(s=>S.seats[s].name))});
  }
  S.phase='handEnd';S.turn=null;if(SIM)return;ev('end',{win});commit();
 
- const hn=S.handNo;phaseTimer=setTimeout(()=>{if(S&&S.handNo===hn&&S.phase==='handEnd')nextHand();},S.result.bm?11000:7500);
+ if(S.result.bm)return; // nach einem Bummerl entscheiden die Spieler, wie es weitergeht
+ const hn=S.handNo;phaseTimer=setTimeout(()=>{if(S&&S.handNo===hn&&S.phase==='handEnd')nextHand();},7500);
 }
 function nextHand(){
  if(S.phase!=='handEnd')return;
@@ -726,6 +739,7 @@ function viewFor(seat){
  const g=S.game?GAME[S.game]:null;
  const v={seq:S.seq,me:seat,phase:S.phase,handNo:S.handNo,code:room,host:isHost&&seat===mySeat,
   seats:S.seats.map(x=>({name:x.name,type:x.type,off:!!x.off})),dealer:S.dealer,rufer:S.rufer,turn:S.turn,
+ bmLog:S.bmLog||[],
   scores:S.scores,bummerl:S.bummerl,ev:S.ev,chat:S.chat,herz:S.herz,spritzOn:S.spritzOn,enabled:S.enabled,
   watchers:(S.watchers||[]).map(w=>w.name),hostId:S.hostId||null,succ:successors()};
  if(S.phase==='spritz'&&S.sp)v.spPend=S.sp.pending.slice();
@@ -770,8 +784,8 @@ function pushViews(){
 function commit(){
  if(SIM)return;
  S.seq++;
- mySeat=Math.max(0,S.seats.findIndex(x=>x.id===myId));
- render(viewFor(mySeat));
+ const si=S.seats.findIndex(x=>x.id===myId);mySeat=Math.max(0,si);
+ render(si>=0?viewFor(si):Object.assign(spectView(),{host:true}));
  if(online){pushViews();queuePut('state',JSON.stringify(packState()));}
  scheduleAI();
 }
@@ -1156,7 +1170,7 @@ function hostNet(){
   else if(parts.length===2)handle(parts[0],parts[1],d);
   else if(parts[0]==='j')lastSeen[parts[1]]=Date.now();
  });
- netTimer=setInterval(hostTick,15000);
+ netTimer=setInterval(hostTick,10000);
 }
 function hostTick(){
  if(!S||!isHost)return;
@@ -1178,6 +1192,7 @@ function fillFromWatchers(){
  return ch;
 }
 function joinPlayer(id,d){
+ if(d&&d.t&&Date.now()-d.t>600000)return; // altes Lebenszeichen (Gerät längst weg)
  lastSeen[id]=Date.now();
  if(id===myId)return;
  if(!S.watchers)S.watchers=[];
@@ -1193,6 +1208,7 @@ function joinPlayer(id,d){
  commit();
 }
 function leavePlayer(id){
+ if(id===myId)return; // der Gastgeber selbst (z. B. nach einer Übernahme) bleibt sitzen
  if(S.watchers&&S.watchers.some(w=>w.id===id)){S.watchers=S.watchers.filter(w=>w.id!==id);commit();return;}
  const s=S.seats.findIndex(x=>x.id===id&&x.type==='human');if(s<0)return;
  toast(S.seats[s].name+' hat den Tisch verlassen.');
@@ -1218,16 +1234,18 @@ async function takeOver(){
   for(let i=0;i<6;i++){const raw=await fbGet('state').catch(()=>null);st=raw?JSON.parse(raw):null;if(st&&(st.hostId===myId||i>=3))break;await sleep(800);}
   if(!st){toast('Tisch konnte nicht übernommen werden.');return;}
   stopNet();
-  const old=st.hostId!==myId?st.hostId:null;
+  const prevHost=V&&V.hostId;
+  const old=prevHost&&prevHost!==myId?prevHost:(st.hostId!==myId?st.hostId:null);
   S=st;S.hostId=myId;isHost=true;online=true;
-  if(old){const s=S.seats.findIndex(x=>x.id===old&&x.type==='human');if(s>=0)S.seats[s]={type:'ai',name:aiName(),prevId:old};}
+  if(old){const s=S.seats.findIndex(x=>x.id===old&&x.type==='human');if(s>=0)S.seats[s]={type:'ai',name:aiName(),prevId:old};
+   await fbDel('in/j/'+old).catch(()=>{});} // sonst bekäme der abgestürzte Gastgeber durch sein altes Lebenszeichen den Platz gleich zurück
   lastSeen={};const now=Date.now();S.seats.forEach(x=>{if(x.id)lastSeen[x.id]=now;});(S.watchers||[]).forEach(w=>lastSeen[w.id]=now);
   fillFromWatchers();
-  fbPut('meta/hostId',myId).catch(()=>{});fbDel('in/j/'+myId);
+  fbPut('meta/hostId',myId).catch(()=>{});fbPut('meta/ping',Date.now()).catch(()=>{});
   aiTimer=null;spKey='';clearTimeout(phaseTimer);
   if(S.phase==='trickEnd')phaseTimer=setTimeout(()=>{if(S&&S.phase==='trickEnd')resolveTrick();},900);
   if(S.phase==='trumpShow')armShow(800);
-  if(S.phase==='handEnd')phaseTimer=setTimeout(()=>{if(S&&S.phase==='handEnd')nextHand();},6000);
+  if(S.phase==='handEnd'&&!(S.result&&S.result.bm))phaseTimer=setTimeout(()=>{if(S&&S.phase==='handEnd')nextHand();},6000);
   hostNet();$('#conn').style.display='none';
   toast('Du bist jetzt Gastgeber dieses Tisches.');
   commit();
@@ -1258,13 +1276,13 @@ function clientJoin(code){
    if(age>65000){c.textContent='Keine Verbindung zum Gastgeber …';c.style.display='block';}else c.style.display='none';
    // Gastgeber verschwunden? Der nächste Mitspieler in der Liste übernimmt den Tisch.
    const idx=V&&V.succ?V.succ.indexOf(myId):-1;
-   if(idx>=0&&age>35000+idx*25000)fbGet('meta/ping').then(p=>{if(Date.now()-(p||0)>32000)takeOver();}).catch(()=>{});
+   if(idx>=0&&age>25000+idx*15000)fbGet('meta/ping').then(p=>{if(Date.now()-(p||0)>24000)takeOver();}).catch(()=>{});
   },10000);
   showScreen('lobby');renderLobby({seats:[],code:room,host:false,phase:'lobby'});
  }).catch(()=>{toast('Keine Internetverbindung?');leaveTable();});
 }
 function norm(v){
- v.watchers=v.watchers||[];v.succ=v.succ||[];if(v.phase==='spritz')v.spPend=v.spPend||[]; v.hand=v.hand||[];v.trick=v.trick||[];v.counts=v.counts||[0,0,0,0];v.open=v.open||{};v.melds=v.melds||[];v.ev=v.ev||[];v.tricks=v.tricks||[0,0,0,0];v.seats=v.seats||[];
+ v.watchers=v.watchers||[];v.succ=v.succ||[];v.bmLog=(v.bmLog||[]).map(b=>({...b,tm:b.tm||[[],[]],sc:b.sc||[0,0]}));if(v.phase==='spritz')v.spPend=v.spPend||[]; v.hand=v.hand||[];v.trick=v.trick||[];v.counts=v.counts||[0,0,0,0];v.open=v.open||{};v.melds=v.melds||[];v.ev=v.ev||[];v.tricks=v.tricks||[0,0,0,0];v.seats=v.seats||[];
  if(v.lastTrick)v.lastTrick.cards=v.lastTrick.cards||[];
  if(v.prompt&&v.prompt.type==='play'){v.prompt.legal=v.prompt.legal||[];v.prompt.melds=v.prompt.melds||{};}
  if(v.prompt&&v.prompt.type==='bid')v.prompt.opts=v.prompt.opts||[];
@@ -1277,7 +1295,7 @@ function send(a){
 }
 function leaveTable(){
  clearTimeout(aiTimer);aiTimer=null;clearTimeout(phaseTimer);
- if(online&&room){if(isHost&&S){const su=successors().filter(id=>id!==myId);if(su.length)handOver(su[0]);else fetch(`${FB_ROOT}/${room}.json`,{method:'DELETE'});}else fbDel('in/j/'+myId);}
+ if(online&&room){if(isHost&&S){const su=successors().filter(id=>id!==myId&&!(S.seats.find(x=>x.id===id)||{}).off).sort((a,b)=>(lastSeen[b]||0)-(lastSeen[a]||0));const all=successors().filter(id=>id!==myId);if(all.length){handOver(su[0]||all[0]);fetch(fbUrl("in/j/"+myId),{method:"DELETE",keepalive:true}).catch(()=>{});}else fetch(`${FB_ROOT}/${room}.json`,{method:'DELETE'});}else fbDel('in/j/'+myId);}
  clearTimeout(spTimer);
  stopNet();chatStop();S=null;V=null;online=false;isHost=false;room=null;
  EL.forEach(e=>e.remove());EL.clear();
@@ -1294,7 +1312,7 @@ function showScreen(n){
 }
 function render(v){
  V=v;chatFromView(v);
- if(v.phase==='lobby'){showScreen('lobby');renderLobby(v);processEvents(v);return;}
+ if(v.phase==='lobby'){$('#res').classList.remove('show');resKey='';$('#prompt').classList.remove('show');showScreen('lobby');renderLobby(v);processEvents(v);return;}
  showScreen('game');
  processEvents(v);
  renderTable(v);renderBar(v);renderPrompt(v);renderResult(v);renderFlip(v);
@@ -1429,6 +1447,9 @@ function renderSeats(v,L){
   o+=`<div class="${cls.join(' ')}" data-r="${r}" style="left:${p.x}px;top:${p.y}px">${tm}<div class="nm">${s===v.me&&!v.spect?'Du':esc(x.name)}${x.type==='ai'?' 🤖':''}</div>${ga?`<div class="ga">${ga}</div>`:''}${tg.length?`<div class="tg">${tg.join('')}</div>`:''}</div>`;
  }
  $('#seats').innerHTML=o;
+ // Ansage-Schild nicht über den Rand hinausragen lassen
+ const tw=$('#table').getBoundingClientRect();
+ $('#seats').querySelectorAll('.ga').forEach(g=>{const r=g.getBoundingClientRect();let dx=0;if(r.left<tw.left+4)dx=tw.left+4-r.left;else if(r.right>tw.right-4)dx=tw.right-4-r.right;if(dx)g.style.transform='translateX('+dx+'px)';});
  // Zuschauer-Hinweis
  const wb=$('#watchBar');
  if(v.spect){wb.textContent='👁 Du schaust zu – sobald ein Platz frei wird, rückst du automatisch nach.';wb.style.top='auto';wb.style.bottom=(20+L.ch*L.so)+'px';wb.style.display='block';}
@@ -1462,7 +1483,9 @@ let promptKey='';
 function renderPrompt(v){
  const P=$('#prompt'),p=v.prompt;
  const L=LAY||layout();
- P.style.top=L.cy+'px';
+ // Hochformat: unter die Namen der Seitenspieler rücken, damit man sie (und ihre Ansagen) sieht
+ if(L.portrait){const ext=L.cw*L.so*0.3*2+L.cw*L.so/2;P.style.top=(L.cy-ext+L.lf*0.4)+'px';P.style.transform='translate(-50%,0)';P.style.maxWidth='94%';}
+ else{P.style.top=L.cy+'px';P.style.transform='';P.style.maxWidth=Math.max(260,L.w-2*(22+L.ch*L.so))+'px';}
  if(!p||p.type==='play'||v.phase==='handEnd'){P.classList.remove('show');promptKey='';return;}
  const key=v.seq+p.type;if(key===promptKey)return;promptKey=key;
  let h='';
@@ -1502,9 +1525,27 @@ function renderResult(v){
  h+=`<div class="small">${r.base} Punkt${r.base>1?'e':''}${parts.length?' · '+parts.join(' · '):''}</div>`;
  h+=`<div style="margin-top:8px;font-size:18px">Wir <b>${v.scores[me]}</b> : <b>${v.scores[1-me]}</b> Sie</div>`;
  if(r.bm){const lost=r.bm.l===me;h+=`<div class="bm">${lost?'Ihr bekommt':'Die Gegner bekommen'} ${r.bm.n===4?'einen Retourschneider (4 Bummerl)':r.bm.n===2?'einen Schneider (2 Bummerl)':'ein Bummerl'}!</div>`;}
- h+=v.host||!online?`<button id="btnNext" style="margin-top:10px;width:100%">Nächstes Spiel</button>`:`<div class="small" style="margin-top:10px">Nächstes Spiel beginnt gleich …</div>`;
+ if(r.bm){
+  // Bummerl-Übersicht: alle Bummerl dieser Runde + Stand je Spieler
+  const log=v.bmLog||[],per={};
+  log.forEach(b=>{b.tm.forEach((names,t)=>names.forEach(n=>{per[n]=(per[n]||0)+(t===b.l?b.n:0);}));});
+  const rows=log.map((b,i)=>`<tr><td>${i+1}.</td><td>${b.tm[b.l].map(esc).join(' &amp; ')}</td><td>${b.sc[1-b.l]}:${b.sc[b.l]}</td><td><b>${b.n}</b></td></tr>`).join('');
+  const pl=Object.keys(per).sort((a,b)=>per[a]-per[b]).map(n=>`<span class="bmP">${esc(n)} <b>${per[n]}</b></span>`).join('');
+  h+=`<div class="bmBox"><div class="bmT">Bummerl-Übersicht · Wir <b>${v.bummerl[me]}</b> : <b>${v.bummerl[1-me]}</b> Sie</div>
+   <table class="bmTab"><tr><th>#</th><th>bekommen</th><th>Stand</th><th>B.</th></tr>${rows}</table>
+   <div class="bmPl">${pl}</div></div>`;
+  if(v.spect)h+=`<div class="small" style="margin-top:10px">Die Spieler entscheiden, wie es weitergeht …</div>`;
+  else{
+   h+=`<button id="btnNext" style="margin-top:10px;width:100%">Noch ein Bummerl</button>`;
+   if(online&&v.host)h+=`<button class="sec" id="btnSeats" style="margin-top:8px;width:100%">Sitzordnung ändern</button>`;
+   h+=`<button class="sec red" id="btnBmLeave" style="margin-top:8px;width:100%">${!online?'Spiel beenden':v.host?'Tisch übergeben &amp; Spiel verlassen':'Spiel verlassen'}</button>`;
+  }
+ }
+ else h+=v.host||!online?`<button id="btnNext" style="margin-top:10px;width:100%">Nächstes Spiel</button>`:`<div class="small" style="margin-top:10px">Nächstes Spiel beginnt gleich …</div>`;
  $('#resBody').innerHTML=h;
  const bn=$('#btnNext');if(bn)bn.onclick=()=>{ac();send({type:'next'});};
+ const bs=$('#btnSeats');if(bs)bs.onclick=()=>{ac();send({type:'seats'});};
+ const bl=$('#btnBmLeave');if(bl)bl.onclick=()=>{ac();if(online&&v.host&&!successors().filter(id=>id!==myId).length&&!confirm('Es spielt sonst niemand mit – der Tisch wird geschlossen. Trotzdem verlassen?'))return;leaveTable();};
  setTimeout(()=>{if(V&&V.phase==='handEnd'&&V.handNo===v.handNo)R.classList.add('show');},900);
 }
 function processEvents(v){
@@ -1640,7 +1681,7 @@ $('#gdDefault').onclick=()=>{$('#gdList').querySelectorAll('input').forEach(i=>i
 // ---------- Chat ----------
 let chatSeen=new Set(),chatUnread=0,chatFirst=true;
 function chatFromView(v){if(!online)return;const a=v.chat||[];for(const m of a)if(m)chatAdd(m.k,m,chatFirst);chatFirst=false;}
-const QUICK=['Servus!','Gut gespielt!','Mah, Pech!','Hopp, weiter!','Spritz di!','😂','👍','🍀'];
+const QUICK=['Servus!','Gut gespielt!','Mah, Pech!','Hopp, weiter!','Spritz di!','Mei Föhla',"Gibt's jo net",'Schaaskoartn😵‍💫','Wödklasse💪','Geh wosch da de Händ🙏','😂','👍','🍀'];
 $('#chQuick').innerHTML=QUICK.map(q=>`<button class="sec" type="button">${q}</button>`).join('');
 $('#chQuick').querySelectorAll('button').forEach(b=>b.onclick=()=>chatSend(b.textContent));
 function chatStart(){
