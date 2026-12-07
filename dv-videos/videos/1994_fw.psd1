@@ -14,4 +14,5 @@
     TitelBild   = 165
     AbspannBild = 337
     CoverBild   = 170
+    Musik       = 'gentle-acoustic-guitar_universfield_pixabay.mp3'
 }

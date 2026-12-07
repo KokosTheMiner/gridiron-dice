@@ -13,6 +13,9 @@ $ff  = Join-Path $bin 'ffmpeg.exe'
 $ffp = Join-Path $bin 'ffprobe.exe'
 
 $c = Invoke-Expression (Get-Content -Raw -Encoding UTF8 $Config)
+$inv = [Globalization.CultureInfo]::InvariantCulture
+# eigene Musik pro Video (Dateiname im Vorlagen-Ordner); ein Stueck hoechstens fuer 6 Videos verwenden, siehe MUSIK.md
+if ($c.Musik) { $Musik = Join-Path 'D:\DV-Videos fertig\_Vorlagen\Musik' $c.Musik }
 $work = Join-Path $env:TEMP ('dvfin_' + [IO.Path]::GetFileNameWithoutExtension($Config))
 New-Item -ItemType Directory -Force $work | Out-Null
 $utf8 = New-Object Text.UTF8Encoding $false
@@ -87,7 +90,25 @@ $trf = Save-Text 'stab.trf' ''
 Invoke-FF @('-i', $c.Quelle, '-an', '-vf', "$deint,vidstabdetect=shakiness=5:accuracy=15:result='$trf'", '-f', 'null', '-')
 $stab = "vidstabtransform=input='$trf':smoothing=15:zoom=4:optzoom=0:maxshift=12:maxangle=0.02:crop=black:interpol=bicubic,unsharp=5:5:0.4:3:3:0.2"
 $fm = Save-Text 'main.txt' "$deint,$stab,hqdn3d=1.5:1.5:4:4,$rand"
-Invoke-FF @('-i', $c.Quelle, '-/vf', (Join-Path $work 'main.txt'), '-af', 'aresample=48000,loudnorm=I=-17:TP=-1.5:LRA=11',
+# Ton: Laufwerksgeraeusch der Kamera herausfiltern, Lautstaerke angleichen aber hoechstens +8 dB
+# (leise Aufnahmen bestehen fast nur aus Laufwerksgeraeusch - das soll nicht hochgezogen werden)
+#   bis 1997 Sony Video8 (1. Kamera), 1998-2002 Sony Video8 (2. Kamera), ab 2003 Sony TRV740 Digital8 (nur wenn noetig)
+#   pro Video ueberschreibbar: Kamera = 'video8a'|'video8b'|'digital8', Entrauschen = $false oder eigener Filter-Text
+$jahr = [int]$c.Jahr
+$kamera = if ($c.Kamera) { $c.Kamera } elseif ($jahr -le 1997) { 'video8a' } elseif ($jahr -le 2002) { 'video8b' } else { 'digital8' }
+$entr = switch ($kamera) {
+    'video8a' { 'highpass=f=90,afftdn=nr=15:nf=-45:tn=1,' }
+    'video8b' { 'highpass=f=90,afftdn=nr=15:nf=-45:tn=1,' }   # vorlaeufig wie video8a - beim ersten Video ab 1998 pruefen
+    default   { '' } }
+if ($c.Entrauschen -is [bool] -and -not $c.Entrauschen) { $entr = '' } elseif ($c.Entrauschen -is [string]) { $entr = "$($c.Entrauschen)," }
+$ErrorActionPreference = 'Continue'
+$lr = & $ff -hide_banner -i $c.Quelle -vn -af ebur128 -f null - 2>&1 | Out-String
+$ErrorActionPreference = 'Stop'
+$lI = [double]::Parse(([regex]::Matches($lr, 'I:\s+(-?[\d\.]+) LUFS') | Select-Object -Last 1).Groups[1].Value, $inv)
+$gain = [math]::Max(-10, [math]::Min(8, -17 - $lI))
+Write-Host ("   Ton: Kamera {0}, Original {1} LUFS, Verstaerkung {2} dB" -f $kamera, $lI.ToString('0.0', $inv), $gain.ToString('0.0', $inv))
+$af = "aresample=48000,$($entr)volume=$($gain.ToString('0.##', $inv))dB,alimiter=limit=0.9:level=0"
+Invoke-FF @('-i', $c.Quelle, '-/vf', (Join-Path $work 'main.txt'), '-af', $af,
     '-c:v', 'libx264', '-crf', '12', '-preset', 'fast', '-c:a', 'pcm_s16le', '-ar', '48000', (Join-Path $work 'main.mkv'))
 
 # ---------- 3) Abspann (8 s) ----------
