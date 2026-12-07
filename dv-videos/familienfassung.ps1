@@ -135,7 +135,9 @@ if ($lastS -and (-not $lastE -or [double]::Parse($lastE.Groups[1].Value, $inv) -
     $mEnd = [double]::Parse($lastS.Groups[1].Value, $inv) }
 Write-Host ("   Musik klingt bis {0} s" -f (N $mEnd))
 $mEnd = [math]::Min($md, $mEnd + 0.3)
-$Bs = [math]::Max(0, $mEnd - 103); $BLm = $mEnd - $Bs; $xf = 3
+# Schlussteil des Stuecks hoechstens 103 s, bei kurzen Videos kuerzer (damit vorne noch Musik-Anfang bleibt)
+$tail = [math]::Min(103, [math]::Max(8, $T - 8))
+$Bs = [math]::Max(0, $mEnd - $tail); $BLm = $mEnd - $Bs; $xf = 3
 $A = $T - $BLm + $xf
 $thumb = Join-Path $work 'thumb.jpg'
 $tTU = Save-Text 'cover_unter.txt' $c.Untertitel; $tZ = Save-Text 'cover_zeit.txt' (Spaced "$($c.Zeit)")
