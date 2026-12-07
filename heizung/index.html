@@ -1154,7 +1154,7 @@ function renderHeute() {
   const kwhHgt = tp.hgt ? T.kwh / tp.hgt : null;
   $("tiles").innerHTML = [
     ["Holz", `${num(T.kg)} <small>kg</small>`, `${fmtFills(T.fills)} ${T.fills === 1 ? "Füllung" : "Füllungen"} · ${num(T.kg / S.cfg.kgRm, 1)} rm`, "var(--holz)"],
-    ["Pelletsofen", fmtDur(T.h).replace(/ (\w+)$/, " <small>$1</small>"), "Laufzeit", "var(--ok)"],
+    ["Pelletsofen", fmtDur(T.h).replace(/ (\w+)$/, " <small>$1</small>"), (() => { const kg = etaPelKg(p.from, p.to); return kg != null ? `Laufzeit · ${num(kg)} kg verbraucht` : "Laufzeit"; })(), "var(--ok)"],
     ["Pellets", `${num(T.sacks)} <small>${T.sacks === 1 ? "Sack" : "Säcke"}</small>`, `${num(T.pkg)} kg nachgefüllt`, "var(--pellet)"],
     ["Energie", `${num(T.kwh)} <small>kWh</small>`, "geschätzt (Holz + Pellets)", "var(--ofen)"],
     ["Außentemperatur", tp.mean != null ? `${num(tp.mean, 1)} <small>°C Ø</small>` : "–", tp.min != null ? `min ${num(tp.min, 1)}° · max ${num(tp.max, 1)}°` : "wird geladen…", "var(--kalt)"],
@@ -2513,6 +2513,7 @@ const KX_SERIEN = [   // k = Spalte im Archiv, p = Streifen (a = °C/%, w = kW, 
   { g: "Kessel", k: "kwHolz", n: "Leistung Holz", c: "#c678dd", p: "w", u: "kW",
     alt: (r, val) => val(r, "holzSt") == null && val(r, "holz") != null ? (val(r, "holz") ? val(r, "leist") : 0) : null },   // vor 6.12.: Anforderung während des Abbrands
   { g: "Kessel", k: "kwPel", n: "Leistung Pellets", c: "#7cbf6b", p: "w", u: "kW" },
+  { g: "Kessel", k: "kwPelKg", n: "Pellets aus Verbrauch", c: "#d7e36a", p: "w", u: "kW" },   // kg-Zähler × 4,8 kWh × 90 %, 60-min-Mittel (ab 7.12.)
   { g: "Kessel", k: "leist", n: "Anforderung", c: "#c678dd", p: "w", u: "kW", dash: 1 },
   { g: "Kessel", k: "geblU", n: "Abgasgebläse", c: "#9fa8b3", p: "r", u: "U/min" },
   { g: "Kessel", k: "druck", n: "Anlagendruck", c: "#abb2bf", p: "b", u: "bar", d: 2 },
@@ -2523,6 +2524,7 @@ const KX_SERIEN = [   // k = Spalte im Archiv, p = Streifen (a = °C/%, w = kW, 
   { g: "Puffer & Wasser", k: "p4", n: "Puffer unten", c: "#56b6c2", p: "a", u: "°C" },
   { g: "Puffer & Wasser", k: "ww", n: "Warmwasser", c: "#ff79c6", p: "a", u: "°C" },
   { g: "Puffer & Wasser", k: "aussen", n: "Außentemperatur", c: "#9ad1ff", p: "a", u: "°C", d: 1 },
+  { g: "Pellets", k: "behaelter", n: "Tagesbehälter", c: "#e5c07b", p: "k", u: "kg" },
   { g: "Pumpen", k: "kpumpe", n: "Kesselpumpe", c: "#98c379", p: "u", u: "%" },
   { g: "Pumpen", k: "fwmPumpe", n: "Warmwasser-Pumpe", c: "#56b6c2", p: "u", u: "%" },
   { g: "Pumpen", k: "beimisch", n: "Beimischpumpe", c: "#e5c07b", p: "u", u: "%" },
@@ -2622,6 +2624,7 @@ function kxDraw() {
   if (sel.some(s => s.p === "b")) panels.push({ p: "b", h: 60 });
   if (sel.some(s => s.p === "u")) panels.push({ p: "u", h: 70 });
   if (sel.some(s => s.p === "r")) panels.push({ p: "r", h: 60 });
+  if (sel.some(s => s.p === "k")) panels.push({ p: "k", h: 60 });
   let y = 8; for (const P of panels) { P.y = y; y += P.h + 18; }
   const laneY = y, laneH = 14; y += lanes.length * (laneH + 3) + (lanes.length ? 4 : 0);
   const H = y + 18;
@@ -2647,11 +2650,12 @@ function kxDraw() {
     if (P.p === "a") { lo = 0; hi = 100; for (const x of ss) for (const r of rows) { const v = val(r, x.k); if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } } lo = Math.floor(lo / 10) * 10; hi = Math.ceil(hi / 10) * 10; }
     else if (P.p === "w") { lo = 0; hi = 50; for (const x of ss) for (const r of rows) { const v = valS(r, x); if (v != null) hi = Math.max(hi, Math.ceil(v / 10) * 10); } }
     else if (P.p === "u") { lo = 0; hi = 100; }
+    else if (P.p === "k") { lo = 0; hi = 60; }
     else if (P.p === "r") { lo = 0; hi = 1000; for (const r of rows) { const v = val(r, "geblU"); if (v != null) hi = Math.max(hi, Math.ceil(v / 500) * 500); } }
     else { lo = Infinity; hi = -Infinity; for (const r of rows) { const v = val(r, "druck"); if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } } if (!isFinite(lo)) { lo = 1; hi = 2; } lo = Math.floor(lo * 10 - 1) / 10; hi = Math.ceil(hi * 10 + 1) / 10; }
     const Y = v => P.y + P.h - P.h * (v - lo) / (hi - lo || 1); Y.base = Y(Math.max(lo, 0));
     P.Y = Y; P.lo = lo; P.hi = hi;
-    const unit = P.p === "w" ? " kW" : P.p === "b" ? " bar" : P.p === "u" ? " %" : P.p === "r" ? " U/min" : "";
+    const unit = P.p === "w" ? " kW" : P.p === "b" ? " bar" : P.p === "u" ? " %" : P.p === "r" ? " U/min" : P.p === "k" ? " kg" : "";
     const ticks = P.p === "a" ? (() => { const st = (hi - lo) > 150 ? 50 : (hi - lo) > 60 ? 25 : 10, t = []; for (let v = Math.ceil(lo / st) * st; v <= hi; v += st) t.push(v); return t; })() : [lo, (lo + hi) / 2, hi];
     for (const v of ticks) s += `<line x1="${pl}" x2="${W - pr}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" stroke-dasharray="${v === 0 ? "" : "3 4"}"/><text x="${pl - 5}" y="${(Y(v) + 3.5).toFixed(1)}" font-size="10" fill="var(--muted)" text-anchor="end">${num(v, P.p === "b" ? 1 : 0)}</text>`;
     s += `<text x="${W - pr + 5}" y="${P.y + 10}" font-size="10" fill="var(--muted)">${P.p === "a" ? "°C / %" : unit.trim()}</text>`;
@@ -2923,6 +2927,13 @@ const ETA_ZM = {
   pkg: { t: "🛢️ Pellets verbraucht", u: "kg (Kesselzähler)", f: v => num(v), c: "var(--pellet)", d: z => z.pkg },
   pv:  { t: "⚡ Pellets-Volllaststunden", u: "h", f: v => num(v, v && v < 10 ? 1 : 0), c: "var(--ok)", d: z => z.pv }
 };
+// Pellets laut Kesselzähler im Zeitraum (nur Tage, für die der Heimserver Zählerstände hat)
+function etaPelKg(from, to) {
+  if (!ETA_URL || !S.eta?.tage) return null;
+  let sum = null;
+  for (const o of etaDays()) { const t = +new Date(o.d + "T12:00:00"); if (t >= from && t < to && o.pkg != null) sum = (sum || 0) + o.pkg; }
+  return sum;
+}
 function etaDays() {   // je Tag: Zuwachs der Zähler (Stand Tagesende − Stand Vortag)
   const T = S.eta?.tage || {}, ks = Object.keys(T).sort(), out = [];
   ks.forEach((d, i) => {

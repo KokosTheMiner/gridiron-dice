@@ -41,11 +41,12 @@ const VARS = {
 // Neue Spalten nur hinten anhängen!
 const SPALTEN = ["t", "kessel", "soll", "ruecklauf", "abgas", "o2", "puf", "p1", "p2", "p3", "p4", "aussen", "ww", "leist", "druck",
   "kpumpe", "fwmPumpe", "beimisch", "hkpAlt", "hkpFbh", "hkpNeu", "holz", "pel", "tuer", "holzEin",
-  "kwHolz", "kwPel", "holzSt", "pelSt", "pelTaste", "holzVlh", "pelVlh", "geblU"];   // ab 6.12.: pel = Brenner brennt (vorher Taste)
+  "kwHolz", "kwPel", "holzSt", "pelSt", "pelTaste", "holzVlh", "pelVlh", "geblU",
+  "pelKg", "behaelter", "kwPelKg"];   // ab 6.12.: pel = Brenner brennt (vorher Taste) · ab 7.12.: Pellet-Gesamtverbrauch kg, Tagesbehälter kg, kW aus Verbrauch
 const ARCHIV = path.join(DIR, "archiv");
 fs.mkdirSync(ARCHIV, { recursive: true });
 const DEFAULT_CFG = { pufMin: 20, lagerMin: 100, stoerung: true, puffer: true, pellets: true, offline: true,
-  holzNenn: 40, pelNenn: 40, kwhVoll: 160, lernen: 5 };   // kW Nennleistung, kWh je voller Füllung (wird eingelernt), Anzahl Bestätigungen
+  holzNenn: 40, pelNenn: 40, kwhVoll: 160, lernen: 5, kwhKg: 4.8, wirkung: 0.9 };   // kW Nennleistung, kWh je voller Füllung (wird eingelernt), Anzahl Bestätigungen
 
 /* ---------------- Speicher ---------------- */
 let G = { cfg: { ...DEFAULT_CFG }, live: null, verlauf: [], tage: {}, vorschl: [], runs: [], fuell: [], storno: [], subs: {}, warn: {}, seit: Date.now() };
@@ -133,6 +134,18 @@ async function poll() {
 // Echte Leistung aus den Volllaststunden: 1 h Zähler-Zuwachs je Stunde = Nennleistung.
 // Der Zähler springt in 100-s-Schritten → über 20 min mitteln, sonst hüpft die Linie (33/44 kW bei 40 kW).
 const KW_FENSTER = 20 * 60000;
+// Pellet-Leistung aus dem Verbrauch: Zähler in ganzen kg → über 60 min mitteln. kg × Heizwert × Wirkungsgrad = kWh
+const KG_FENSTER = 60 * 60000;
+const kgKw = (dkg, h) => kwRund(Math.min(45, dkg / h * G.cfg.kwhKg * G.cfg.wirkung));
+function leistungKg(t, kg) {
+  const H = G.kgHist || (G.kgHist = []);
+  if (kg == null) return null;
+  H.push([t, kg]);
+  while (H.length > 1 && H[1][0] <= t - KG_FENSTER) H.shift();
+  if (H[0][0] < t - KG_FENSTER - 15 * 60000) H.splice(0, H.length - 1);
+  const a = H[0]; if (!a || t - a[0] < 20 * 60000) return null;
+  return kgKw(kg - a[1], (t - a[0]) / 3600e3);
+}
 function leistung(t, v) {
   const H = G.vlhHist || (G.vlhHist = []);
   H.push([t, v.holzVlh, v.pelVlh]);
@@ -153,6 +166,7 @@ function leistung(t, v) {
 function verarbeite(t, v, err, pv) {
   const kw = leistung(t, v);
   v.kwHolz = kw.kwHolz; v.kwPel = kw.kwPel;
+  v.kwPelKg = leistungKg(t, v.pelKg);
   // Verlauf (für das kleine Diagramm) – Index 8/9 = echte Leistung Holz/Pellets
   G.verlauf.push([t, v.kessel, v.puf, v.aussen, v.abgas, heizt(v.holzZ) ? 1 : 0, pelletAn(v) ? 1 : 0, v.leist, v.kwHolz, v.kwPel]);
   while (G.verlauf.length && G.verlauf[0][0] < t - KEEP_VERLAUF) G.verlauf.shift();
@@ -215,7 +229,7 @@ if (!fs.readdirSync(ARCHIV).some(f => f.endsWith(".jsonl")) && G.verlauf.length)
   }
   log("Archiv aus Verlauf angelegt:", G.verlauf.length, "Zeilen");
 }
-const AN_AUS = new Set(["hkpAlt", "hkpFbh", "hkpNeu", "holz", "pel", "tuer", "holzEin", "holzSt", "pelSt", "pelTaste", "holzVlh", "pelVlh"]);   // beim Zusammenfassen Maximum statt Mittel
+const AN_AUS = new Set(["hkpAlt", "hkpFbh", "hkpNeu", "holz", "pel", "tuer", "holzEin", "holzSt", "pelSt", "pelTaste", "holzVlh", "pelVlh", "pelKg"]);   // beim Zusammenfassen Maximum statt Mittel
 function kwNachrechnen(rows) {
   const iT = 0, iHV = SPALTEN.indexOf("holzVlh"), iPV = SPALTEN.indexOf("pelVlh"), iKH = SPALTEN.indexOf("kwHolz"), iKP = SPALTEN.indexOf("kwPel");
   let j = 0;
@@ -229,10 +243,20 @@ function kwNachrechnen(rows) {
     if (r[iHV] != null && a[iHV] != null) r[iKH] = kwRund(Math.min(60, (r[iHV] - a[iHV]) / h * G.cfg.holzNenn));
     if (r[iPV] != null && a[iPV] != null) r[iKP] = kwRund(Math.min(45, (r[iPV] - a[iPV]) / h * G.cfg.pelNenn));
   }
+  // kW aus dem Pelletverbrauch (60-min-Fenster)
+  const iKG = SPALTEN.indexOf("pelKg"), iKK = SPALTEN.indexOf("kwPelKg");
+  j = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i]; if (r[iKG] == null) continue;
+    while (j < i && rows[j + 1][iT] <= r[iT] - KG_FENSTER) j++;
+    let a = null; for (let k = j; k < i; k++) if (rows[k][iKG] != null && r[iT] - rows[k][iT] <= KG_FENSTER + 15 * 60000) { a = rows[k]; break; }
+    if (!a || r[iT] - a[iT] < 20 * 60000) continue;
+    r[iKK] = kgKw(r[iKG] - a[iKG], (r[iT] - a[iT]) / 3600e3);
+  }
   return rows;
 }
 function archivLesen(von, bis, max) {
-  const rows = [], von0 = von; von -= KW_FENSTER;   // für die kW-Glättung etwas früher anfangen
+  const rows = [], von0 = von; von -= KG_FENSTER;   // für die kW-Glättung etwas früher anfangen
   for (let d = new Date(ymd(von) + "T12:00:00Z"), ende = ymd(bis), n = 0; n < 400; n++, d.setUTCDate(d.getUTCDate() + 1)) {
     const tag = d.toISOString().slice(0, 10);
     if (tag > ende) break;
