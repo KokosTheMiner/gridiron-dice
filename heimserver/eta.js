@@ -179,7 +179,8 @@ function verarbeite(t, v, err, pv) {
       } else if (t - G.tuer.t > 90 * 60000) G.tuer = null;
     }
     const neuerBetrieb = v.holzHb != null && pv.holzHb != null && v.holzHb > pv.holzHb;
-    if (neuerBetrieb && !G.tuer && !G.fuell.some(f => t - f.t < 6 * 3600e3)) neueFuellung(t, pv.holzVlh, "neuer Heizbetrieb (Tür nicht erkannt)");
+    if (neuerBetrieb && !G.tuer && !G.fuell.some(f => !f.fertig || t - f.t < 6 * 3600e3))   // wartet noch eine Füllung auf ihren Abbrand → gehört dazu
+      neueFuellung(t, pv.holzVlh, "neuer Heizbetrieb (Tür nicht erkannt)");
     fuellungFortschreiben(t, v);
 
     // Pelletsbrenner ein/aus
@@ -276,7 +277,7 @@ function abschliessen(f, t) {
     f.anteil = viertel(f.kwh / G.cfg.kwhVoll);
     if (f.ok != null && f.kwh > 20) { f.best = t; lerne(); }          // Menge vorher schon von Hand angegeben → daraus lernen
     else if (gelernt() >= G.cfg.lernen) f.ok = f.anteil;   // genug eingelernt → ohne Nachfrage übernehmen
-  } else f.anteil = null;                             // kein Abbrand erkannt
+  } else { f.anteil = null; G.storno.push("eta-fill-" + f.t); }   // kein Abbrand → Eintrag wieder entfernen
   log("Füllung abgeschlossen:", new Date(f.t).toLocaleString("de-AT"), f.kwh, "kWh →", f.anteil);
 }
 function fuellungFortschreiben(t, v) {
@@ -448,6 +449,12 @@ if (!G.mig61) {
     }
   } catch (e) { log("Nachholen fehlgeschlagen", e.message); }
   G.mig61 = Date.now(); touch();
+}
+
+// Einmalig (7.12.2026): Füllungen ohne Abbrand (doppelt erkannt, z. B. 6.12. 09:07) aus dem Heizbuch entfernen
+if (!G.mig71) {
+  for (const f of G.fuell) if (f.fertig && f.anteil == null && !G.storno.includes("eta-fill-" + f.t)) { G.storno.push("eta-fill-" + f.t); log("Füllung ohne Abbrand storniert:", new Date(f.t).toLocaleString("de-AT")); }
+  G.mig71 = Date.now(); touch();
 }
 
 // Beim Start: kW im kurzen Verlauf (Karte "Kessel jetzt") mit der geglätteten Berechnung aus dem Archiv neu setzen
