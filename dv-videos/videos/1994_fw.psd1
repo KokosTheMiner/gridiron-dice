@@ -15,4 +15,5 @@
     AbspannBild = 337
     CoverBild   = 170
     Musik       = 'gentle-acoustic-guitar_universfield_pixabay.mp3'
+    Weg         = @(,@(294.2, 299.3))   # Bandluecke Bildstoerung + grau + stumm
 }

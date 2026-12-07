@@ -86,10 +86,17 @@ Invoke-FF ($in + @('-/filter_complex', (Join-Path $work 'intro.txt'), '-map', '[
 # ---------- 2) Hauptfilm ----------
 Write-Host '2/4 Hauptfilm ...'
 # milde Stabilisierung (2 Durchgaenge): wenig Zoom (4 %), Wackeln nur gedaempft
+# optional Weg = @(,@(von, bis), ...) in Sekunden des Rohschnitts: Bandluecken (grau/stumm) herausschneiden
+$selV = ''; $selA = ''
+if ($c.Weg) {
+    $bw = ($c.Weg | ForEach-Object { "between(t,$(([double]$_[0]).ToString($inv)),$(([double]$_[1]).ToString($inv)))" }) -join '+'
+    $selV = "select='not($bw)',setpts=N/FRAME_RATE/TB,"
+    $selA = "aselect='not($bw)',asetpts=N/SR/TB,"
+}
 $trf = Save-Text 'stab.trf' ''
-Invoke-FF @('-i', $c.Quelle, '-an', '-vf', "$deint,vidstabdetect=shakiness=5:accuracy=15:result='$trf'", '-f', 'null', '-')
+Invoke-FF @('-i', $c.Quelle, '-an', '-vf', "$selV$deint,vidstabdetect=shakiness=5:accuracy=15:result='$trf'", '-f', 'null', '-')
 $stab = "vidstabtransform=input='$trf':smoothing=15:zoom=4:optzoom=0:maxshift=12:maxangle=0.02:crop=black:interpol=bicubic,unsharp=5:5:0.4:3:3:0.2"
-$fm = Save-Text 'main.txt' "$deint,$stab,hqdn3d=1.5:1.5:4:4,$rand"
+$fm = Save-Text 'main.txt' "$selV$deint,$stab,hqdn3d=1.5:1.5:4:4,$rand"
 # Ton: Laufwerksgeraeusch der Kamera herausfiltern, Lautstaerke angleichen aber hoechstens +8 dB
 # (leise Aufnahmen bestehen fast nur aus Laufwerksgeraeusch - das soll nicht hochgezogen werden)
 #   bis 1997 Sony Video8 (1. Kamera), 1998-2002 Sony Video8 (2. Kamera), ab 2003 Sony TRV740 Digital8 (nur wenn noetig)
@@ -107,7 +114,7 @@ $ErrorActionPreference = 'Stop'
 $lI = [double]::Parse(([regex]::Matches($lr, 'I:\s+(-?[\d\.]+) LUFS') | Select-Object -Last 1).Groups[1].Value, $inv)
 $gain = [math]::Max(-10, [math]::Min(8, -17 - $lI))
 Write-Host ("   Ton: Kamera {0}, Original {1} LUFS, Verstaerkung {2} dB" -f $kamera, $lI.ToString('0.0', $inv), $gain.ToString('0.0', $inv))
-$af = "aresample=48000,$($entr)volume=$($gain.ToString('0.##', $inv))dB,alimiter=limit=0.9:level=0"
+$af = "$($selA)aresample=48000,$($entr)volume=$($gain.ToString('0.##', $inv))dB,alimiter=limit=0.9:level=0"
 Invoke-FF @('-i', $c.Quelle, '-/vf', (Join-Path $work 'main.txt'), '-af', $af,
     '-c:v', 'libx264', '-crf', '12', '-preset', 'fast', '-c:a', 'pcm_s16le', '-ar', '48000', (Join-Path $work 'main.mkv'))
 

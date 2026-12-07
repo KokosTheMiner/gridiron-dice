@@ -15,4 +15,5 @@
     AbspannBild = 693
     CoverBild   = 12
     Musik       = 'gentle-guitar-melody_moonpub_pixabay.mp3'
+    Weg         = @(,@(232.6, 242.3))   # Bandluecke grau + stumm
 }
