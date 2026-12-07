@@ -90,7 +90,9 @@ Write-Host '2/4 Hauptfilm ...'
 $selV = ''; $selA = ''
 if ($c.Weg) {
     $bw = ($c.Weg | ForEach-Object { "between(t,$(([double]$_[0]).ToString($inv)),$(([double]$_[1]).ToString($inv)))" }) -join '+'
-    $selV = "select='not($bw)',setpts=N/FRAME_RATE/TB,"
+    # Zeitstempel fest aus der Bildrate der Quelle neu zaehlen - N/FRAME_RATE/TB liess hier jede Sekunde ein Bild ruckeln
+    $qfps = (& $ffp -v error -select_streams v:0 -show_entries stream=r_frame_rate -of csv=p=0 $c.Quelle).Trim()
+    $selV = "select='not($bw)',setpts=N/(($qfps)*TB),"
     $selA = "aselect='not($bw)',asetpts=N/SR/TB,"
 }
 $trf = Save-Text 'stab.trf' ''
