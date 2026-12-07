@@ -32,7 +32,7 @@ const VARS = {
   pufZ: "/120/10601/0/0/12208", aussen: "/120/10601/0/0/12197", ww: "/79/10531/0/11148/0",
   hkAlt: "/120/10101/0/0/12090", fbh: "/120/10102/0/0/12090", hkNeu: "/120/10103/0/0/12090",
   holzEin: "/48/10391/0/0/12080",   // Ein/Aus-Taste Holzkessel (Ein = Bereitschaft/automatische Zündung aktiv)
-  ruecklauf: "/48/10391/0/11163/0", kpumpe: "/48/10391/0/11123/0",   // Rücklaufmischer °C, Kesselpumpe %
+  ruecklauf: "/48/10391/0/11163/0", kpumpe: "/48/10391/0/11123/0", kpumpePel: "/40/10401/0/11123/0",   // Rücklaufmischer °C, Kesselpumpe % (Holz- und Pelletteil getrennt)
   fwmPumpe: "/79/10531/0/11280/0", beimisch: "/79/10531/0/11270/0",   // Frischwassermodul: Pufferpumpe %, Beimischpumpe %
   hkpAlt: "/120/10101/0/11124/0", hkpFbh: "/120/10102/0/11124/0", hkpNeu: "/120/10103/0/11124/0",   // Heizkreispumpen Ein/Aus
   geblU: "/48/10391/0/11120/2111"   // Abgasgebläse Ist-Drehzahl U/min
@@ -45,7 +45,7 @@ const SPALTEN = ["t", "kessel", "soll", "ruecklauf", "abgas", "o2", "puf", "p1",
 const ARCHIV = path.join(DIR, "archiv");
 fs.mkdirSync(ARCHIV, { recursive: true });
 const DEFAULT_CFG = { pufMin: 20, lagerMin: 100, stoerung: true, puffer: true, pellets: true, offline: true,
-  holzNenn: 40, pelNenn: 20, kwhVoll: 160, lernen: 5 };   // kW Nennleistung, kWh je voller Füllung (wird eingelernt), Anzahl Bestätigungen
+  holzNenn: 40, pelNenn: 40, kwhVoll: 160, lernen: 5 };   // kW Nennleistung, kWh je voller Füllung (wird eingelernt), Anzahl Bestätigungen
 
 /* ---------------- Speicher ---------------- */
 let G = { cfg: { ...DEFAULT_CFG }, live: null, verlauf: [], tage: {}, vorschl: [], runs: [], fuell: [], storno: [], subs: {}, warn: {}, seit: Date.now() };
@@ -115,6 +115,7 @@ async function poll() {
       await Promise.all(keys.slice(i, i + 4).map(async k => { try { v[k] = await readVar(VARS[k]); } catch (e) { v[k] = null; } }));
     }
     if (v.kessel == null && v.puf == null && v.holzZ == null) throw new Error("keine Werte");
+    if (v.kpumpePel != null && (v.kpumpe == null || v.kpumpePel > v.kpumpe)) v.kpumpe = v.kpumpePel;   // dieselbe Pumpe – Holz- oder Pelletteil steuert sie
     let err = []; try { err = await readErrors(); } catch (e) {}
     const prev = G.live && G.live.ok ? G.live : null;
     G.live = { ok: true, t, v, err };
@@ -144,7 +145,7 @@ function leistung(t, v) {
   }
   const h = (t - a[0]) / 3600e3;
   if (v.holzVlh != null && a[1] != null) out.kwHolz = kwRund(Math.min(60, (v.holzVlh - a[1]) / h * G.cfg.holzNenn));
-  if (v.pelVlh != null && a[2] != null) out.kwPel = kwRund(Math.min(40, (v.pelVlh - a[2]) / h * G.cfg.pelNenn));
+  if (v.pelVlh != null && a[2] != null) out.kwPel = kwRund(Math.min(45, (v.pelVlh - a[2]) / h * G.cfg.pelNenn));
   G.kwLast = { t, ...out };
   return out;
 }
@@ -226,7 +227,7 @@ function kwNachrechnen(rows) {
     if (!a || r[iT] - a[iT] < 3 * 60000) continue;
     const h = (r[iT] - a[iT]) / 3600e3;
     if (r[iHV] != null && a[iHV] != null) r[iKH] = kwRund(Math.min(60, (r[iHV] - a[iHV]) / h * G.cfg.holzNenn));
-    if (r[iPV] != null && a[iPV] != null) r[iKP] = kwRund(Math.min(40, (r[iPV] - a[iPV]) / h * G.cfg.pelNenn));
+    if (r[iPV] != null && a[iPV] != null) r[iKP] = kwRund(Math.min(45, (r[iPV] - a[iPV]) / h * G.cfg.pelNenn));
   }
   return rows;
 }
@@ -455,6 +456,12 @@ if (!G.mig61) {
 if (!G.mig71) {
   for (const f of G.fuell) if (f.fertig && f.anteil == null && !G.storno.includes("eta-fill-" + f.t)) { G.storno.push("eta-fill-" + f.t); log("Füllung ohne Abbrand storniert:", new Date(f.t).toLocaleString("de-AT")); }
   G.mig71 = Date.now(); touch();
+}
+
+// Einmalig (7.12.2026): Pelletsbrenner laut Typenschild TWIN 40 (12–40 kW), nicht 20 kW
+if (!G.mig72) {
+  if (G.cfg.pelNenn === 20) { G.cfg.pelNenn = 40; log("Pellet-Nennleistung auf 40 kW gesetzt"); }
+  G.mig72 = Date.now(); touch();
 }
 
 // Beim Start: kW im kurzen Verlauf (Karte "Kessel jetzt") mit der geglätteten Berechnung aus dem Archiv neu setzen
