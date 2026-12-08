@@ -17,7 +17,7 @@
 #   Abspann: Mit meinem Freund Stefan             (optional, Zeilen unter "Ende"; je Zeile +1,5 s)
 #
 # Ergebnis je Video/Teil im selben Ordner: "<Name> Vorspann.mp4" und "<Name> Abspann.mp4"
-#   720x576, Pixel 16:15 (4:3), 25p, H.264 + AAC 48 kHz. Vorspann 10-20 s, Abspann 8-15 s,
+#   720x576, Pixel 16:15 (4:3), 25p, H.264 + AAC 48 kHz. Vorspann 15-20 s (bis 08.12. 10-20 s), Abspann 8-15 s,
 #   Bild und Musik 2 s ein-, 3 s ausblenden. Neu gerechnet wird nur bei Aenderung (Pruefsumme im mp4).
 #
 # Aufruf:
@@ -29,7 +29,8 @@ param(
     [switch]$Alle,
     [string]$Wurzel = 'K:\Rohschnitt',
     [switch]$NurPruefen,
-    [switch]$Neu
+    [switch]$Neu,
+    [double]$VorspannMin = 15   # Mindestlaenge Vorspann (Wunsch User 08.12.2026; vorher 10)
 )
 $ErrorActionPreference = 'Stop'
 (Get-Process -Id $PID).PriorityClass = 'Idle'   # Brave hat Vorrang
@@ -244,7 +245,7 @@ function Vorspann($e) {
     }
     # Dauer: bis alles da ist + Lesezeit (ca. 3 Woerter/s, mind. 3 s) + Ausblenden; 10..20 s
     $woerter = (($t.Titel, $t.Untertitel) + $t.Inhalt -join ' ' -split '\s+' | Where-Object { $_ }).Count
-    $dauer = [math]::Round([math]::Min(20, [math]::Max(10, $zeitpunkt + 0.5 + [math]::Max(3, $woerter / 3.0) + $AusSek)), 1)
+    $dauer = [math]::Round([math]::Min(20, [math]::Max($VorspannMin, $zeitpunkt + 0.5 + [math]::Max(3, $woerter / 3.0) + $AusSek)), 1)
 
     $vf = (Hintergrund-Filter $e.HgInfo $e.HgStartV ($dauer + 0.5)) + ',' + ($v -join ',')
     $vf += ",fade=t=in:d=$(N $EinSek),fade=t=out:st=$(N ($dauer - $AusSek)):d=$(N $AusSek),scale=720:576:flags=lanczos,setsar=16/15,format=yuv420p"
