@@ -187,7 +187,8 @@ function Render($ziel, $vf, $af, $dauer, $hg, $hgStart, $musik, $musikStart, $su
         -c:v libx264 -preset slow -crf 16 -profile:v high -pix_fmt yuv420p -r 25 `
         -c:a aac -b:a 192k -ar 48000 -ac 2 -metadata comment=$summe -movflags +faststart $tmp
     if ($LASTEXITCODE) { throw "ffmpeg Fehler ($LASTEXITCODE) bei $ziel" }
-    Move-Item -LiteralPath $tmp -Destination $ziel -Force
+    try { Move-Item -LiteralPath $tmp -Destination $ziel -Force -ErrorAction Stop }
+    catch { throw "Datei gesperrt (in MAGIX geoeffnet?): $(Split-Path $ziel -Leaf) - MAGIX-Projekt schliessen und nochmal starten" }
 }
 
 # ---------- Vorspann ----------
