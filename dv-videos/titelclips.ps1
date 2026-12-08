@@ -98,7 +98,7 @@ function Get-Eintraege($dir) {
     $rohNamen = @($roh | ForEach-Object { $_.Name })
     # Hintergrund = jedes andere Video; alles, was mit dem Videonamen beginnt (z. B. "<Name> fertig.mp4" aus MAGIX), zaehlt nicht
     $rohBasen = @($roh | ForEach-Object { $_.BaseName })
-    $hinter = @($videos | Where-Object { $b = $_.BaseName; $b -notmatch ' (Vorspann|Abspann|fertig)$' -and -not ($rohBasen | Where-Object { $b.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }) })
+    $hinter = @($videos | Where-Object { $b = $_.BaseName; $b -notmatch ' (Vorspann|Abspann|fertig)( v\d+)?$' -and -not ($rohBasen | Where-Object { $b.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }) })
     $musik = @($dateien | Where-Object { $audioExt -contains $_.Extension.ToLower() })
     return @{ Roh = @($roh); Hintergrund = $hinter; Musik = $musik }
 }
@@ -187,8 +187,25 @@ function Render($ziel, $vf, $af, $dauer, $hg, $hgStart, $musik, $musikStart, $su
         -c:v libx264 -preset slow -crf 16 -profile:v high -pix_fmt yuv420p -r 25 `
         -c:a aac -b:a 192k -ar 48000 -ac 2 -metadata comment=$summe -movflags +faststart $tmp
     if ($LASTEXITCODE) { throw "ffmpeg Fehler ($LASTEXITCODE) bei $ziel" }
-    try { Move-Item -LiteralPath $tmp -Destination $ziel -Force -ErrorAction Stop }
-    catch { throw "Datei gesperrt (in MAGIX geoeffnet?): $(Split-Path $ziel -Leaf) - MAGIX-Projekt schliessen und nochmal starten" }
+    # gesperrt (z. B. in MAGIX geoeffnet)? -> unter naechstem freien Namen "... v2.mp4", "... v3.mp4" speichern (Wunsch User)
+    try { Move-Item -LiteralPath $tmp -Destination $ziel -Force -ErrorAction Stop; return $ziel }
+    catch {
+        $basis = [IO.Path]::Combine((Split-Path $ziel), ([IO.Path]::GetFileNameWithoutExtension($ziel) -replace ' v\d+$', ''))
+        for ($k = 2; $k -lt 100; $k++) {
+            $neu = "$basis v$k.mp4"
+            if (Test-Path -LiteralPath $neu) { continue }
+            Move-Item -LiteralPath $tmp -Destination $neu -ErrorAction Stop; return $neu
+        }
+        throw "kein freier Dateiname fuer $ziel"
+    }
+}
+# neueste vorhandene Fassung: "<basis>.mp4" oder "<basis> vN.mp4" mit hoechstem N
+function Neueste-Fassung($dir, $basis) {
+    $best = Join-Path $dir "$basis.mp4"; $max = 1
+    Get-ChildItem -LiteralPath $dir -File -Filter "$basis v*.mp4" | ForEach-Object {
+        if ($_.BaseName -match ' v(\d+)$' -and [int]$Matches[1] -gt $max) { $max = [int]$Matches[1]; $best = $_.FullName }
+    }
+    return $best
 }
 
 # ---------- Vorspann ----------
@@ -320,7 +337,7 @@ foreach ($dir in $ordnerListe) {
         $grund = @($version, (Datei-Kennung $hg), (Datei-Kennung $musik), [IO.File]::ReadAllText($titelTxt, $utf8))
         if ($teil) { $grund += "Teil $($teil.Nr) letzter=$($teil.Letzter)" }
         $summeV = Pruefsumme ($grund + 'V'); $summeA = Pruefsumme ($grund + 'A')
-        $zielV = Join-Path $dir "$name Vorspann.mp4"; $zielA = Join-Path $dir "$name Abspann.mp4"
+        $zielV = Neueste-Fassung $dir "$name Vorspann"; $zielA = Neueste-Fassung $dir "$name Abspann"
         $tunV = $Neu -or (Alte-Pruefsumme $zielV) -ne $summeV
         $tunA = $Neu -or (Alte-Pruefsumme $zielA) -ne $summeA
         if (-not ($tunV -or $tunA)) { $bericht.Add("aktuell          $kurz\$name"); continue }
@@ -335,8 +352,8 @@ foreach ($dir in $ordnerListe) {
         try {
             if ($tunV) {
                 $r = Vorspann $e
-                Render $zielV $r.VF $r.AF $r.Dauer $hg 0 $musik 0 $summeV $work
-                $erg += "Vorspann $($r.Dauer) s"
+                $p = Render $zielV $r.VF $r.AF $r.Dauer $hg 0 $musik 0 $summeV $work
+                $erg += "Vorspann $($r.Dauer) s" + $(if ($p -ne $zielV) { " -> GESPERRT, neu als: $(Split-Path $p -Leaf)" })
             }
             if ($tunA) {
                 # Abspann: Ende des Hintergrund-Videos und natuerlicher Schluss der Musik
@@ -344,8 +361,8 @@ foreach ($dir in $ordnerListe) {
                 $e.HgStartA = [math]::Max(0, $hgInfo.Dauer - $r0.Dauer - 0.5)
                 $r = Abspann $e
                 $mStart = [math]::Max(0, $mInfo.Dauer - $r.Dauer - 0.3)
-                Render $zielA $r.VF $r.AF $r.Dauer $hg $e.HgStartA $musik $mStart $summeA $work
-                $erg += "Abspann $($r.Dauer) s"
+                $p = Render $zielA $r.VF $r.AF $r.Dauer $hg $e.HgStartA $musik $mStart $summeA $work
+                $erg += "Abspann $($r.Dauer) s" + $(if ($p -ne $zielA) { " -> GESPERRT, neu als: $(Split-Path $p -Leaf)" })
             }
             $bericht.Add("GERECHNET        $kurz\$name  (" + ($erg -join ', ') + ')')
         } catch { $bericht.Add("FEHLER           $kurz\$name  ($($_.Exception.Message) @ Zeile $($_.InvocationInfo.ScriptLineNumber))") }
