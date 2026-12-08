@@ -14,6 +14,7 @@
 #   Titel: Xenia und die Laemmer
 #   Untertitel: In Weinsteig 21
 #   Inhalt: Xenia fuettert die kleinen Schafe     (beliebig viele Inhalt-Zeilen, empfohlen max. 5)
+#   Abspann: Mit meinem Freund Stefan             (optional, Zeilen unter "Ende"; je Zeile +1,5 s)
 #
 # Ergebnis je Video/Teil im selben Ordner: "<Name> Vorspann.mp4" und "<Name> Abspann.mp4"
 #   720x576, Pixel 16:15 (4:3), 25p, H.264 + AAC 48 kHz. Vorspann 10-20 s, Abspann 8-15 s,
@@ -94,7 +95,9 @@ function Get-Eintraege($dir) {
     $txts = $dateien | Where-Object { $_.Extension -eq '.txt' -and $_.BaseName -notmatch ' Titeltext$' }
     $roh = foreach ($t in $txts) { $videos | Where-Object { $_.BaseName -eq $t.BaseName } | Select-Object -First 1 }
     $rohNamen = @($roh | ForEach-Object { $_.Name })
-    $hinter = @($videos | Where-Object { $rohNamen -notcontains $_.Name -and $_.BaseName -notmatch ' (Vorspann|Abspann)$' })
+    # Hintergrund = jedes andere Video; alles, was mit dem Videonamen beginnt (z. B. "<Name> fertig.mp4" aus MAGIX), zaehlt nicht
+    $rohBasen = @($roh | ForEach-Object { $_.BaseName })
+    $hinter = @($videos | Where-Object { $b = $_.BaseName; $b -notmatch ' (Vorspann|Abspann|fertig)$' -and -not ($rohBasen | Where-Object { $b.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }) })
     $musik = @($dateien | Where-Object { $audioExt -contains $_.Extension.ToLower() })
     return @{ Roh = @($roh); Hintergrund = $hinter; Musik = $musik }
 }
@@ -118,11 +121,11 @@ function Get-TeilInfo($rohDatei) {
 }
 
 function Read-Titeltext($datei, $ordnerName) {
-    $t = @{ Zeit = ''; Titel = ''; Untertitel = ''; Inhalt = @() }
+    $t = @{ Zeit = ''; Titel = ''; Untertitel = ''; Inhalt = @(); Abspann = @() }
     foreach ($z in [IO.File]::ReadAllLines($datei, $utf8)) {
-        if ($z -match '^\s*(Zeit|Titel|Untertitel|Inhalt)\s*:\s*(.*)$') {
+        if ($z -match '^\s*(Zeit|Titel|Untertitel|Inhalt|Abspann)\s*:\s*(.*)$') {
             $wert = $Matches[2].Trim()
-            if ($Matches[1] -eq 'Inhalt') { if ($wert) { $t.Inhalt += $wert } } else { $t[$Matches[1]] = $wert }
+            if ($Matches[1] -in 'Inhalt', 'Abspann') { if ($wert) { $t[$Matches[1]] += $wert } } else { $t[$Matches[1]] = $wert }
         }
     }
     if (-not $t.Zeit -and $ordnerName -match '(19|20)\d\d') { $t.Zeit = $Matches[0] }
@@ -257,15 +260,24 @@ function Abspann($e) {
     $ende = if ($e.Teil) { "Ende Teil $($e.Teil.Nr)" } else { 'Ende' }
     if ($e.Teil -and $e.Teil.Letzter) { $ende = 'Ende' }
     $px = if ($ende.Length -gt 6) { 64 } else { 78 }
-    $y0 = if ($mitTeil) { 200 } else { 222 }
+    $extra = @($e.Text.Abspann)
+    $y0 = 222 - ($(if ($mitTeil) { 22 } else { 0 })) - 20 * $extra.Count
     $v = @()
     $v += "drawtext=fontfile='$fKursiv':textfile='$(Save-Text $ende)':expansion=none:fontsize=$($px):fontcolor=white:$($schatten):x=(w-text_w)/2:y='$($y0)+18*pow(1-clip((t-1.4)/1.2,0,1),3)':$(Ein 1.4 1.2)"
     $yl = $y0 + [math]::Round($px * 1.35)
     $v += "drawbox=x='(iw-200*clip((t-2.2)/0.8,0,1))/2':y=$($yl):w='max(2,200*clip((t-2.2)/0.8,0,1))':h=2:color=$($gold)@0.9:t=fill:enable='gte(t,2.2)'"
     if ($mitTeil) {
         $v += "drawtext=fontfile='$fLeicht':textfile='$(Save-Text "weiter mit Teil $($e.Teil.Nr + 1)")':expansion=none:fontsize=32:fontcolor=$($gold):x=(w-text_w)/2:y=$($yl + 20):$(Ein 2.8)"
+        $yl += 46
     }
-    $dauer = if ($mitTeil) { 10 } else { 8 }
+    # zusaetzliche Zeilen aus dem Titeltext ("Abspann: ..."), weiss, unter der Linie
+    $yz = $yl + 24; $tz = if ($mitTeil) { 3.4 } else { 2.8 }
+    foreach ($z in $extra) {
+        $p = Einpassen $z 'Segoe UI' 0 26 $maxW 1 0.8
+        $v += "drawtext=fontfile='$fNormal':textfile='$(Save-Text $z)':expansion=none:fontsize=$($p.Px):fontcolor=white:$($schatten):x=(w-text_w)/2:y=$($yz):$(Ein $tz)"
+        $yz += 38; $tz += 0.5
+    }
+    $dauer = [math]::Min(15, $(if ($mitTeil) { 10 } else { 8 }) + 1.5 * $extra.Count)
     $vf = (Hintergrund-Filter $e.HgInfo $e.HgStartA ($dauer + 0.5)) + ',' + ($v -join ',')
     $vf += ",fade=t=in:d=$(N $EinSek),fade=t=out:st=$(N ($dauer - $AusSek)):d=$(N $AusSek),scale=720:576:flags=lanczos,setsar=16/15,format=yuv420p"
     $af = "aresample=48000,afade=t=in:d=$(N $EinSek),afade=t=out:st=$(N ($dauer - $AusSek)):d=$(N $AusSek),volume=0.9"
