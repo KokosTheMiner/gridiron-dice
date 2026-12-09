@@ -316,24 +316,40 @@ foreach ($dir in $ordnerListe) {
     $kurz = $dir.Substring([math]::Min($dir.Length, $Wurzel.Length)).TrimStart('\')
     if (-not $kurz) { $kurz = $dir }
     foreach ($roh in $ein.Roh) {
-        $name = $roh.BaseName
-        $infoTxt = Join-Path $dir "$name.txt"
-        $titelTxt = Join-Path $dir "$name Titeltext.txt"
+        $rohName = $roh.BaseName
+        $infoTxt = Join-Path $dir "$rohName.txt"
         $hatInfo = (Get-Item -LiteralPath $infoTxt).Length -gt 0
+        # Auftraege: normal einer; liegen "<Name> Teil N Titeltext.txt" daneben (eine .avi, in MAGIX in Teile geschnitten),
+        # dann einer je Teil -> "<Name> Teil N Vorspann.mp4"; Hintergrund = Video mit "teil N" im Namen (sonst das einzige)
+        $auftraege = @()
+        $teilTexte = @(Get-ChildItem -LiteralPath $dir -File -Filter "$rohName Teil * Titeltext.txt" | Where-Object { $_.Name -match ' Teil (\d+) Titeltext\.txt$' })
+        if ($teilTexte.Count) {
+            $nrs = $teilTexte | ForEach-Object { if ($_.Name -match ' Teil (\d+) Titeltext\.txt$') { [int]$Matches[1] } }
+            $maxNr = ($nrs | Measure-Object -Maximum).Maximum
+            foreach ($nr in ($nrs | Sort-Object)) {
+                $hgTeil = @($ein.Hintergrund | Where-Object { $_.BaseName -match "teil\s*0*$nr(\D|$)" })
+                if (-not $hgTeil.Count -and $ein.Hintergrund.Count -eq 1) { $hgTeil = $ein.Hintergrund }
+                $auftraege += @{ Name = "$rohName Teil $nr"; TitelTxt = (Join-Path $dir "$rohName Teil $nr Titeltext.txt"); Teil = @{ Nr = $nr; Letzter = ($nr -ge $maxNr) }; Hg = $hgTeil }
+            }
+        } else {
+            $auftraege += @{ Name = $rohName; TitelTxt = (Join-Path $dir "$rohName Titeltext.txt"); Teil = (Get-TeilInfo $roh); Hg = $ein.Hintergrund }
+        }
+    foreach ($auf in $auftraege) {
+        $name = $auf.Name; $titelTxt = $auf.TitelTxt
         if (-not (Test-Path -LiteralPath $titelTxt)) {
             if ($hatInfo) { $bericht.Add("FEHLT TITELTEXT  $kurz\$name  (Infos da - Claude formuliert den Text)") }
             else { $bericht.Add("leer             $kurz\$name") }
             continue
         }
-        if ($ein.Hintergrund.Count -ne 1) { $bericht.Add("HINTERGRUND?     $kurz\$name  ($($ein.Hintergrund.Count) Videos statt genau 1: $($ein.Hintergrund.Name -join ', '))"); continue }
+        if (@($auf.Hg).Count -ne 1) { $bericht.Add("HINTERGRUND?     $kurz\$name  ($(@($auf.Hg).Count) passende Videos statt genau 1; im Ordner: $($ein.Hintergrund.Name -join ', '))"); continue }
         if ($ein.Musik.Count -ne 1) { $bericht.Add("MUSIK?           $kurz\$name  ($($ein.Musik.Count) Musikdateien statt genau 1)"); continue }
         if ($hatInfo -and (Get-Item -LiteralPath $infoTxt).LastWriteTime -gt (Get-Item -LiteralPath $titelTxt).LastWriteTime) {
             $bericht.Add("HINWEIS          $kurz\$name  (.txt neuer als Titeltext - Text evtl. neu formulieren)")
         }
-        $hg = $ein.Hintergrund[0]; $musik = $ein.Musik[0]
+        $hg = @($auf.Hg)[0]; $musik = $ein.Musik[0]
         $text = Read-Titeltext $titelTxt (Split-Path $dir -Leaf)
         if (-not $text.Titel) { $bericht.Add("KEIN TITEL       $kurz\$name  (Zeile 'Titel:' fehlt im Titeltext)"); continue }
-        $teil = Get-TeilInfo $roh
+        $teil = $auf.Teil
         $grund = @($version, (Datei-Kennung $hg), (Datei-Kennung $musik), [IO.File]::ReadAllText($titelTxt, $utf8))
         if ($teil) { $grund += "Teil $($teil.Nr) letzter=$($teil.Letzter)" }
         $summeV = Pruefsumme ($grund + 'V'); $summeA = Pruefsumme ($grund + 'A')
@@ -366,6 +382,7 @@ foreach ($dir in $ordnerListe) {
             }
             $bericht.Add("GERECHNET        $kurz\$name  (" + ($erg -join ', ') + ')')
         } catch { $bericht.Add("FEHLER           $kurz\$name  ($($_.Exception.Message) @ Zeile $($_.InvocationInfo.ScriptLineNumber))") }
+    }
     }
 }
 ''
