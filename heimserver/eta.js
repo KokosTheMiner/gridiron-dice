@@ -488,6 +488,12 @@ if (!G.mig72) {
   G.mig72 = Date.now(); touch();
 }
 
+// Einmalig (12.12.2026): Füllung 8.12. 05:32 (Zündung abgebrochen) wurde im Heizbuch gelöscht → nicht nachholen
+if (!G.mig73) {
+  const f = G.fuell.find(x => x.id === "f1796704324817"); if (f && f.done === "ja") f.done = "geloescht";
+  G.mig73 = Date.now(); touch();
+}
+
 // Beim Start: kW im kurzen Verlauf (Karte "Kessel jetzt") mit der geglätteten Berechnung aus dem Archiv neu setzen
 try {
   const iKH = SPALTEN.indexOf("kwHolz"), iKP = SPALTEN.indexOf("kwPel"), m = new Map();

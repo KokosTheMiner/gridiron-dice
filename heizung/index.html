@@ -808,6 +808,8 @@ async function moveHaus() {
 
 function putEvent(id, e) {
   if (e) S.events[id] = e; else delete S.events[id];
+  // automatisch erkannte Füllung bewusst gelöscht → dem Heimserver melden, damit sie nicht wieder nachgeholt wird
+  if (!e && ETA_URL && String(id).startsWith("eta-fill-")) etaPost("erledigt", { id: "f" + String(id).slice(9), wie: "geloescht" }).catch(() => {});
   S.pending[id] = e;
   save(); render(); sync();
 }
@@ -2487,6 +2489,7 @@ function etaV() { return S.eta?.live?.v || {}; }
 function nowTemp() { return etaFresh() && etaV().aussen != null ? etaV().aussen : S.nowTemp; }
 function etaHeizt(z) { return typeof z === "string" && /heiz|zünd|anheiz|start/i.test(z) && !/aus|bereit|glut|verriegel/i.test(z); }
 async function etaPost(p, body, method = "POST") {
+  if (/test/i.test(S.haus || "")) return;   // Test-Haushalt darf den echten Kessel-Server nicht verändern
   try { await fetch(`${ETA_URL}/${p}`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); } catch {}
 }
 async function loadEta() {
@@ -2789,7 +2792,14 @@ function etaFuellImport() {
         if (m && f.fertig && f.kwh > 20 && f.ok == null) { f.ok = m.n || 1; etaPost("fuell", { id: f.id, anteil: f.ok }); }
         continue;
       }
-      if (f.done) continue;   // schon eingetragen (und evtl. gelöscht) → nicht nochmal
+      if (f.done && f.done !== "ja") continue;   // abgelehnt oder bewusst gelöscht → nicht nochmal
+      if (f.done === "ja") {   // als eingetragen gemeldet, fehlt aber im Heizbuch (Eintrag ging verloren) → nach 5 min nachholen
+        if ((S.eta.storno || []).includes(eid)) continue;
+        const miss = S.etaMiss || (S.etaMiss = {});
+        if (!miss[eid]) { miss[eid] = Date.now(); continue; }
+        if (Date.now() - miss[eid] < 5 * 60000) continue;
+        delete miss[eid];
+      }
       const man = list().find(x => x.k === "holz" && !String(x.id).startsWith("eta-fill-") && Math.abs(x.t - f.t) < 45 * 60000);
       if (man) { f.done = "manuell:" + man.id; etaPost("erledigt", { id: f.id, wie: f.done }); continue; }
       const ne = { t: f.t, k: "holz", n: n ?? 1, eta: 1 };
