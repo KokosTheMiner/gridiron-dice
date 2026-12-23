@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hexpanzer – Entwurf</title>
+<style>
+:root{--papier:#e9e4d2;--tinte:#23281f;--leise:#5f6552;--linie:#b9b498;--rot:#a5371f;--gold:#b98a1e;--feld:#dcd6bf}
+*{box-sizing:border-box}
+body{margin:0;background:#aebbb8;color:var(--tinte);font:16px/1.45 Bahnschrift,"DIN Alternate","Segoe UI",sans-serif;height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:8px 24px;flex-wrap:wrap;background:var(--papier);padding:10px 18px;border-bottom:3px solid var(--tinte)}
+h1{font-size:22px;margin:0;font-stretch:condensed}
+button{font:inherit;color:inherit;cursor:pointer;background:transparent;border:1px solid var(--linie);padding:7px 13px;border-radius:3px}
+button:hover{background:var(--feld)}
+button:focus-visible{outline:3px solid var(--rot);outline-offset:1px}
+button[aria-pressed=true]{background:var(--tinte);color:var(--papier);border-color:var(--tinte)}
+#wahl{padding-left:24px;border-left:1px solid var(--linie)}nav{display:flex;gap:6px;flex-wrap:wrap}
+main{flex:1;min-height:0;display:flex}
+#buehne{flex:1;min-width:0;min-height:0;position:relative;overflow:hidden}
+#buehne canvas{display:block;position:absolute;inset:0;touch-action:none}
+#panel{width:350px;background:var(--papier);padding:16px 18px;overflow:auto;border-left:3px solid var(--tinte)}
+#rang{font-size:26px;line-height:1.1;margin:0}
+#rangtext{color:var(--leise);margin:4px 0 14px}
+.zweig{border-top:1px solid var(--linie);padding:11px 0 13px}
+.zweig h2{font-size:17px;margin:0;display:flex;justify-content:space-between}
+.zweig h2 span{font-variant-numeric:tabular-nums}
+.zweig p{margin:2px 0 8px;font-size:14.5px;color:var(--leise);min-height:2.9em}
+.stufen{display:grid;grid-template-columns:repeat(6,1fr);gap:5px}
+.stufen button{padding:7px 0}
+.aktion{display:flex;gap:6px;margin-top:4px}.aktion button{flex:1}
+#feuer{background:var(--rot);color:#fff;border-color:var(--rot)}#feuer:hover{background:#842a16}
+.schild{position:absolute;transform:translate(-50%,0);text-align:center;background:var(--papier);padding:3px 9px;border-radius:3px;font-size:14px;white-space:nowrap;pointer-events:none}
+#gattungen{flex:1;overflow:auto;background:var(--papier);padding:22px clamp(14px,4vw,48px) 40px}
+#gattungen h2{font-size:23px;margin:26px 0 6px}#gattungen h2:first-child{margin-top:0}
+#gattungen p{max-width:70ch;margin:0 0 12px}
+.rolle{overflow-x:auto}
+table{border-collapse:collapse;min-width:860px;width:100%;max-width:1250px}
+th,td{text-align:left;vertical-align:top;padding:9px 14px 9px 0;border-bottom:1px solid var(--linie);font-size:15px}
+th{color:var(--leise);font-weight:400}td:first-child{font-size:17px;white-space:nowrap}
+[hidden]{display:none!important}
+@media(max-width:1130px){#wahl{padding:0;border:0}}
+@media(max-width:760px){#wahl{padding:0;border:0}header{padding:8px 10px}nav button{padding:4px 8px;font-size:14px}main{flex-direction:column}#buehne{flex:none;height:46%}main.breit #buehne{height:100%}#panel{width:auto;flex:1;border-left:0;border-top:3px solid var(--tinte)}.zweig p{min-height:0}.schild{font-size:11px;padding:2px 4px}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<header><h1>Hexpanzer</h1>
+<nav aria-label="Ansicht">
+<button data-ansicht="werkstatt" aria-pressed="true">Werkstatt</button>
+<button data-ansicht="vergleich" aria-pressed="false">Alle Stufen</button>
+<button data-ansicht="gattungen" aria-pressed="false">Waffengattungen</button>
+</nav>
+<nav id="wahl" aria-label="Einheit"></nav></header>
+<main>
+<div id="buehne"></div>
+<aside id="panel">
+<p id="rang"></p><p id="rangtext"></p>
+<div id="zweige"></div>
+<div class="aktion"><button id="feuer">Feuern</button><button id="null">Zurücksetzen</button></div>
+</aside>
+<section id="gattungen" hidden>
+<h2>So werden Einheiten stärker</h2>
+<p>Jede Einheit hat dieselben drei Zweige mit je fünf Ausbaustufen. Welches Teil du erbeutest, hängt davon ab, wen du besiegst. Nach dem Gefecht wird es direkt angebaut, ohne Lager und ohne Menüs.</p>
+<div class="rolle"><table><tr><th>Besiegter Gegner</th><th>Beute</th><th>Verbessert</th></tr>
+<tr><td>Artillerie, Flak, Panzerjäger</td><td>Geschützteile</td><td>Waffe: mehr Schaden</td></tr>
+<tr><td>Panzer, Infanterie in Stellung</td><td>Stahlplatten</td><td>Schutz: weniger Verluste</td></tr>
+<tr><td>Aufklärer, Flugzeuge</td><td>Motorteile</td><td>Antrieb: mehr Felder pro Zug</td></tr></table></div>
+<h2>Die acht Waffengattungen</h2>
+<p>Für die erste spielbare Fassung reichen Panzer, Infanterie, Panzerjäger, Artillerie und Aufklärer. Flak und Flugzeuge kommen gemeinsam danach.</p>
+<div class="rolle"><table id="tab"><tr><th>Einheit</th><th>Aufgabe</th><th>Stark gegen</th><th>Schwach gegen</th><th>So sieht man den Ausbau</th></tr></table></div>
+</section>
+</main>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {EINHEIT,rangErf,saatSetzen,zz,leinwand,fleck,netz,M,rohr,HOLZ} from './einheiten.js?v=12';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+
+/* ---------- Spieldaten ---------- */
+const RAENGE=["Rekrut","Kampferprobt","Veteran","Elite","Held"];
+const VORLAGEN=[[0,0,0,1],[1,1,1,3],[2,2,2,5],[4,3,4,8],[5,5,5,10]];
+const EINHEITEN=[
+['Panzer','Durchbruch, greift an und zieht weiter','Infanterie im Freien, Aufklärer','Panzerjäger, Bomber','Rohr, Schürzen, breite Ketten'],
+['Infanterie','Hält Städte und Wälder, nimmt Orte ein','Alles in Stadt und Wald','Artillerie, Panzer im Freien','Gewehr bis Panzerfaust, Helm und Weste, Lastwagen bis Halbkette'],
+['Panzerjäger','Wartet gut getarnt auf Panzer','Panzer','Infanterie, Artillerie','Immer längeres Rohr, höherer Schild, Selbstfahrlafette'],
+['Artillerie','Schießt 2–3 Felder weit, stützt Nachbarn','Infanterie, Stellungen','Alles, was direkt danebensteht','Feldgeschütz bis Raketenwerfer, Schutzschild, Kettenfahrgestell'],
+['Flak','Schützt die Nachbarfelder vor Fliegern','Flugzeuge','Panzer, Artillerie','Ein Rohr bis Vierling, Splitterschutz, eigenes Fahrzeug'],
+['Aufklärer','Schnell, deckt den Nebel auf','Artillerie, Flak','Panzer, Panzerjäger','Maschinengewehr bis Kanone, Panzerwanne, vier bis acht Räder'],
+['Jagdflugzeug','Holt Bomber vom Himmel','Bomber, Aufklärer','Flak','Mehr Bordkanonen, Panzerglas, größerer Motor'],
+['Bomber','Trifft jedes Feld auf der Karte','Panzer, Artillerie','Jagdflugzeug, Flak','Mehr Bomben, Abwehrtürme, zwei bis vier Motoren']];
+tab.insertAdjacentHTML('beforeend',EINHEITEN.map(z=>'<tr>'+z.map(c=>`<td>${c}</td>`).join('')+'</tr>').join(''));
+
+/* ---------- Szene ---------- */
+const box=document.getElementById('buehne');
+const ren=new THREE.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(devicePixelRatio,2));ren.shadowMap.enabled=true;ren.shadowMap.type=THREE.PCFSoftShadowMap;ren.toneMapping=THREE.ACESFilmicToneMapping;ren.toneMappingExposure=1.05;box.append(ren.domElement);
+const sz=new THREE.Scene();sz.background=new THREE.Color('#b4c3c2');sz.fog=new THREE.Fog('#b4c3c2',38,95);
+sz.environment=new THREE.PMREMGenerator(ren).fromScene(new RoomEnvironment(),.04).texture;sz.environmentIntensity=.5;
+const cam=new THREE.PerspectiveCamera(30,1,.1,300),ctl=new OrbitControls(cam,ren.domElement);ctl.enableDamping=true;ctl.maxPolarAngle=1.5;ctl.minDistance=6;ctl.maxDistance=75;
+const sonne=new THREE.DirectionalLight('#fff0d0',3);sonne.castShadow=true;sonne.shadow.mapSize.set(2048,2048);sonne.shadow.bias=-.0004;sonne.shadow.normalBias=.03;sz.add(sonne,sonne.target,new THREE.HemisphereLight('#dbe8ee','#7c7350',.7));
+
+saatSetzen(99);
+const boden=(a,b,c)=>leinwand(512,(g,n)=>{g.fillStyle=a;g.fillRect(0,0,n,n);for(let i=0;i<40;i++)fleck(g,n,zz()*n,zz()*n,20+zz()*40,b+'55');for(let i=0;i<9000;i++){g.fillStyle=(zz()>.5?b:c)+'66';g.fillRect(zz()*n,zz()*n,1.5,2+zz()*4)}});
+const acker=leinwand(512,(g,n)=>{g.fillStyle='#c2a052';g.fillRect(0,0,n,n);for(let y=0;y<n;y+=16){g.fillStyle='#96763688';g.fillRect(0,y,n,6)}for(let i=0;i<5000;i++){g.fillStyle=zz()>.5?'#e0c47555':'#7d612a55';g.fillRect(zz()*n,zz()*n,2,5)}});
+const BODEN={wiese:boden('#7f8b4c','#94994f','#5f713a'),weg:boden('#8d8557','#a2946a','#6f6f42'),wald:boden('#5f6e3c','#49592f','#77804a'),acker};
+const HR=4.7;
+function hexfeld(eltern,x,z,art){const h=art==='wald'?.1:0;const mat=new THREE.MeshStandardMaterial({map:BODEN[art],color:'#cfcfc6',roughness:1}),rand=M('#75603f',1,0);const g=new THREE.CylinderGeometry(HR-.06,HR-.06,.9,6);const o=new THREE.Mesh(g,[rand,mat,rand]);o.position.set(x,-.45+h,z);o.receiveShadow=true;eltern.add(o);
+ if(art==='wald')for(let i=0;i<15;i++){const a=zz()*6.28,r=Math.sqrt(zz())*3.6,gr=.8+zz()*.6,tx=x+Math.cos(a)*r,tz=z+Math.sin(a)*r;netz(eltern,rohr(.08*gr,.12*gr,.8*gr,7),HOLZ,tx,.4*gr+h,tz);for(let j=0;j<3;j++)netz(eltern,new THREE.ConeGeometry((1-.24*j)*gr*.85,1.15*gr,8),[M('#3f5530',1,0),M('#4c6337',1,0)][i%2],tx,(1.1+j*.62)*gr+h,tz,0,zz()*3)}}
+const brett=new THREE.Group(),reihe=new THREE.Group();sz.add(brett,reihe);
+{const dx=HR*Math.sqrt(3),dz=HR*1.5;const arten=['wald','wiese','acker','wiese','weg','wald','acker','wiese'];let i=0;for(let r=-3;r<=3;r++)for(let q=-3;q<=3;q++){const x=(q+(Math.abs(r)%2)/2)*dx,z=r*dz;if(Math.hypot(x,z)>25)continue;const d=Math.hypot(x,z);let a=d<1?'weg':arten[(i++*5+Math.abs(r)*3)%8];if(a==='wald'&&x>2&&z>-2&&d<20)a='wiese';hexfeld(brett,x,z,a)}}
+const schilder=VORLAGEN.map((v,i)=>{const e=document.createElement('div');e.className='schild';e.textContent=RAENGE[i];e.hidden=true;box.append(e);return{e,x:i%2?-HR*Math.sqrt(3)/2:0,z:(2-i)*HR*1.5,t:null}});
+function weg(o){o.parent?.remove(o);o.traverse(c=>c.geometry?.dispose())}
+let reiheVon='';function baueReihe(){if(reiheVon===art)return;reiheVon=art;schilder.forEach((s,i)=>{if(s.t)weg(s.t);s.t=EINHEIT[art].bau(...VORLAGEN[i]);s.t.position.set(s.x,0,s.z);s.t.rotation.y=-.62;reihe.add(s.t)})}
+for(let j=-6;j<=6;j++)for(let q=-6;q<=2;q++){const vorn=q===0&&Math.abs(j)<3;hexfeld(reihe,(q-(Math.abs(j)%2)/2)*HR*Math.sqrt(3),j*HR*1.5,vorn?'weg':q<-1&&(j*j-q*3)%4===0?'wald':(j+q*2+40)%3?'wiese':'acker')}
+const grund=new THREE.Mesh(new THREE.PlaneGeometry(400,400),M('#7d8453',1,0));grund.rotation.x=-Math.PI/2;grund.position.y=-.25;sz.add(grund);
+reihe.visible=false;
+
+let art='panzer',stand=[0,0,0,1],panzer=null,ansicht='werkstatt',feuer=-9;const wolken=[];
+const rauchTex=leinwand(64,g=>{const v=g.createRadialGradient(32,32,2,32,32,31);v.addColorStop(0,'rgba(255,255,255,.9)');v.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=v;g.fillRect(0,0,64,64)});
+function wolke(pos,v,farbe,gr,dauer,a=.5){const s=new THREE.Sprite(new THREE.SpriteMaterial({map:rauchTex,color:farbe,transparent:true,depthWrite:false,opacity:a}));s.position.copy(pos);s.scale.setScalar(gr);sz.add(s);wolken.push({s,v,gr,dauer,t:0,a})}
+const rang=document.getElementById('rang'),rangtext=document.getElementById('rangtext'),zweige=document.getElementById('zweige'),wahl=document.getElementById('wahl');
+function zeige(){if(panzer)weg(panzer);panzer=EINHEIT[art].bau(...stand);window.probe={bau:EINHEIT,THREE};panzer.visible=ansicht==='werkstatt';sz.add(panzer);
+ const r=rangErf(stand[3]);rang.textContent=RAENGE[r];rangtext.textContent=EINHEIT[art].raenge[r];
+ EINHEIT[art].zweige.forEach((z,i)=>{const d=zweige.children[i];d.querySelector('b').textContent=z.name;d.querySelector('span').textContent=z.wert(stand[i]);d.querySelector('p').textContent=z.txt[stand[i]];d.querySelectorAll('button').forEach((b,j)=>{b.setAttribute('aria-label',z.name+' Stufe '+j);b.setAttribute('aria-pressed',j===stand[i])})});zweige.children[3].querySelectorAll('button').forEach((b,j)=>b.setAttribute('aria-pressed',j+1===stand[3]))}
+[0,1,2].forEach(i=>{const d=document.createElement('div');d.className='zweig';d.innerHTML='<h2><b></b><span></span></h2><p></p><div class="stufen">'+[0,1,2,3,4,5].map(j=>'<button>'+j+'</button>').join('')+'</div>';d.querySelectorAll('button').forEach((b,j)=>b.onclick=()=>{stand[i]=j;zeige()});zweige.append(d)});
+{const d=document.createElement('div');d.className='zweig';d.innerHTML='<h2>Erfahrung<span></span></h2><div class="stufen" style="grid-template-columns:repeat(10,1fr);margin-top:8px">'+[1,2,3,4,5,6,7,8,9,10].map(j=>'<button aria-label="Erfahrung Stufe '+j+'">'+j+'</button>').join('')+'</div>';d.querySelectorAll('button').forEach((b,j)=>b.onclick=()=>{stand[3]=j+1;zeige()});zweige.append(d)}
+Object.entries(EINHEIT).forEach(([id,e])=>{const b=document.createElement('button');b.textContent=e.name;b.setAttribute('aria-pressed',id===art);b.onclick=()=>{art=id;[...wahl.children].forEach(c=>c.setAttribute('aria-pressed',c===b));zeige();if(ansicht==='vergleich')baueReihe()};wahl.append(b)});
+document.getElementById('null').onclick=()=>{stand=[0,0,0,1];zeige()};
+function schuss(o,x,st){o.updateWorldMatrix(true,false);const p=o.localToWorld(new THREE.Vector3(x+.15,0,0)),v=new THREE.Vector3(1,0,0).transformDirection(o.matrixWorld);
+ wolke(p,v.clone().multiplyScalar(2),'#ffd36b',1.1*st,.16,1);for(let i=0;i<(st<.7?3:8);i++)wolke(p,v.clone().multiplyScalar(1+i*.6).add(new THREE.Vector3(Math.random()-.5,Math.random()*.6,Math.random()-.5)),'#d8d2c2',.5*st,1.4+Math.random(),.6)}
+document.getElementById('feuer').onclick=()=>{if(uhr.getElapsedTime()-feuer<1)return;feuer=uhr.getElapsedTime();const P=panzer,u=P.userData,st=u.knall||1+stand[0]*.5;
+ if(u.muend)u.muend.forEach((m,i)=>[0,1,2].forEach(n=>setTimeout(()=>{if(P===panzer&&ansicht==='werkstatt')schuss(m.obj,m.x,st)},n*190+i*70)));else if(u.rohr)schuss(u.rohr,u.rohr.userData.ende,st)};
+function kamera(){const a=cam.aspect;if(ansicht==='vergleich'){const d=Math.max(26,39/(a*.536));ctl.maxDistance=250;sz.fog.near=d+15;sz.fog.far=d+75;cam.position.set(d*.87,d*.5,0);ctl.target.set(-1.5,.6,0)}else{const f=Math.max(1,1.25/a);sz.fog.near=38;sz.fog.far=95;ctl.maxDistance=75;cam.position.set(10.2*f,5.6*f,11.2*f);ctl.target.set(.5,1.05,0)}
+ const w=ansicht==='vergleich'?26:12,c=sonne.shadow.camera;c.left=-w;c.right=w;c.top=w;c.bottom=-w;c.near=1;c.far=90;c.updateProjectionMatrix();sonne.position.set(20,30,14);ctl.update()}
+function masse(){const w=box.clientWidth,h=box.clientHeight;if(!w||!h)return;ren.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix()}
+document.querySelectorAll('[data-ansicht]').forEach(b=>b.onclick=()=>{ansicht=b.dataset.ansicht;document.querySelectorAll('[data-ansicht]').forEach(c=>c.setAttribute('aria-pressed',c===b));
+ const g=ansicht==='gattungen';box.hidden=g;panel.hidden=ansicht!=='werkstatt';gattungen.hidden=!g;document.querySelector('main').classList.toggle('breit',ansicht==='vergleich');brett.visible=panzer.visible=ansicht==='werkstatt';reihe.visible=ansicht==='vergleich';wahl.hidden=g;if(reihe.visible)baueReihe();schilder.forEach(s=>s.e.hidden=ansicht!=='vergleich');if(!g){masse();kamera()}});
+new ResizeObserver(masse).observe(box);
+const uhr=new THREE.Clock();let vor=0,puff=0;
+function weht(P,t){const f=P.userData.fahne;if(!f)return;const p=f.geometry.attributes.position,b=f.userData.b;for(let i=0;i<p.count;i++)p.setZ(i,Math.sin(b[i*3]*9+t*6)*.07*-b[i*3]*2);p.needsUpdate=true}
+ren.setAnimationLoop(()=>{const t=uhr.getElapsedTime(),dt=Math.min(.05,t-vor);vor=t;if(ansicht==='gattungen')return;
+ if(ansicht==='werkstatt'){weht(panzer,t);const u=panzer.userData;u.propeller?.forEach(q=>q.rotation.x=t*3);if(u.turm)u.turm.rotation.y=Math.sin(t*.35)*.13;const f=t-feuer;if(u.rohr)u.rohr.position.x=u.rohr.userData.x-(f<1?Math.exp(-f*5)*Math.min(1,f*40)*.32:0);panzer.rotation.z=f<.7&&!u.still?Math.sin(f*14)*Math.exp(-f*6)*.022*(1+stand[0]*.4):0;
+  if(t-puff>.28){puff=t;u.auspuff.forEach(a=>wolke(new THREE.Vector3(...a),new THREE.Vector3(-.35,.5,(Math.random()-.5)*.2),'#77736a',.14+stand[2]*.04,1.5,.28))}}
+ else schilder.forEach(s=>{weht(s.t,t);const v=new THREE.Vector3(s.x+3.5,0,s.z).project(cam);s.e.style.left=(v.x+1)/2*box.clientWidth+'px';s.e.style.top=(1-v.y)/2*box.clientHeight+6+'px'});
+ for(let i=wolken.length-1;i>=0;i--){const w=wolken[i];w.t+=dt;w.s.position.addScaledVector(w.v,dt);w.v.multiplyScalar(.97);w.s.scale.setScalar(w.gr*(1+w.t*1.6));w.s.material.opacity=w.a*Math.max(0,1-w.t/w.dauer);if(w.t>w.dauer||ansicht!=='werkstatt'){sz.remove(w.s);w.s.material.dispose();wolken.splice(i,1)}}
+ ctl.update();ren.render(sz,cam)});
+zeige();masse();kamera();
+</script>
+</body>
+</html>

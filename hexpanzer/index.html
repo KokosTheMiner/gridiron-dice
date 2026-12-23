@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hexpanzer</title>
+<style>
+:root{--papier:#161c20;--tinte:#e8eae4;--leise:#a2abad;--linie:#3b474e;--rot:#a5371f;--blau:#2459a8;--feld:#26323a;--glut:#f09a35;--gold:#f2cf62;--glas:rgba(18,24,28,.88)}
+*{box-sizing:border-box}
+body{margin:0;background:#12181c;color:var(--tinte);font:16px/1.4 Bahnschrift,"DIN Alternate","Segoe UI",sans-serif;height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column;user-select:none;-webkit-user-select:none}
+header{display:flex;align-items:center;gap:6px 20px;flex-wrap:wrap;background:var(--papier);padding:8px 16px;border-bottom:1px solid var(--linie);position:relative;z-index:4}
+h1{font-size:21px;margin:0}#prestige{color:var(--gold);font-weight:700}
+#stadt{display:flex;align-items:center;gap:8px}#stadt i{width:13px;height:13px;border:2px solid var(--tinte);transform:rotate(45deg)}
+#stadt i.ich{background:#d2492c}#stadt i.feind{background:#3f7fdd}
+.rechts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+button{font:inherit;color:inherit;cursor:pointer;background:rgba(255,255,255,.04);border:1px solid var(--linie);padding:7px 13px;border-radius:4px}
+button:hover{background:var(--feld);border-color:#5a6972}button:disabled{opacity:.42;cursor:default;background:none;border-color:var(--linie)}
+button:focus-visible{outline:2px solid var(--glut);outline-offset:2px}
+.stark{background:linear-gradient(#f2a542,#cf761d);color:#1c1204;border-color:#f8bd6c;font-weight:700}.stark:hover{background:linear-gradient(#ffb958,#de852a);border-color:#ffd595}.stark:disabled{background:linear-gradient(#f2a542,#cf761d);border-color:#f8bd6c}
+#buehne{flex:1;min-height:0;position:relative;overflow:hidden}#buehne canvas{position:absolute;inset:0;display:block;touch-action:none}
+.marke{position:absolute;left:0;top:0;pointer-events:none;color:#fff;background:var(--rot);font-size:15px;line-height:1;padding:3px 7px;border-radius:3px;white-space:nowrap;font-variant-numeric:tabular-nums;box-shadow:0 1px 3px #0007}
+.marke.feind{background:var(--blau)}.marke.fertig{opacity:.62}.marke.gold{outline:2px solid var(--gold)}
+.abz{color:#eebf52;font-size:12px;letter-spacing:1px;white-space:nowrap;display:inline-flex;gap:2px;align-items:center;vertical-align:middle}.abz i{width:3px;height:11px;background:currentColor;transform:skewX(-18deg)}
+.abz.held{background:var(--gold);color:#2a2208;padding:1px 6px;border-radius:3px;font-weight:700;letter-spacing:0}
+.marke .abz:not(.held){color:#ffe08a;font-size:11px}.marke .abz{margin-left:3px}
+.schweb{position:absolute;pointer-events:none;background:var(--papier);color:var(--tinte);padding:5px 11px;border-radius:3px;white-space:nowrap;animation:auf 2.2s forwards}
+.schweb.zahl{background:none;color:#fff;font-size:27px;font-weight:700;text-shadow:0 0 4px #000,0 0 4px #000;animation-duration:1.4s;padding:0}
+.schweb.beute{background:var(--gold);color:#2a2208}
+@keyframes auf{from{transform:translate(-50%,0)}75%{opacity:1}to{transform:translate(-50%,-60px);opacity:0}}
+#karte{position:absolute;left:12px;bottom:12px;width:330px;max-width:calc(100% - 24px);background:var(--glas);border:1px solid var(--linie);padding:12px 15px;border-radius:6px;box-shadow:0 4px 18px #0007}
+#karte h2{font-size:20px;margin:0;display:flex;justify-content:space-between;gap:10px}#karte h2 span{font-weight:400;font-size:16px;color:var(--leise)}
+#karte p{margin:5px 0 0}#karte .leise{color:var(--leise);font-size:15px}
+.wert .abz{justify-self:start}.wert{display:grid;grid-template-columns:92px 42px 1fr;align-items:center;font-size:15px}.wert b{font-variant-numeric:tabular-nums}
+.pkt{display:flex;gap:4px}.pkt i{width:17px;height:8px;border:1px solid #6b7980}.pkt i.an{background:var(--glut);border-color:var(--glut)}
+#karte,#mini,#ansage{z-index:2}
+#buehne #mini{inset:auto 12px 12px auto;width:250px;background:var(--glas);border:1px solid var(--linie);padding:5px;border-radius:6px;box-shadow:0 4px 18px #0007;cursor:pointer}
+#ansage{position:absolute;left:50%;top:18px;transform:translateX(-50%);background:var(--glas);border:1px solid var(--linie);padding:7px 18px;border-radius:5px;pointer-events:none}
+dialog{border:1px solid #5a6972;background:var(--papier);color:inherit;border-radius:8px;padding:22px 26px;max-width:min(560px,94vw);max-height:92dvh;overflow:auto;box-shadow:0 12px 50px #000a}
+dialog::backdrop{background:#070a0ca8}dialog h2{margin:0 0 8px;font-size:25px}dialog li{margin:5px 0}dialog ul{padding-left:20px;margin:8px 0 16px}
+dialog .knoepfe{display:flex;gap:8px;flex-wrap:wrap}
+[hidden]{display:none!important}
+@media(max-width:1180px){h1{display:none}}
+@media(max-width:760px){header{padding:6px 10px;font-size:14px}header button{padding:6px 9px}#karte{padding:9px 12px;font-size:14px;left:6px;bottom:6px;max-width:calc(100% - 12px)}.marke{font-size:12px;padding:2px 4px}.marke .abz,.marke .abz:not(.held){font-size:9px}.marke .abz i{height:8px;width:2px}}
+@media(max-width:900px){#buehne #mini{width:150px;inset:6px 6px auto auto;padding:3px}#ansage{left:6px;top:6px;transform:none}}
+/* Depot: Halle füllt den Bildschirm, Tafeln liegen darüber */
+.imdepot :is(#mini,#ende,#naechste,#stadt,#karte){display:none}
+#depot{position:absolute;inset:0;z-index:3;font-size:15px}#depot svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+#dSchau{position:absolute;inset:0;touch-action:none;cursor:grab;background:radial-gradient(ellipse 62% 60% at 48% 44%,transparent 55%,rgba(6,9,11,.62))}#dSchau:active{cursor:grabbing}
+#dLinien{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;color:var(--glut)}#dLinien g{opacity:.3;transition:opacity .15s}#dLinien g.hell{opacity:1;filter:drop-shadow(0 0 5px #f09a35)}#dLinien circle{fill:var(--glut)}#dLinien polyline{stroke-width:1.5}
+#depot aside,#dKauf{position:absolute;background:var(--glas);border:1px solid var(--linie);border-radius:8px;box-shadow:0 8px 30px #0008;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#4c5a62 transparent}
+#dInfo{left:16px;top:16px;width:300px;max-height:calc(100% - 178px)}#dUmbau{right:16px;top:16px;width:350px;max-height:calc(100% - 220px);padding:14px 16px}
+#depot h2{font-size:22px;line-height:1.15;margin:0}#depot h3{font-size:17px;margin:16px 0 7px;display:flex;justify-content:space-between;align-items:baseline}#depot h3:first-child{margin-top:0}#depot h3 span{font-weight:400;font-size:14px;color:var(--leise)}
+#depot p{margin:6px 0}#depot .leise{color:var(--leise);font-size:14px}
+.wer{position:relative;height:132px;display:flex;align-items:flex-end;gap:11px;padding:12px 14px;border-bottom:1px solid var(--linie);overflow:hidden}.wer img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.wer::after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 30%,rgba(14,19,22,.92))}.wer>svg,.wer>div{position:relative;z-index:1}.wer span{color:var(--gold)}
+.plakette{width:42px;flex:none}#depot .plakette .rand{fill:#4c575c;stroke:none}#depot .plakette .innen{fill:#1b2226;stroke:none}#depot .plakette .strich{stroke:#cfd6d4;stroke-width:5;stroke-linecap:butt;stroke-linejoin:miter}#depot .plakette .bild{fill:#e6e9e6;stroke:none}#depot .plakette.r2 .rand,#depot .plakette.r3 .rand{fill:#b9812f}#depot .plakette.r4 .rand,#depot .plakette.r4 .bild{fill:var(--gold)}#depot .plakette.r4 .innen{fill:#5a2114}
+.innen{padding:8px 14px 12px}.balken{display:grid;grid-template-columns:20px 1fr auto;gap:2px 9px;align-items:center;padding:6px 0}.balken svg{width:20px;grid-row:1/3;color:var(--leise)}.balken b{font-variant-numeric:tabular-nums}.balken em{font-style:normal;color:#7fd07a;display:none}.balken.hell em{display:inline}.balken div{grid-column:2/4;height:6px;background:#0c1114;border-radius:2px;position:relative;overflow:hidden}.balken div>*{position:absolute;inset:0 auto 0 0}.balken i{background:linear-gradient(90deg,#8d9799,#e2e6e2)}.balken u{background:#63b85e;opacity:0}.balken.hell u{opacity:1}.balken.hell i{background:linear-gradient(90deg,#9a6a2c,var(--glut))}
+.erf{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;margin-bottom:9px}.erf i{height:11px;border:1px solid #55636a;border-radius:1px}.erf i.an{background:var(--gold);border-color:var(--gold)}.erf i.gold:not(.an){border-color:var(--gold)}
+.breit{display:flex;justify-content:space-between;align-items:center;width:100%;padding:8px 12px}
+.zweig{display:grid;grid-template-columns:62px 1fr;gap:0 12px;padding:11px 0;border-top:1px solid var(--linie)}.kachel{grid-row:1/3;width:62px;height:62px;border:1px solid #4a585f;border-radius:6px;display:grid;place-items:center;background:linear-gradient(145deg,#33414a,#1b2429);color:#cdd6d8}.kachel svg{width:36px}.zweig.hell .kachel{border-color:var(--glut);color:var(--glut)}
+.zweig .kopf{display:flex;justify-content:space-between;gap:8px;line-height:1.2}.zweig .kopf span{color:var(--leise)}.zweig p,.fuss{grid-column:1/3}#depot .zweig p{margin:7px 0 4px;line-height:1.3}.fuss{display:flex;justify-content:space-between;align-items:center;color:var(--leise);font-size:14px}
+.reihe{display:flex;align-items:center;align-self:end;gap:8px;position:relative}.reihe::before{content:"";position:absolute;left:4px;width:min(calc(100% - 8px),224px);height:1px;background:#55636a}.reihe>*{position:relative;flex:1;max-width:40px;height:36px;border:1px solid #46545b;border-radius:5px;display:grid;place-items:center;background:#1a2227;padding:0}.reihe svg{width:19px}.reihe i.an{background:#4a3012;border-color:var(--glut);color:#ffbd66;box-shadow:0 0 9px #f09a3548}.reihe .naechst{border-color:#79c474;color:#93dd8d;background:#1d2b21}.reihe .naechst:hover{background:#2c4431}.reihe .naechst:disabled{opacity:1;color:#66747b;border-color:#46545b;background:#1a2227}
+.klein{padding:4px 9px;font-size:14px}.markt{display:grid;grid-template-columns:20px 1fr auto auto auto;gap:5px 7px;align-items:center;padding:7px 0;border-top:1px solid var(--linie)}.markt svg{width:20px;color:var(--leise)}.markt b{font-size:17px}.markt .klein{padding:4px 6px;font-size:13px;white-space:nowrap}
+#dTrupp{position:absolute;left:16px;right:380px;bottom:16px;height:118px;display:flex;gap:6px}#dListe{flex:1;min-width:0;display:flex;gap:9px;overflow-x:auto;scrollbar-width:none;position:relative}.pfeil{flex:0 0 34px;padding:0;background:var(--glas)}.pfeil svg{width:20px}
+.einheit{position:relative;flex:0 0 184px;height:100%;padding:0;overflow:hidden;border-radius:6px;background:#20292e;text-align:left;border:1px solid #46545b}.einheit img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}img:not([src]){visibility:hidden}.einheit::after{content:"";position:absolute;inset:0;background:linear-gradient(rgba(12,16,19,.5),transparent 32%,transparent 52%,rgba(12,16,19,.9))}
+.einheit>:not(img){position:absolute;z-index:1}.einheit b{left:9px;bottom:6px}.einheit small{right:9px;bottom:7px;font-size:14px;color:#cdd4d2}.einheit .abz{left:9px;top:8px}.einheit em{right:7px;top:6px;font-style:normal;font-size:13px;font-weight:700;padding:1px 6px;border-radius:3px;background:var(--glut);color:#1c1204}
+.einheit[aria-pressed=true]{border:2px solid var(--glut);box-shadow:inset 0 0 18px #f09a3555}.einheit.neu{background:var(--glas)}.einheit.neu::after{display:none}.einheit.neu svg{width:38px;left:50%;top:44%;transform:translate(-50%,-50%);color:var(--leise)}
+#dStart{position:absolute;right:16px;bottom:16px;width:350px}#depot #dGegner{margin:0 0 9px;padding:7px 12px;font-size:14px;line-height:1.3;background:var(--glas);border:1px solid var(--linie);border-radius:6px}#dGegner b{display:block}
+#los{width:100%;height:84px;border-radius:8px;border:2px solid #ffc67c;background:linear-gradient(#f3a23a,#b85f12);color:#fff;text-shadow:0 1px 3px #5a2c04;box-shadow:0 0 26px #f0902e73,inset 0 0 22px #ffd28a66;line-height:1.2}#los b{display:block;font-size:25px}#los small{font-size:15px}#los:hover{background:linear-gradient(#ffb551,#cc6f1b);box-shadow:0 0 38px #f0902ea6,inset 0 0 22px #ffd28a88}#los:active{transform:translateY(1px)}
+#dKauf{left:16px;bottom:146px;width:min(780px,calc(100% - 32px));max-height:calc(100% - 170px);padding:14px 16px;background:#141a1ef5;z-index:3}.titel{display:flex;align-items:center;gap:16px;margin-bottom:11px}.titel span{color:var(--gold)}.titel .zu{margin-left:auto;padding:4px;width:34px;height:34px}.waren{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:9px}.waren .einheit{height:104px}.waren small{color:var(--gold);font-weight:700;font-size:16px}.waren :disabled{opacity:1}.waren :disabled img{filter:grayscale(1) brightness(.55)}.waren :disabled small,.waren :disabled b{color:#929c9e}
+@media(min-width:1700px){#dInfo{width:350px}#dUmbau{width:390px}#dStart{width:390px}#dTrupp{right:420px}#depot{font-size:16px}}
+@media(min-width:901px) and (max-width:1200px){#dInfo{width:250px}#dUmbau,#dStart{width:310px}#dTrupp{right:340px}.kachel{width:48px;height:48px}.zweig{grid-template-columns:48px 1fr}.kachel svg{width:28px}}
+@media(max-width:900px){#depot{display:flex;flex-direction:column;overflow-y:auto}#dSchau{position:relative;inset:auto;flex:0 0 36%;order:1}#dLinien{display:none}#dTrupp{position:relative;inset:auto;order:2;flex:0 0 104px;padding:7px 8px;background:var(--papier)}.pfeil{display:none}.einheit{flex-basis:146px}#depot aside{position:relative;inset:auto;width:auto;max-height:none;overflow:visible;flex:none;border-radius:0;border-width:1px 0 0;box-shadow:none;background:var(--papier)}#dInfo{order:3}#dUmbau{order:4}.wer{height:auto}.wer img,.wer::after{display:none}
+#dStart{position:sticky;inset:auto;bottom:0;order:5;width:auto;flex:none;padding:8px;background:var(--papier);border-top:1px solid var(--linie);z-index:2}#depot #dGegner{border:0;padding:0 4px;margin-bottom:6px;font-size:13px}#dGegner b{display:inline}#los{height:52px}#los b{font-size:20px;display:inline}#los small{margin-left:8px}#dKauf{position:fixed;inset:auto 6px 6px;width:auto;max-height:80dvh}.waren{grid-template-columns:1fr 1fr}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","./einheiten.js":"./einheiten.js?v=20","./landschaft.js":"./landschaft.js?v=20","./depot.js":"./depot.js?v=20"}}</script>
+</head>
+<body>
+<header><h1>Hexpanzer</h1><span id="runde"></span><span id="prestige"></span><span id="stadt"><i></i><i></i><i></i><span></span></span>
+<div class="rechts"><button id="hilfe">Hilfe</button><button id="ton">Ton an</button><button id="naechste">Nächste Einheit</button><button id="ende" class="stark">Zug beenden</button></div></header>
+<div id="buehne"><div id="ansage" hidden></div><div id="karte"></div><canvas id="mini" width="520" aria-label="Übersichtskarte"></canvas><div id="depot" hidden><div id="dSchau"></div><svg id="dLinien" aria-hidden="true"><g><polyline/><circle r="4"/></g><g><polyline/><circle r="4"/></g><g><polyline/><circle r="4"/></g></svg><aside id="dInfo"></aside><aside id="dUmbau"></aside><div id="dTrupp"><button class="pfeil" data-tat="blaettern" data-wert="-1" aria-label="Zurück blättern"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button><div id="dListe"></div><button class="pfeil" data-tat="blaettern" data-wert="1" aria-label="Weiter blättern"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button></div><section id="dKauf" hidden></section><div id="dStart"><p id="dGegner"></p><button id="los"></button></div></div></div>
+<dialog id="dlgHilfe"><h2>So wird gespielt</h2><ul>
+<li>Du führst Rot, der Computer Blau. Die Zahl an jeder Einheit ist ihre Stärke, höchstens 10.</li>
+<li>Einheit anklicken. <b>Helle Felder</b> kannst du erreichen, Gegner auf <b>orangen Feldern</b> angreifen.</li>
+<li>Jede Einheit darf pro Zug einmal ziehen und einmal angreifen. Panzer und Aufklärer dürfen auch nach dem Angriff noch ziehen.</li>
+<li>Neben einem Gegner endet jede Bewegung. Wald kostet zwei Bewegungspunkte.</li>
+<li>Artillerie schießt 2 bis 3 Felder weit ohne Gegenwehr. Steht sie neben einer angegriffenen eigenen Einheit, schießt sie mit.</li>
+<li>Wald und Stadt schützen, vor allem Infanterie.</li>
+<li><b>Flugzeuge</b> überfliegen alles, nehmen aber keine Städte ein. Nur Flak (bis 2 Felder weit) und Jagdflugzeuge greifen sie an. Flak schützt außerdem Nachbarn vor Luftangriffen.</li>
+<li><b>Beute:</b> Geschütze bringen Waffenteile, Panzer und Infanterie Stahlplatten, Aufklärer und Flugzeuge Motorteile. Die siegreiche Einheit wird sofort ausgebaut. Ist der Zweig voll, kommt das Teil ins Lager.</li>
+<li><b>Depot:</b> Nach jedem Gefecht gibst du Prestige für Beförderungen, Teile und neue Einheiten aus. Teile kannst du ausbauen, verkaufen oder einer anderen Einheit geben.</li>
+<li><b>Beförderung:</b> möglich, wenn die Einheit einen Gegner besiegt oder 8 Schaden gemacht hat. Ein Held (Stufe 10) greift zweimal pro Zug an.</li>
+<li>Wer einen ganzen Zug nichts tut und keinen Gegner neben sich hat, erholt sich um 2.</li>
+<li><b>Sieg:</b> alle Bodentruppen des Gegners besiegen oder fünf Runden lang mindestens zwei der drei Städte besitzen. Eine Stadt gehört dem, der sie zuletzt betreten hat, und bringt pro Runde 5 Prestige.</li>
+<li>Karte: ziehen verschiebt, Mausrad zoomt, rechte Maustaste dreht. Leertaste wählt die nächste Einheit. Ein Klick auf die kleine Übersichtskarte springt dorthin.</li></ul>
+<div class="knoepfe"><button class="stark" onclick="this.closest('dialog').close()">Los geht's</button><button id="neu">Feldzug neu beginnen</button></div></dialog>
+<dialog id="dlgEnde"><h2></h2><p></p><ul></ul><div class="knoepfe"><button class="stark" id="weiter"></button></div></dialog>
+<script type="module" src="spiel.js?v=20"></script>
+</body>
+</html>
