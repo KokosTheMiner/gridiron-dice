@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Echtzeit</title>
+<style>
+:root{--papier:#161c20;--tinte:#e8eae4;--leise:#a2abad;--linie:#3b474e;--feld:#26323a;--glut:#f09a35;--gold:#f2cf62;--glas:rgba(18,24,28,.88)}
+*{box-sizing:border-box}
+body{margin:0;background:#12181c;color:var(--tinte);font:16px/1.4 Bahnschrift,"DIN Alternate","Segoe UI",sans-serif;height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column;user-select:none;-webkit-user-select:none}
+header{display:flex;align-items:center;gap:6px 22px;flex-wrap:wrap;background:var(--papier);padding:8px 16px;border-bottom:1px solid var(--linie);position:relative;z-index:4;font-variant-numeric:tabular-nums}
+header b{font-size:18px}.mat b{color:var(--gold)}.knapp{color:#ff8a6b}#leiste{position:absolute;left:354px;right:294px;bottom:12px;z-index:2;display:flex;flex-wrap:wrap-reverse;justify-content:center;gap:7px;pointer-events:none}.ware{pointer-events:auto;position:relative;width:118px;height:88px;padding:0;overflow:hidden;border-radius:6px;background:#20292e;border-color:#4a585f;box-shadow:0 4px 14px #0007}.ware img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}.ware::after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 45%,rgba(12,16,19,.92))}.ware b,.ware small,.ware em{position:absolute;z-index:1}.ware b{left:6px;bottom:4px;font-size:12.5px;line-height:1.1;white-space:nowrap;letter-spacing:-.2px}.ware small{right:6px;top:5px;font-size:14px;font-weight:700;color:var(--gold);background:rgba(12,16,19,.78);padding:0 5px;border-radius:3px}.ware em{left:6px;top:5px;font-style:normal;font-weight:700;background:var(--glut);color:#1c1204;padding:0 7px;border-radius:3px}.ware i{position:absolute;left:0;bottom:0;height:3px;background:var(--glut);z-index:2}.ware:hover{border-color:var(--glut)}.ware.an{border-color:var(--glut);box-shadow:0 0 0 1px var(--glut)}.ware.arm img{filter:grayscale(.9) brightness(.6)}.ware.arm small{color:#ff8a6b}
+.rechts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+button{font:inherit;color:inherit;cursor:pointer;background:rgba(255,255,255,.04);border:1px solid var(--linie);padding:7px 13px;border-radius:4px}
+button:hover{background:var(--feld);border-color:#5a6972}button:focus-visible{outline:2px solid var(--glut);outline-offset:2px}
+.stark{background:linear-gradient(#f2a542,#cf761d);color:#1c1204;border-color:#f8bd6c;font-weight:700}.stark:hover{background:linear-gradient(#ffb958,#de852a);border-color:#ffd595}
+[aria-pressed=true]{border-color:var(--glut);color:var(--glut)}
+#buehne{flex:1;min-height:0;position:relative;overflow:hidden}#buehne canvas{position:absolute;inset:0;display:block;touch-action:none}#buehne #oben{pointer-events:none}
+.schweb{position:absolute;left:0;top:0;z-index:2;pointer-events:none;background:var(--gold);color:#2a2208;padding:4px 11px;border-radius:3px;white-space:nowrap}
+#links{position:absolute;left:12px;bottom:12px;width:330px;max-width:calc(100% - 24px);z-index:2}
+#karte{background:var(--glas);border:1px solid var(--linie);padding:12px 15px;border-radius:6px;box-shadow:0 4px 18px #0007}
+#karte h2{font-size:20px;margin:0;display:flex;justify-content:space-between;gap:10px}#karte h2 span{font-weight:400;font-size:16px;color:var(--leise)}#karte p{margin:5px 0 0}#karte p:only-child{margin:0}#karte .leise{color:var(--leise);font-size:15px}
+.wert{display:grid;grid-template-columns:80px 46px 1fr;align-items:center;font-size:15px}.wert b{font-variant-numeric:tabular-nums}.pkt{display:flex;gap:4px}.pkt i{width:17px;height:8px;border:1px solid #6b7980}.pkt i.an{background:var(--glut);border-color:var(--glut)}
+.leben,.arten i{display:block;height:7px;background:#0c1114;border-radius:2px;overflow:hidden;margin:7px 0 2px}.leben u,.arten u{display:block;height:100%;background:#e0573a}
+.arten{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}.arten button{text-align:left;padding:5px 9px;font-size:15px}.arten i{height:4px;margin:3px 0 1px}
+#befehle{display:flex;gap:6px;margin-bottom:7px}#befehle button{background:var(--glas)}#befehle button:hover{background:var(--feld)}
+#buehne #mini{inset:auto 12px 12px auto;width:270px;z-index:2;background:var(--glas);border:1px solid var(--linie);padding:5px;border-radius:6px;box-shadow:0 4px 18px #0007;cursor:pointer}
+#ansage{position:absolute;left:50%;top:18px;transform:translateX(-50%);z-index:2;background:var(--glas);border:1px solid var(--linie);padding:7px 18px;border-radius:5px;pointer-events:none}
+dialog{border:1px solid #5a6972;background:var(--papier);color:inherit;border-radius:8px;padding:22px 26px;max-width:min(600px,94vw);max-height:92dvh;overflow:auto;box-shadow:0 12px 50px #000a}
+dialog::backdrop{background:#070a0ca8}dialog h2{margin:0 0 8px;font-size:25px}dialog li{margin:5px 0}dialog ul{padding-left:20px;margin:8px 0 16px}.knoepfe{display:flex;gap:8px;flex-wrap:wrap}
+.stufen{display:grid;gap:8px;margin:14px 0}.stufen button{display:grid;grid-template-columns:80px 1fr;gap:12px;align-items:baseline;text-align:left;padding:11px 15px}.stufen b{font-size:19px}[hidden]{display:none!important}
+@media(max-width:1100px){.ware{width:92px;height:70px}.ware b{font-size:12px}#leiste{left:350px;right:290px}}@media(max-width:760px){#leiste{left:6px;right:6px;bottom:150px}header{padding:6px 10px;font-size:14px}#buehne #mini{width:150px;inset:6px 6px auto auto}#links{left:6px;bottom:6px;font-size:14px}}
+</style>
+</head>
+<body>
+<header><span class="mat">Material <b id="geld">1500</b></span><span class="saft">Strom <b id="strom">0 von 3</b></span><span>Einheiten <b id="truppen">0 von 40</b></span><span id="zeit">0:00</span>
+<div class="rechts"><button id="hilfe">Hilfe</button><button id="ton">Ton an</button><button id="alle">Alle auswählen</button><button id="neu">Neu beginnen</button><button id="pause" class="stark">Pause</button></div></header>
+<div id="buehne"><canvas id="oben"></canvas><canvas id="mini" width="540" height="346"></canvas><div id="ansage" hidden></div>
+<div id="leiste"></div><div id="links"><div id="befehle" hidden><button id="vor" aria-pressed="false">Vorrücken</button><button id="halt">Anhalten</button><button id="repar" hidden>Reparieren</button></div><div id="karte"></div></div></div>
+<dialog id="dlgHilfe"><h2>So wird gespielt</h2>
+<p>Du führst Rot, der Computer Blau. Zerstöre das gegnerische Hauptquartier und verteidige dein eigenes.</p>
+<ul>
+<li><b>Aufbau:</b> Unten ein Gebäude anklicken, dann links auf einen grünen Platz nahe deiner Basis klicken. Guter Anfang: Nachschublager, Kaserne, Kraftwerk, dann Maschinenhalle.</li>
+<li><b>Material:</b> Lastwagen holen es von selbst. Mehr Lastwagen bringen mehr. Bestellt werden sie im Nachschublager.</li>
+<li><b>Einheiten:</b> Kaserne oder Maschinenhalle anklicken und unten bestellen. Rechtsklick auf den Boden setzt den Sammelpunkt.</li>
+<li><b>Strom:</b> Reicht er nicht, dauert alles länger und Türme schießen nicht. Das gilt auch für den Gegner: Ohne Kraftwerk schweigen seine Türme.</li>
+<li><b>Reparatur:</b> Beschädigte Fahrzeuge auswählen und mit Rechtsklick auf den Reparaturplatz schicken oder R drücken. Der Maschinist aus der Maschinenhalle fährt mit und repariert in seiner Nähe von selbst.</li>
+<li><b>Auswählen:</b> Einheit anklicken oder mit gedrückter linker Taste einen Rahmen ziehen. Doppelklick wählt alle gleichen im Bild.</li>
+<li><b>Fahren und angreifen:</b> Rechtsklick auf den Boden oder auf einen Gegner.</li>
+<li><b>Vorrücken:</b> Taste A, dann links klicken. Die Einheiten bleiben unterwegs stehen und kämpfen, sobald ein Gegner in Reichweite ist.</li>
+<li><b>Pause:</b> Leertaste. Du kannst dabei in Ruhe Befehle geben.</li>
+<li><b>Karte:</b> Pfeiltasten, Maus an den Bildrand oder mit der rechten Taste ziehen. Mausrad zoomt, Q und E drehen.</li>
+<li><b>Weitere Tasten:</b> S anhalten, R reparieren, F alle auswählen, Umschalt mit 1 bis 9 merkt eine Gruppe, 1 bis 9 wählt sie wieder.</li>
+<li>Panzer und Aufklärer schießen im Fahren, alle anderen müssen stehen.</li>
+<li>Panzerjäger sind stark gegen Panzer, Infanterie gegen Geschütze. Artillerie schießt sehr weit, braucht aber Schutz.</li>
+<li>Nur Infanterie zu Fuß kommt in den Wald. Dort und bei Häusern trifft sie nur halb so viel Schaden.</li>
+<li>Wer einen Gegner besiegt, erbeutet Teile und wird sichtbar stärker. Veteranen erholen sich in Kampfpausen von selbst.</li>
+</ul><div class="knoepfe"><button class="stark" onclick="dlgHilfe.close()">Los geht's</button></div></dialog>
+<dialog id="dlgStart"><h2>Wie stark soll der Gegner sein?</h2>
+<p>Er baut seine Basis selbst auf und zahlt dieselben Preise wie du.</p>
+<div class="stufen"><button data-stufe="leicht"><b>Leicht</b><span>Baut langsam und greift erst nach etwa 7 Minuten an, mit kleinen Gruppen.</span></button>
+<button data-stufe="mittel"><b>Mittel</b><span>Stellt sich auf deine Einheiten ein und zieht sich zurück, wenn es schlecht läuft.</span></button>
+<button data-stufe="schwer"><b>Schwer</b><span>Nutzt jede Sekunde, greift früh und oft an und jagt deine Lastwagen.</span></button></div>
+<div class="knoepfe"><button onclick="dlgHilfe.showModal()">So wird gespielt</button></div></dialog>
+<dialog id="dlgEnde"><h2></h2><ul></ul><div class="knoepfe"><button id="nochmal" class="stark">Noch einmal</button><button id="ansehen">Schlachtfeld ansehen</button></div></dialog>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","./einheiten.js":"../hexpanzer/einheiten.js?v=20","./karte.js":"./karte.js?v=26","./gelaende.js":"./gelaende.js?v=26","./effekte.js":"./effekte.js?v=26","./kampf.js":"./kampf.js?v=26","./gegner.js":"./gegner.js?v=26","./gebaeude.js":"./gebaeude.js?v=26"}}</script>
+<script type="module" src="spiel.js?v=26"></script>
+</body>
+</html>
