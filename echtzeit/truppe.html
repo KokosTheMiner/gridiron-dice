@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Neue Einheiten</title>
+<style>
+*{box-sizing:border-box}body{margin:0;height:100dvh;overflow:hidden;background:#12181c;color:#e8eae4;font:16px/1.4 Bahnschrift,"DIN Alternate","Segoe UI",sans-serif}
+canvas{position:absolute;inset:0;display:block;touch-action:none}
+#oben{position:absolute;left:16px;top:14px;pointer-events:none;text-shadow:0 1px 4px #000}h1{margin:0;font-size:26px}#oben p{margin:2px 0 0;color:#c4cac6}
+#unten{position:absolute;left:0;right:0;bottom:16px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:0 10px}
+button{font:inherit;color:inherit;cursor:pointer;background:rgba(18,24,28,.88);border:1px solid #3b474e;padding:9px 16px;border-radius:4px}button:hover{background:#26323a}button:focus-visible{outline:2px solid #f09a35;outline-offset:2px}
+#wahl{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}#schilder{position:absolute;inset:0;overflow:hidden;pointer-events:none}#schilder div{position:absolute;left:0;top:0;background:rgba(18,28,34,.85);border:1px solid #4b6a78;border-radius:3px;padding:3px 11px;white-space:nowrap;font-weight:700;line-height:1.2}#schilder small{display:block;font-weight:400;color:#9dc3d2;font-size:13px}[aria-pressed=true]{border-color:#f09a35;color:#f0b060}.stark{background:linear-gradient(#f2a542,#cf761d);color:#1c1204;border-color:#f8bd6c;font-weight:700}.stark:hover{background:linear-gradient(#ffb958,#de852a)}
+</style><style>#ausbau{position:absolute;right:16px;top:14px;background:rgba(18,24,28,.85);border:1px solid #3b474e;border-radius:4px;padding:10px 14px;display:grid;gap:6px}#ausbau label{display:grid;grid-template-columns:96px 130px 14px;gap:10px;align-items:center}#ausbau input{accent-color:#f09a35;width:100%}#ausbau b{text-align:right}@media(max-width:700px){#ausbau{top:auto;bottom:130px;right:10px}}</style></head><body>
+<div id="oben"><h1 id="titel">Neue Einheiten</h1><p>Mit der Maus ziehen dreht, das Mausrad zoomt.</p></div>
+<div id="ausbau"></div><div id="schilder"></div><div id="unten"><span id="wahl"></span><button id="feld" aria-pressed="false">Im Gelände</button><button id="farbe" aria-pressed="false">Gegnerfarben</button><button id="feuer" class="stark">Feuer</button></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","./einheiten.js":"../hexpanzer/einheiten.js?v=20","./karte.js":"./karte.js?v=27","./gelaende.js":"./gelaende.js?v=27","./effekte.js":"./effekte.js?v=27","./gebaeude.js":"./gebaeude.js?v=27","./panzer.js":"./panzer.js?v=29","./truppe.js":"./truppe.js?v=4"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {feldEinheit,saatSetzen,leinwand,zz} from './einheiten.js';
+import {hoehe} from './karte.js';
+import {baueLandschaft,himmel} from './gelaende.js';
+import {neueEffekte} from './effekte.js';
+import {gebaeudeModell} from './gebaeude.js';
+import {dreiecke} from './panzer.js';
+import {TRUPPE} from './truppe.js';
+import {EINHEIT} from './einheiten.js';
+const $=i=>document.getElementById(i),ren=new THREE.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(devicePixelRatio,2));ren.shadowMap.enabled=true;ren.shadowMap.type=THREE.PCFSoftShadowMap;ren.toneMapping=THREE.ACESFilmicToneMapping;ren.toneMappingExposure=1.05;document.body.prepend(ren.domElement);
+const cam=new THREE.PerspectiveCamera(34,1,.5,800),orb=new OrbitControls(cam,ren.domElement);orb.enableDamping=true;orb.maxPolarAngle=1.5;orb.enablePan=false;
+const ARTEN=Object.keys(TRUPPE),STUFE=Object.values(TRUPPE),ausbau=[0,0,0],M=[[],[]];const bauAlle=()=>{for(const f of[0,1])STUFE.forEach((s,i)=>{const alt=M[f][i];if(alt&&!s.ausbau)return;alt?.removeFromParent();alt?.traverse(o=>o.geometry?.dispose());M[f][i]=s.bau(ausbau,!!f)})};bauAlle();const HALB=[3,3,3.2,3.2,3,3.4];let nr=-1;/* -1: alle */
+/* Halle: dunkler Betonboden, warmes Hauptlicht, kühles Gegenlicht */
+const halle=new THREE.Scene();himmel(ren,halle);halle.background=new THREE.Color('#141b20');halle.fog=new THREE.Fog('#141b20',60,140);halle.environmentIntensity=.6;
+{saatSetzen(3);const t=leinwand(1024,(g,n)=>{g.fillStyle='#4a5052';g.fillRect(0,0,n,n);for(let i=0;i<14000;i++){g.fillStyle=zz()>.5?'rgba(255,255,255,.04)':'rgba(0,0,0,.07)';const s=1+zz()*4;g.fillRect(zz()*n,zz()*n,s,s)}g.strokeStyle='#1d2224';g.lineWidth=5;g.strokeRect(0,0,n,n);g.strokeStyle='rgba(150,160,160,.25)';g.lineWidth=2;g.strokeRect(5,5,n-10,n-10)});t.repeat.set(24,24);const b=new THREE.Mesh(new THREE.PlaneGeometry(200,200),new THREE.MeshStandardMaterial({map:t,roughness:.7,metalness:.2}));b.rotation.x=-Math.PI/2;b.receiveShadow=true;halle.add(b);
+}
+const BUEHNEN=STUFE.map((s,i)=>{const g=new THREE.Group(),r0=HALB[i]+1.5,p=new THREE.Mesh(new THREE.CylinderGeometry(r0,r0+.25,.3,72),new THREE.MeshStandardMaterial({color:'#30383c',roughness:.6,metalness:.5}));p.position.y=.15;p.castShadow=p.receiveShadow=true;const r=new THREE.Mesh(new THREE.TorusGeometry(r0-.35,.045,8,120),new THREE.MeshBasicMaterial({color:'#a9e2f5'}));r.rotation.x=Math.PI/2;r.position.y=.31;g.add(p,r);halle.add(g);return g})
+
+const licht=(s,c,i,x,y,z,gr)=>{const l=new THREE.DirectionalLight(c,i);l.position.set(x,y,z);if(gr){l.castShadow=true;l.shadow.mapSize.set(2048,2048);l.shadow.bias=-.0004;l.shadow.normalBias=.03;l.shadow.radius=3;Object.assign(l.shadow.camera,{left:-gr,right:gr,top:gr,bottom:-gr,near:1,far:200})}s.add(l,l.target);return l};
+licht(halle,'#ffe6c4',3.3,14,28,20,34).shadow.mapSize.set(4096,4096);licht(halle,'#9fc4e0',1.3,-14,9,-12);
+/* Gelände: dieselbe Landschaft und dasselbe Licht wie im Spiel */
+let feld=null,fx=null,land=null;const O={x:-90,z:9};
+function baueFeld(){feld=new THREE.Scene();feld.fog=new THREE.Fog('#b9c0b8',130,420);himmel(ren,feld);feld.environmentIntensity=.75;saatSetzen(99);land=baueLandschaft(feld);fx=neueEffekte(feld,cam);const s=licht(feld,'#ffe9c8',3.1,O.x-110,124,O.z+76,42);s.shadow.mapSize.set(4096,4096);s.target.position.set(O.x,0,O.z);
+ const st=(g,x,z,w)=>{g.position.set(O.x+x,hoehe(O.x+x,O.z+z),O.z+z);g.rotation.y=w;feld.add(g)};const e=(a,x,z,w,f,st2=[0,0,0],r=1)=>{const g=feldEinheit(a,st2,f,r);g.scale.setScalar(.92);st(g,x,z,w)};e('panzer',-1,-17,.2);e('panzerjaeger',7,-18,.1,false,[1,1,2],3);e('infanterie',18,-16,.3);const h=gebaeudeModell('kaserne','ich');land.raeume(O.x-22,O.z-8,7,6);land.raeume(O.x,O.z,16,12);st(h.g,-22,-8,0)}
+let sz=halle,wer=0,rueck=[0,0],zeit=0,blitze=[];
+/* breites Fenster: eine Reihe, schmales: 4 und 5 hinten */
+const reihe=()=>cam.aspect>1.65?[[-24,0],[-14.4,0],[-4.6,0],[5.4,0],[15,0],[24.8,0]]:[[-10.5,8.5],[0,8.5],[10.5,8.5],[-10.5,-7],[0,-7],[10.5,-7]],sichtbar=()=>nr<0?[0,1,2,3,4,5]:[nr];
+function stelle(){for(const l of M)for(const m of l)m.removeFromParent();const da=sichtbar(),alle=nr<0,h=sz===halle;const PX=reihe();BUEHNEN.forEach((b,i)=>{b.visible=da.includes(i);b.position.set(alle?PX[i][0]:0,0,alle?PX[i][1]:0)});
+ for(const i of da){const m=M[wer][i],x=(h?0:O.x)+(alle?PX[i][0]:0),z=(h?0:O.z)+(alle?PX[i][1]:0);m.position.set(x,h?.31:hoehe(x,z),z);m.rotation.y=alle?-.9:h?0:0;sz.add(m)}
+ const c=h?0:O.x,cz=(h?0:O.z)+(alle?3:0);orb.target.set(c,(h?1.5:hoehe(O.x,O.z)+1),cz);if(alle){cam.position.set(c+(h?-2:0),h?21:34,cz+(h?50:44));orb.minDistance=16;orb.maxDistance=90}else if(h){const k=HALB[nr]/4.6*.92+.08;cam.position.set(12.5*k,1.5+7*k,13.5*k);orb.minDistance=5;orb.maxDistance=32}else{cam.position.set(c+6,33,cz+36);orb.minDistance=8;orb.maxDistance=95}if(cam.aspect<1.3||alle){const f=Math.max(.8,(alle&&cam.aspect>1.65?1.85:alle?1.2:1.3)/cam.aspect);cam.position.sub(orb.target).multiplyScalar(f).add(orb.target)}orb.update();$('feld').setAttribute('aria-pressed',!h);$('farbe').setAttribute('aria-pressed',wer===1);$('titel').textContent=alle?'Neue Einheiten':STUFE[nr].name;[...$('wahl').children].forEach((b,i)=>b.setAttribute('aria-pressed',i-1===nr));schilder.forEach((s,i)=>s.hidden=!alle);reglerNeu()}
+const schilder=STUFE.map((s,i)=>{const d=document.createElement('div');d.textContent=s.name;$('schilder').append(d);return d});
+['Alle',...STUFE.map(s=>s.name)].forEach((t,i)=>{const b=document.createElement('button');b.textContent=t;b.onclick=()=>{nr=i-1;stelle()};$('wahl').append(b)});
+/* Ausbau verstellen */
+const regler=[0,1,2].map(i=>{const l=document.createElement('label'),t=document.createElement('span'),e=document.createElement('input'),b=document.createElement('b');Object.assign(e,{type:'range',min:0,max:5,value:0});b.textContent=0;e.oninput=()=>{ausbau[i]=+e.value;b.textContent=e.value;const p=cam.position.clone();bauAlle();stelle();cam.position.copy(p)};l.append(t,e,b);$('ausbau').append(l);return t});
+function reglerNeu(){$('ausbau').hidden=nr>=0&&!STUFE[nr].ausbau;$('ausbau').style.display=$('ausbau').hidden?'none':'';regler.forEach((t,i)=>t.textContent=nr<0||!STUFE[nr].ausbau?['Waffe','Schutz','Fahrwerk'][i]:EINHEIT[ARTEN[nr]].zweige[i].name)}
+$('feld').onclick=()=>{if(!feld)baueFeld();sz=sz===feld?halle:feld;stelle()};$('farbe').onclick=()=>{wer=1-wer;const p=cam.position.clone();stelle();cam.position.copy(p)};
+const blitz=new THREE.Sprite(new THREE.SpriteMaterial({map:leinwand(64,(g,n)=>{const v=g.createRadialGradient(32,32,2,32,32,32);v.addColorStop(0,'rgba(255,250,220,1)');v.addColorStop(.35,'rgba(255,190,90,.85)');v.addColorStop(1,'rgba(255,120,30,0)');g.fillStyle=v;g.fillRect(0,0,n,n)}),blending:THREE.AdditiveBlending,depthWrite:false}));
+function muendung(p){const b=blitz.clone();b.position.copy(p);b.scale.setScalar(.9);sz.add(b);blitze.push([b,.07])}
+function schuss(i){rueck[i]=1;for(const t of sichtbar()){const m=M[wer][t],r=m.userData.rohre[i];if(!r){m.userData.muend?.forEach((q,j)=>{if(j%2===i)for(const w of[0,130])setTimeout(()=>muendung(m.localToWorld(new THREE.Vector3(...q))),w+j*35)});continue}const p=r.localToWorld(new THREE.Vector3(r.userData.ende+.3,r.userData.hoch||0,0)),b=blitz.clone();b.position.copy(p);b.scale.setScalar(2.4);sz.add(b);blitze.push([b,.1]);if(sz===feld)for(let k=0;k<14;k++)fx.wolke(p.x,p.y,p.z,4+k*.7,Math.random()*1.4,(Math.random()-.5)*3,k<4?'#ffd884':'#cfc8b6',1.2,.5+Math.random(),.5)}}
+$('feuer').onclick=()=>{schuss(0);setTimeout(()=>schuss(1),260)};
+function schritt(dt){zeit+=dt;rueck=rueck.map(r=>Math.max(0,r-dt*2.4));for(const t of sichtbar()){const m=M[wer][t];if(m.userData.turm&&nr===1)m.userData.turm.rotation.y=Math.sin(zeit*.35)*.28;m.userData.rohre.forEach((r,i)=>{r.position.x=r.userData.x-Math.sin(Math.pow(rueck[i],2)*Math.PI)*.4})}if(nr<0)schilder.forEach((s,i)=>{const m=M[wer][i],v=new THREE.Vector3(0,0,HALB[i]+1.6).add(m.position).project(cam);s.style.transform=`translate(${(v.x+1)/2*innerWidth}px,${(1-v.y)/2*innerHeight}px) translate(-50%,0)`});for(let i=blitze.length-1;i>=0;i--)if((blitze[i][1]-=dt)<0){blitze[i][0].removeFromParent();blitze.splice(i,1)}if(sz===feld)fx.bild(dt,[]);orb.update();ren.render(sz,cam)}
+function masse(){ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.fov=cam.aspect<1?50:34;cam.updateProjectionMatrix()}addEventListener('resize',()=>{masse();if(nr<0)stelle()});masse();stelle();
+let alt=performance.now();ren.setAnimationLoop(t=>{schritt(Math.min(.05,(t-alt)/1000));alt=t});
+window.sicht=(x,y,z)=>{cam.position.set(orb.target.x+x,orb.target.y+y,orb.target.z+z);orb.update();schritt(0)};window.P={ren,cam,orb,M,schritt,dreiecke,THREE,get sz(){return sz},STUFE,ausbau(...a){a.forEach((v,i)=>{const e=document.querySelectorAll('#ausbau input')[i];ausbau[i]=v;e.value=v;e.nextSibling.textContent=v});bauAlle();stelle()},zeig(n){nr=n;stelle()}};
+</script></body></html>

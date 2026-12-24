@@ -1,13 +1,14 @@
 /* Bild, Kamera, Maus und Anzeigen. Die Regeln stehen in kampf.js, die Karte in karte.js. */
 import * as THREE from 'three';
-import {EINHEIT,rangErf,saatSetzen,zz,feldEinheit,M} from './einheiten.js';
+import {EINHEIT,rangErf,saatSetzen,zz,M} from './einheiten.js';
 import {HX,HZ,hoehe,imWald,seeAbst,feldBei,wegAbst,HAEUSER,suche} from './karte.js';
 import {baueLandschaft,himmel} from './gelaende.js';
 import {neueEffekte} from './effekte.js';
 import {KLASSEN,klasse,radius,nenne,S,ART,RAENGE,lausche,schritt,neueSchlacht,fahre,greifAn,halt,rang,wert,reichweite,tempo,neueEinheit,deckung,BAU,PRODUKT,NAME,MAXE,strom,hindernis,baue,abreissen,bestelle,abbestelle,schickeHolen,schickeWerkstatt,schickeFlicken,kaputt} from './kampf.js';
 import {STUFEN} from './gegner.js';
 import {STUFE} from './panzer.js';
-import {gebaeudeModell,laster,maschinist,fundstelle,GEIST,FARBE} from './gebaeude.js';
+import {TRUPPE} from './truppe.js';
+import {gebaeudeModell,fundstelle,GEIST,FARBE} from './gebaeude.js';
 const $=id=>document.getElementById(id),box=$('buehne'),begrenze=THREE.MathUtils.clamp;
 
 /* ================= Bild ================= */
@@ -27,8 +28,9 @@ const vorlagen=new Map();
 /* Die fünf Panzerstufen; bei Zwillingskanonen hat jedes Rohr seinen eigenen Rückstoß */
 function panzerModell(u){const k='panzer'+u.klasse+u.seite;if(!vorlagen.has(k)){const g=STUFE[u.klasse].bau(u.seite==='feind'),d=g.userData,l=[];g.traverse(o=>l.push(o));const v={g,turm:l.indexOf(d.turm),rohre:d.rohre.map(r=>l.indexOf(r)),rx:d.rohre[0].userData.x,ende:d.rohre[0].userData.ende};l.forEach(o=>o.userData={});vorlagen.set(k,v)}
  const v=vorlagen.get(k),g=v.g.clone(true),l=[];g.traverse(o=>l.push(o));g.scale.setScalar(KLASSEN[u.klasse].bild);return{g,v,turm:l[v.turm],rohre:v.rohre.map(i=>l[i]),gr:KLASSEN[u.klasse].bild}}
-function modell(u){if(u.art==='panzer')return panzerModell(u);const k=[u.art,u.stufen,u.seite,rang(u)].join();if(!vorlagen.has(k)){const g=u.art==='laster'?laster(u.seite):u.art==='maschinist'?maschinist(u.seite):feldEinheit(u.art,u.stufen,u.seite==='feind',u.erf),d=g.userData,l=[];g.traverse(o=>l.push(o));l.forEach(o=>{if(o!==g&&o!==d.rohr)o.userData={}});const mu=d.muend?.map(m=>{m.obj.updateWorldMatrix(true,false);const p=m.obj.localToWorld(new THREE.Vector3(m.x,0,0));return[p.x,p.y,p.z]});vorlagen.set(k,{g,turm:l.indexOf(d.turm),rohr:l.indexOf(d.rohr),ladung:d.ladung?l.indexOf(d.ladung):-1,rx:d.rohr?.userData.x||0,ende:d.rohr?.userData.ende||1,muend:mu,knall:d.knall||1+u.stufen[0]*.4,auspuff:d.auspuff||[]});if(d.rohr)d.rohr.userData={};g.userData={}}
- const v=vorlagen.get(k),g=v.g.clone(true),l=[];g.traverse(o=>l.push(o));g.scale.setScalar(.92);return{g,v,turm:l[v.turm],rohr:l[v.rohr],ladung:l[v.ladung],gr:.92}}
+function vorlage(art,stufen,seite){const k=[art,stufen,seite].join();if(!vorlagen.has(k)){const g=TRUPPE[art].bau(stufen,seite==='feind'),d=g.userData,l=[],r=d.rohre[0]?.userData||{};g.traverse(o=>l.push(o));const v={g,turm:l.indexOf(d.turm),rohre:d.rohre.map(o=>l.indexOf(o)),ladung:d.ladung?l.indexOf(d.ladung):-1,rx:r.x||0,ende:r.ende||1,hoch:r.hoch||0,raketen:art==='artillerie'&&!!r.hoch,muend:d.muend};l.forEach(o=>o.userData={});vorlagen.set(k,v)}return vorlagen.get(k)}
+function modell(u){if(u.art==='panzer')return panzerModell(u);
+ const v=vorlage(u.art,u.stufen,u.seite),g=v.g.clone(true),l=[];g.traverse(o=>l.push(o));g.scale.setScalar(.92);return{g,v,turm:l[v.turm],rohre:v.rohre.length?v.rohre.map(i=>l[i]):undefined,ladung:l[v.ladung],gr:.92}}
 const ringe={};for(const[k,c]of[['ich','#f3e6b0'],['feind','#6fa2e6']])ringe[k]=new THREE.MeshBasicMaterial({color:c,transparent:true,opacity:.75,depthWrite:false,toneMapped:false,polygonOffset:true,polygonOffsetFactor:-4});
 const ringGeo=new THREE.RingGeometry(.93,1,48).rotateX(-Math.PI/2),bilder=new Map(),wracks=[];
 function neuesBild(u){const b={gruppe:new THREE.Group(),ruck:0,pop:0,spur:[u.x,u.z],rauch:0,neig:new THREE.Quaternion()};b.ring=new THREE.Mesh(ringGeo,ringe[u.seite]);b.ring.visible=false;sz.add(b.gruppe,b.ring);bilder.set(u,b);umbau(u)}
@@ -39,12 +41,12 @@ const O=new THREE.Vector3(0,1,0),nY=new THREE.Vector3(),q1=new THREE.Quaternion(
 /* Fahrzeuge neigen sich mit dem Hang */
 function stelle(u,b,dt){const d=1.6;let y=hoehe(u.x,u.z),platte=0;for(const p of S.bauten)if(p.art==='werkstatt'&&p.fertig&&Math.abs(p.x-u.x)<p.hw+.4&&Math.abs(p.z-u.z)<p.hd)platte=Math.max(0,hoehe(p.x,p.z)+.5-y);b.heb=(b.heb||0)+(platte-(b.heb||0))*Math.min(1,dt*6);y+=b.heb;if(u.art==='infanterie'||platte)nY.set(0,1,0);else nY.set(hoehe(u.x-d,u.z)-hoehe(u.x+d,u.z),2*d,hoehe(u.x,u.z-d)-hoehe(u.x,u.z+d)).normalize();q1.setFromUnitVectors(O,nY);b.neig.slerp(q1,Math.min(1,dt*7));b.gruppe.position.set(u.x,y,u.z);b.gruppe.quaternion.copy(b.neig).multiply(q2.setFromAxisAngle(O,u.w));
  if(b.m.ladung)b.m.ladung.visible=u.ladung>0;if(b.m.turm&&ART[u.art].turm)b.m.turm.rotation.y=u.turm-u.w;if(b.m.rohr&&b.ruck>0){b.ruck=Math.max(0,b.ruck-dt*3.2);b.m.rohr.position.x=b.m.v.rx-Math.sin(b.ruck*Math.PI)*.35}
- if(b.m.rohre&&b.rohrZeit)b.m.rohre.forEach((r,i)=>{const t=b.rohrZeit[i];if(t>0){b.rohrZeit[i]=Math.max(0,t-dt*2.6);r.position.x=b.m.v.rx-Math.sin(b.rohrZeit[i]*Math.PI)*.45}});
+ if(b.m.rohre&&b.rohrZeit)b.m.rohre.forEach((r,i)=>{const t=b.rohrZeit[i];if(t>0){b.rohrZeit[i]=Math.max(0,t-dt*2.6);r.position.x=b.m.v.rx-Math.sin(b.rohrZeit[i]*Math.PI)*(b.m.v.raketen?.08:u.art==='aufklaerer'?.2:.45)}});
  if(b.pop>0){b.pop=Math.max(0,b.pop-dt*1.6);b.m.g.scale.setScalar(b.m.gr*(1+.25*Math.sin(b.pop*Math.PI)))}
  b.ring.visible=auswahl.has(u)||ueber===u;if(b.ring.visible){b.ring.position.set(u.x,y+.25,u.z);b.ring.quaternion.copy(q1)}
  const weit=Math.hypot(u.x-b.spur[0],u.z-b.spur[1]);if(weit>1){const w=Math.atan2(-(u.z-b.spur[1]),u.x-b.spur[0]);if(u.art!=='infanterie'||u.stufen[2]){if(weit<3)fx.spur((u.x+b.spur[0])/2,(u.z+b.spur[1])/2,w,weit*1.04,u.art==='panzer'?[2.1,2.5,2.7,3,3.7][u.klasse]:2);land.walze(u.x,u.z,1.75,w||.001);if(u.v>3&&Math.random()<.5)fx.wolke(u.x-Math.cos(u.w)*2.2+zr(),y+.4,u.z+Math.sin(u.w)*2.2+zr(),zr(),.7,zr(),'#a8997a',1.3,1.1,.28)}b.spur=[u.x,u.z]}
  if(u.hp<45&&u.art!=='infanterie'&&(b.rauch-=dt)<0){b.rauch=.12+u.hp*.006;fx.wolke(u.x-Math.cos(u.w)*1.4,y+1.8,u.z+Math.sin(u.w)*1.4,.6,2,zr(),u.hp<22?'#2b2724':'#5a544d',1.3,1.9,.5)}}
-function muendung(u,i=0){const b=bilder.get(u);b.gruppe.updateMatrixWorld(true);if(b.m.rohre)return(b.m.rohre[i]||b.m.rohre[0]).localToWorld(new THREE.Vector3(b.m.v.ende+.1,0,0));if(b.m.v.muend)return b.m.g.localToWorld(new THREE.Vector3(...b.m.v.muend[Math.floor(Math.random()*b.m.v.muend.length)]));return b.m.rohr.localToWorld(new THREE.Vector3(b.m.v.ende+.1,0,0))}
+function muendung(u,i=0){const b=bilder.get(u);b.gruppe.updateMatrixWorld(true);if(b.m.rohre)return(b.m.rohre[i]||b.m.rohre[0]).localToWorld(b.m.v.raketen?new THREE.Vector3(b.m.v.ende+.1,b.m.v.hoch*(.4+Math.random()*1.2),zr()*1.24):new THREE.Vector3(b.m.v.ende+.1,b.m.v.hoch||0,0));if(b.m.v.muend)return b.m.g.localToWorld(new THREE.Vector3(...b.m.v.muend[Math.floor(Math.random()*b.m.v.muend.length)]));return b.m.rohr.localToWorld(new THREE.Vector3(b.m.v.ende+.1,0,0))}
 
 /* ---- Ereignisse aus den Regeln ---- */
 const verzoegert=[],spaeter=(t,f)=>verzoegert.push({t,f});let stumm=false;
@@ -214,8 +216,8 @@ ren.setAnimationLoop(()=>{const echt=Math.min(.4,uhr.getDelta()),dt=Math.min(.1,
  /* Auf langsamen Geräten Auflösung und Schatten schrittweise verringern */
  if(!document.hidden){lahm.n++;lahm.t+=echt;if(lahm.n===70){if(lahm.t/70>.042&&lahm.stufe<3){lahm.stufe++;ren.setPixelRatio([0,1,1,.75][lahm.stufe]);if(lahm.stufe>1)ren.shadowMap.autoUpdate=false;masse()}lahm.n=lahm.t=0}if(lahm.stufe>1&&lahm.n%3===0)ren.shadowMap.needsUpdate=true}});
 /* alle Panzerstufen vorab bauen, damit es mitten in der Schlacht nicht ruckelt */
-for(const seite of['ich','feind'])for(let i=0;i<5;i++)panzerModell({klasse:i,seite});
+for(const seite of['ich','feind'])for(let i=0;i<5;i++)panzerModell({klasse:i,seite});for(const seite of['ich','feind'])for(const a in TRUPPE)vorlage(a,[0,0,0],seite);
 fotosMachen();masse();neu();
 startZeigen();
 /* Nur zum Testen */
-window.T={schickeWerkstatt,schickeFlicken,S,ART,STUFEN,BAU,blick,cam,ren,sz,fx,auswahl,waehle,befehl,schritt,bild,suche,neu,neueEinheit,lahm,aufSchirm,setzePause,wracks,strom,baue,bestelle,hindernis,setzeBau,hausWahl:b=>{waehle([]);bauWahl=b}};
+window.T={bilder,vorlage,vorlagen,umbau,schickeWerkstatt,schickeFlicken,S,ART,STUFEN,BAU,blick,cam,ren,sz,fx,auswahl,waehle,befehl,schritt,bild,suche,neu,neueEinheit,lahm,aufSchirm,setzePause,wracks,strom,baue,bestelle,hindernis,setzeBau,hausWahl:b=>{waehle([]);bauWahl=b}};

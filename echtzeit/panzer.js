@@ -30,7 +30,10 @@ const TEAM=[stoff('#94301f',.7,.15,{side:2}),stoff('#2f5796',.7,.15,{side:2})];
 /* ---------- Bausteine ---------- */
 const HELL=[1.42,1.38,1.28];
 /* Konvexer Körper aus Punkten mit abgeschrägten Kanten (b): Flächen suchen, Ecken nach innen rücken, Fasen und Ecken füllen */
-function block(P,b=.03,kante=HELL){const n=P.length,F=[],eps=1e-4;for(let i=0;i<n;i++)for(let j=i+1;j<n;j++)for(let k=j+1;k<n;k++){const N=P[j].clone().sub(P[i]).cross(P[k].clone().sub(P[i]));if(N.length()<1e-7)continue;N.normalize();let d=N.dot(P[i]),plus=0,minus=0;for(const p of P){const e=N.dot(p)-d;if(e>eps)plus++;else if(e<-eps)minus++}if(plus&&minus)continue;if(plus){N.negate();d=-d}if(F.some(f=>f.N.dot(N)>.99999&&Math.abs(f.d-d)<1e-3))continue;
+/* Gleiche Körper nur einmal berechnen: beim Ausbau ändert sich immer nur ein Teil der Einheit */
+const KOERPER=new Map();
+function block(P,b=.03,kante=HELL){let k=b+'|'+kante;for(const p of P)k+='|'+Math.round(p.x*1e4)+','+Math.round(p.y*1e4)+','+Math.round(p.z*1e4);let g=KOERPER.get(k);if(!g)KOERPER.set(k,g=blockNeu(P,b,kante));return g}
+function blockNeu(P,b,kante){const n=P.length,F=[],eps=1e-4;for(let i=0;i<n;i++)for(let j=i+1;j<n;j++)for(let k=j+1;k<n;k++){const N=P[j].clone().sub(P[i]).cross(P[k].clone().sub(P[i]));if(N.length()<1e-7)continue;N.normalize();let d=N.dot(P[i]),plus=0,minus=0;for(const p of P){const e=N.dot(p)-d;if(e>eps)plus++;else if(e<-eps)minus++}if(plus&&minus)continue;if(plus){N.negate();d=-d}if(F.some(f=>f.N.dot(N)>.99999&&Math.abs(f.d-d)<1e-3))continue;
    const ids=[];P.forEach((p,q)=>{if(Math.abs(N.dot(p)-d)<=eps*5)ids.push(q)});const m=ids.reduce((s,q)=>s.add(P[q]),V(0,0,0)).multiplyScalar(1/ids.length),u=P[ids[0]].clone().sub(m).normalize(),w=N.clone().cross(u);ids.sort((x,y)=>{const a=P[x].clone().sub(m),c=P[y].clone().sub(m);return Math.atan2(a.dot(w),a.dot(u))-Math.atan2(c.dot(w),c.dot(u))});
    /* Punkte auf einer Kante weglassen */
    const l=ids.filter((q,t)=>{const a=P[ids[(t+ids.length-1)%ids.length]],c=P[ids[(t+1)%ids.length]];return P[q].clone().sub(a).cross(c.clone().sub(P[q])).length()>1e-5});F.push({N,d,l,m})}
@@ -227,3 +230,5 @@ function sturm(feind){const{G,T,L,TF}=anfang(feind),hl=3.45,b=2.1;for(const s of
  antenne(T,-1.6,1.08,.7,2.2);antenne(T,-1.65,1.08,-.7,1.9);wimpel(T,TF,-1.7,3.3,.7,.9);niete(T,[[.8,.62],[.3,.94],[-1.3,.98]].flatMap(([x,z])=>[[x,1.11,z],[x,1.11,-z]]),.03);return ende(G,T,R)}
 
 export const STUFE=[{name:'Leichter Panzer',bau:leicht},{name:'Mittlerer Panzer',bau:mittel},{name:'Schwerer Panzer',bau:schwer},{name:'Sturmpanzer',bau:sturm},{name:'Mammutpanzer',bau:mammut}];
+/* Bauteile für truppe.js */
+export {V,LACK,STAHL,KETTE,GUMMI,DUNKEL,ROST,SCHILD,WEISS,ROT,PLANE,GLAS,LICHT,MESSING,TEAM,SCHUESSEL,stoff,block,setz,q,form,dreh,rund,stab,niete,kacheln,fassen,raupe,kanone,mg,antenne,wimpel,wanne,schuerzen,turmform,gitter,lampe,haken,nebel,streifen,korb,werkzeug,auspuff,luke};
