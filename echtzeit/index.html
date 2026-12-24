@@ -54,7 +54,8 @@ dialog::backdrop{background:#070a0ca8}dialog h2{margin:0 0 8px;font-size:25px}di
 <li>Panzer und Aufklärer schießen im Fahren, alle anderen müssen stehen.</li>
 <li>Panzerjäger sind stark gegen Panzer, Infanterie gegen Geschütze. Artillerie schießt sehr weit, braucht aber Schutz.</li>
 <li>Nur Infanterie zu Fuß kommt in den Wald. Dort und bei Häusern trifft sie nur halb so viel Schaden.</li>
-<li>Wer einen Gegner besiegt, erbeutet Teile und wird sichtbar stärker. Veteranen erholen sich in Kampfpausen von selbst.</li>
+<li><b>Panzer</b> steigen durch Siege auf: vom Leichten über den Mittleren, Schweren und Sturmpanzer bis zum Mammut. Jede Stufe ist stärker, aber etwas langsamer.</li>
+<li>Alle anderen Einheiten erbeuten Teile von besiegten Gegnern und werden sichtbar stärker. Veteranen erholen sich in Kampfpausen von selbst.</li>
 </ul><div class="knoepfe"><button class="stark" onclick="dlgHilfe.close()">Los geht's</button></div></dialog>
 <dialog id="dlgStart"><h2>Wie stark soll der Gegner sein?</h2>
 <p>Er baut seine Basis selbst auf und zahlt dieselben Preise wie du.</p>
@@ -63,7 +64,7 @@ dialog::backdrop{background:#070a0ca8}dialog h2{margin:0 0 8px;font-size:25px}di
 <button data-stufe="schwer"><b>Schwer</b><span>Nutzt jede Sekunde, greift früh und oft an und jagt deine Lastwagen.</span></button></div>
 <div class="knoepfe"><button onclick="dlgHilfe.showModal()">So wird gespielt</button></div></dialog>
 <dialog id="dlgEnde"><h2></h2><ul></ul><div class="knoepfe"><button id="nochmal" class="stark">Noch einmal</button><button id="ansehen">Schlachtfeld ansehen</button></div></dialog>
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","./einheiten.js":"../hexpanzer/einheiten.js?v=20","./karte.js":"./karte.js?v=26","./gelaende.js":"./gelaende.js?v=26","./effekte.js":"./effekte.js?v=26","./kampf.js":"./kampf.js?v=26","./gegner.js":"./gegner.js?v=26","./gebaeude.js":"./gebaeude.js?v=26"}}</script>
-<script type="module" src="spiel.js?v=26"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","./einheiten.js":"../hexpanzer/einheiten.js?v=20","./karte.js":"./karte.js?v=27","./gelaende.js":"./gelaende.js?v=27","./effekte.js":"./effekte.js?v=27","./kampf.js":"./kampf.js?v=27","./gegner.js":"./gegner.js?v=27","./gebaeude.js":"./gebaeude.js?v=27","./panzer.js":"./panzer.js?v=27"}}</script>
+<script type="module" src="spiel.js?v=27"></script>
 </body>
 </html>

@@ -13,6 +13,16 @@ export const ART={
  laster:{reich:0,lade:9,tempo:8.5,dreh:2.4,r:2,flug:1},
  maschinist:{reich:0,lade:9,tempo:8,dreh:2.4,r:2.1,flug:1},
  turm:{reich:31,lade:1.5,tempo:0,dreh:2,r:2.7,flug:95,turm:true}};
+/* Panzer haben statt einzelner Verbesserungen eine gemeinsame Stufe. siege: so viele braucht es bis zur nächsten, r: Platzbedarf, bild: Größe im Bild */
+export const KLASSEN=[
+ {name:'Leichter Panzer',angriff:4,schutz:3,tempo:8.4,dreh:1.9,r:2.3,bild:.92,siege:1,kraft:1},
+ {name:'Mittlerer Panzer',angriff:5.5,schutz:4.6,tempo:7.5,dreh:1.7,r:2.5,bild:.92,siege:2,kraft:1.25},
+ {name:'Schwerer Panzer',angriff:7,schutz:6.6,tempo:6.7,dreh:1.5,r:2.6,bild:.9,siege:3,kraft:1.6},
+ {name:'Sturmpanzer',angriff:9,schutz:8.2,tempo:6,dreh:1.35,r:2.75,bild:.88,siege:4,kraft:2},
+ {name:'Mammutpanzer',angriff:12,schutz:10.5,tempo:5.2,dreh:1.2,r:2.95,bild:.86,siege:0,kraft:2.6}];
+export const klasse=u=>u.art==='panzer'?KLASSEN[u.klasse]:null;
+export const radius=u=>u.art==='panzer'?KLASSEN[u.klasse].r:ART[u.art].r,drehung=u=>u.art==='panzer'?KLASSEN[u.klasse].dreh:ART[u.art].dreh*(1+.08*u.stufen[2]);
+export const nenne=u=>klasse(u)?.name||NAME[u.art];
 /* wer gegen wen gut ist */
 export const VORTEIL={panzer:{panzer:1,infanterie:1.1,panzerjaeger:1.1,artillerie:1.4,aufklaerer:1.4},infanterie:{panzer:.45,infanterie:1,panzerjaeger:1.6,artillerie:1.6,aufklaerer:.9},
  panzerjaeger:{panzer:1.7,infanterie:.4,panzerjaeger:1,artillerie:.8,aufklaerer:1.4},artillerie:{panzer:.8,infanterie:1.6,panzerjaeger:1.4,artillerie:1.3,aufklaerer:.8},aufklaerer:{panzer:.4,infanterie:1.1,panzerjaeger:1.2,artillerie:1.7,aufklaerer:1},turm:{panzer:1,infanterie:1,panzerjaeger:1.1,artillerie:1.2,aufklaerer:1.2}};
@@ -21,11 +31,11 @@ export const BEUTE={artillerie:[0,'Geschützteile'],panzerjaeger:[0,'Geschützte
 export const unbewaffnet=u=>u.art==='laster'||u.art==='maschinist';
 const WERTE={};for(const a in EINHEIT)WERTE[a]=EINHEIT[a].zweige.map(z=>[0,1,2,3,4,5].map(s=>{const w=s=>+z.wert(s).match(/\d+/)[0];/* halbe Zuwächse, sonst räumt eine einzige Einheit alles ab */return w(0)+(w(s)-w(0))*.5}));
 WERTE.laster=[[0,0,0,0,0,0],[2,2,2,2,2,2],[5,5,5,5,5,5]];WERTE.maschinist=WERTE.laster;WERTE.turm=[[9,9,9,9,9,9],[5,5,5,5,5,5],[0,0,0,0,0,0]];
-export const wert=(u,i)=>WERTE[u.art][i][u.stufen[i]]*(i<2?1+.04*(u.erf-1):1);
+export const wert=(u,i)=>(u.art==='panzer'?i?KLASSEN[u.klasse].schutz:KLASSEN[u.klasse].angriff:WERTE[u.art][i][u.stufen[i]])*(i<2?1+.04*(u.erf-1):1);
 export const rang=u=>rangErf(u.erf);
 export const zuFuss=u=>u.art==='infanterie'&&!u.stufen[2];
-export const tempo=u=>ART[u.art].tempo*(1+.11*u.stufen[2])*(u.art==='infanterie'&&u.stufen[2]?1.25:1);
-export const reichweite=u=>ART[u.art].reich*(1+.03*u.stufen[0]);
+export const tempo=u=>u.art==='panzer'?KLASSEN[u.klasse].tempo:ART[u.art].tempo*(1+.11*u.stufen[2])*(u.art==='infanterie'&&u.stufen[2]?1.25:1);
+export const reichweite=u=>ART[u.art].reich*(1+.03*(u.art==='panzer'?u.klasse:u.stufen[0]));
 export const deckung=u=>zuFuss(u)&&(WALD[zelle(u.x,u.z)]||HAEUSER.some(h=>Math.hypot(u.x-h[0],u.z-h[1])<5.5));
 const P2=Math.PI*2,winkelDiff=(a,b)=>{let d=(b-a)%P2;if(d>Math.PI)d-=P2;if(d<-Math.PI)d+=P2;return d},dreheZu=(a,b,m)=>{const d=winkelDiff(a,b);return a+Math.max(-m,Math.min(m,d))};
 /* Abstand; bei Gebäuden bis zum Rand */
@@ -33,7 +43,7 @@ export const randAbst=(b,x,z)=>Math.hypot(Math.max(0,Math.abs(x-b.x)-b.hw),Math.
 const abst=(a,b)=>b.istBau&&!a.istBau?randAbst(b,a.x,a.z):Math.hypot(a.x-b.x,a.z-b.z);
 export const S={einheiten:[],bauten:[],quellen:[],geld:{ich:0,feind:0},geschosse:[],zeit:0,ende:null,verlust:{ich:0,feind:0},gegner:true,melde(){}};
 let melde=()=>{},nummer=0;export const lausche=f=>melde=S.melde=f;
-export function neueEinheit(seite,art,x,z,stufen=[0,0,0],erf=1){[x,z]=naechsteFreie(x,z,art==='infanterie'&&!stufen[2],(a,b)=>S.einheiten.some(e=>Math.hypot(e.x-a,e.z-b)<4.6));const w=seite==='ich'?0:Math.PI,u={id:++nummer,seite,art,x,z,w,turm:w,v:0,hp:100,stufen:[...stufen],erf,punkte:0,siege:0,befehl:'halt',ziel:null,schuss:null,weg:[],lade:Math.random()*2,denk:Math.random()*.4,fest:0,mx:x,mz:z,mt:0,ruhe:99,ladung:0,wartet:0};if(art==='laster')u.befehl='holen';S.einheiten.push(u);melde('neu',u);return u}
+export function neueEinheit(seite,art,x,z,stufen=[0,0,0],erf=1,kl=0){[x,z]=naechsteFreie(x,z,art==='infanterie'&&!stufen[2],(a,b)=>S.einheiten.some(e=>Math.hypot(e.x-a,e.z-b)<4.6));const w=seite==='ich'?0:Math.PI,u={id:++nummer,seite,art,x,z,w,turm:w,v:0,hp:100,stufen:[...stufen],klasse:kl,fort:0,erf,punkte:0,siege:0,befehl:'halt',ziel:null,schuss:null,weg:[],lade:Math.random()*2,denk:Math.random()*.4,fest:0,mx:x,mz:z,mt:0,ruhe:99,ladung:0,wartet:0};if(art==='laster')u.befehl='holen';S.einheiten.push(u);melde('neu',u);return u}
 
 /* ---- Befehle ---- */
 /* Befehle, die am Ende einer Strecke weiterlaufen */
@@ -53,20 +63,20 @@ export function fahre(l,x,z,vor=false){if(!l.length)return;const mx=l.reduce((a,
 function fahren(u,dt,steh){const A=ART[u.art];let soll=0;
  if(u.weg.length&&!steh){let[tx,tz]=u.weg[0],dx=tx-u.x,dz=tz-u.z,d=Math.hypot(dx,dz);if(d<(u.weg.length>1?.95:.7)||u.weg.length>1&&d<8&&sicht(u.x,u.z,...u.weg[1],zuFuss(u))){u.weg.shift();if(!u.weg.length){if(!bleibt.has(u.befehl))u.befehl='halt';u.v*=.3;return}[tx,tz]=u.weg[0];dx=tx-u.x;dz=tz-u.z;d=Math.hypot(dx,dz)}
   dx/=d;dz/=d;let qx=0,qz=0,brems=1;
-  for(const o of S.einheiten){if(o===u||u.art==='laster'&&o.art==='laster')continue;const ex=o.x-u.x,ez=o.z-u.z,R=A.r+ART[o.art].r,e=Math.hypot(ex,ez);if(e>R+5||e<.01)continue;const vorn=(ex*dx+ez*dz)/e;if(vorn<.35)continue;const gleich=Math.cos(o.w-u.w)>.6&&o.v>1;if(gleich){if(e<R+2&&o.v<u.v)brems=Math.min(brems,.7);continue}if(e>d+1&&u.weg.length<2)continue;
+  for(const o of S.einheiten){if(o===u||u.art==='laster'&&o.art==='laster')continue;const ex=o.x-u.x,ez=o.z-u.z,R=radius(u)+radius(o),e=Math.hypot(ex,ez);if(e>R+5||e<.01)continue;const vorn=(ex*dx+ez*dz)/e;if(vorn<.35)continue;const gleich=Math.cos(o.w-u.w)>.6&&o.v>1;if(gleich){if(e<R+2&&o.v<u.v)brems=Math.min(brems,.7);continue}if(e>d+1&&u.weg.length<2)continue;
    const seit=dx*ez-dz*ex,s=seit>.4?-1:seit<-.4?1:(u.id%2?1:-1),k=(1-(e-R)/5)*1.1*vorn;qx+=-dz*s*k;qz+=dx*s*k}
   let zx=dx+qx,zz=dz+qz;const l=Math.hypot(zx,zz)||1;if((qx||qz)&&!frei(u.x+zx/l*3,u.z+zz/l*3,zuFuss(u))){zx=dx;zz=dz}
-  const wz=Math.atan2(-zz,zx),df=winkelDiff(u.w,wz),c=zelle(u.x,u.z);u.w=dreheZu(u.w,wz,A.dreh*dt*(1+.08*u.stufen[2]));
+  const wz=Math.atan2(-zz,zx),df=winkelDiff(u.w,wz),c=zelle(u.x,u.z);u.w=dreheZu(u.w,wz,drehung(u)*dt);
   soll=tempo(u)*(WALD[c]?.55:WEG[c]?1.12:1)*brems*Math.max(0,Math.abs(df)>1.1?0:Math.cos(df))*(u.weg.length===1?Math.min(1,.25+d/5):1);
   /* nah am Wegpunkt langsamer lenken, sonst kreist man darum herum */
-  if(Math.abs(df)>.35)soll=Math.min(soll,Math.max(.8,d*A.dreh*.45))}
+  if(Math.abs(df)>.35)soll=Math.min(soll,Math.max(.8,d*drehung(u)*.45))}
  u.v+=Math.max(-14*dt,Math.min((u.art==='infanterie'?12:5)*dt,soll-u.v));if(u.v<.02)u.v=0;
  if(u.v){const f=zuFuss(u),nx=u.x+Math.cos(u.w)*u.v*dt,nz=u.z-Math.sin(u.w)*u.v*dt;if(frei(nx,nz,f)||!frei(u.x,u.z,f)){u.x=nx;u.z=nz}else if(frei(nx,u.z,f))u.x=nx;else if(frei(u.x,nz,f))u.z=nz;else u.v*=.5}
  /* Wer länger festsitzt, wird sanft Richtung Weg geschoben */
  if(u.fest>1&&u.weg.length&&!steh){const[a,b]=u.weg[0],d=Math.hypot(a-u.x,b-u.z)||1;schieb(u,(a-u.x)/d*1.6*dt,(b-u.z)/d*1.6*dt)}
  /* Hängt jemand fest, neu planen; ist das Ziel fast erreicht, dort bleiben */
  if(u.weg.length&&!steh){u.mt+=dt;if(u.mt>1){const w=Math.hypot(u.x-u.mx,u.z-u.mz);u.mt=0;u.mx=u.x;u.mz=u.z;if(w<.7){u.fest++;const[ex,ez]=u.weg[u.weg.length-1];if(u.fest>1&&Math.hypot(ex-u.x,ez-u.z)<7||u.fest>8){u.weg=[];if(!bleibt.has(u.befehl))u.befehl='halt'}else if(u.fest>1){const f=u.fest;planen(u,ex,ez);u.fest=f}}else u.fest=Math.max(0,u.fest-1)}}else u.mt=0}
-function abstandHalten(){const l=S.einheiten;for(let i=0;i<l.length;i++)for(let j=i+1;j<l.length;j++){const a=l[i],b=l[j];if(a.art==='laster'&&b.art==='laster'&&a.seite===b.seite)continue;const dx=b.x-a.x,dz=b.z-a.z,R=ART[a.art].r+ART[b.art].r;if(Math.abs(dx)>R||Math.abs(dz)>R)continue;let d=Math.hypot(dx,dz);if(d>=R)continue;const ux=d>.01?dx/d:1,uz=d>.01?dz/d:0,t=(R-d)*.28,fa=a.weg.length?1:0,fb=b.weg.length?1:0,k=a.seite!==b.seite||fa===fb?.5:fa?.2:.8;schieb(a,-ux*t*k,-uz*t*k);schieb(b,ux*t*(1-k),uz*t*(1-k))}}
+function abstandHalten(){const l=S.einheiten;for(let i=0;i<l.length;i++)for(let j=i+1;j<l.length;j++){const a=l[i],b=l[j];if(a.art==='laster'&&b.art==='laster'&&a.seite===b.seite)continue;const dx=b.x-a.x,dz=b.z-a.z,R=radius(a)+radius(b);if(Math.abs(dx)>R||Math.abs(dz)>R)continue;let d=Math.hypot(dx,dz);if(d>=R)continue;const ux=d>.01?dx/d:1,uz=d>.01?dz/d:0,t=(R-d)*.28,fa=a.weg.length?1:0,fb=b.weg.length?1:0,k=a.seite!==b.seite||fa===fb?.5:fa?.2:.8;schieb(a,-ux*t*k,-uz*t*k);schieb(b,ux*t*(1-k),uz*t*(1-k))}}
 function schieb(u,x,z){const f=zuFuss(u);if(frei(u.x+x,u.z+z,f)){u.x+=x;u.z+=z}else if(frei(u.x+x,u.z,f))u.x+=x;else if(frei(u.x,u.z+z,f))u.z+=z};
 
 /* ---- Kämpfen ---- */
@@ -79,8 +89,10 @@ function feuern(u,z){const A=ART[u.art];u.lade=A.lade*(.9+Math.random()*.2)*(u.e
  const g={von:u,seite:u.seite,ziel:A.bogen?null:z,sx:u.x,sz:u.z,tx,tz,t:0,dauer:t,art:u.art,hoch:z.istBau?2.4:1.1,bogen:A.bogen?Math.min(16,d*.28):0,schaden:A.bogen?null:schaden(u,z)};if(z.istBau&&!A.bogen){g.tx=Math.max(z.x-z.hw,Math.min(z.x+z.hw,u.x));g.tz=Math.max(z.z-z.hd,Math.min(z.z+z.hd,u.z))}S.geschosse.push(g);melde('schuss',u,g)}
 function treffen(z,n,von){if(z.hp<=0)return;z.hp-=n;z.ruhe=0;z.angreifer=von;if(z.istBau){melde('treffer',z,n);if(z.hp<=0)einsturz(z,von);return}if(S.einheiten.includes(von)){von.punkte+=n;if(von.punkte>=130){von.punkte-=130;erfahren(von,1)}}melde('treffer',z,n);if(z.hp<=0)gefallen(z,von)}
 function erfahren(u,n){const r=rang(u),alt=u.erf;u.erf=Math.min(10,u.erf+n);if(u.erf!==alt)melde('erfahrung',u,rang(u)>r)}
+/* Panzer sammeln Siege und werden dann zur nächsten Stufe umgebaut */
+function fortschritt(u){const K=KLASSEN[u.klasse];if(!K.siege)return;if(++u.fort>=K.siege){u.klasse++;u.fort=0;melde('aufstieg',u)}}
 function gefallen(z,von){S.einheiten.splice(S.einheiten.indexOf(z),1);S.verlust[z.seite]++;melde('gefallen',z);for(const u of S.einheiten)if(u.ziel===z||u.schuss===z){if(u.ziel===z){u.ziel=null;u.befehl='halt';u.weg=[]}u.schuss=null}
- if(!S.einheiten.includes(von))return;von.siege++;von.hp=Math.min(100,von.hp+10);const[i,name]=BEUTE[z.art],r=rang(von);von.erf=Math.min(10,von.erf+1);if(von.stufen[i]<5){von.stufen[i]++;melde('beute',von,name,i)}else melde('erfahrung',von,rang(von)>r)}
+ if(!S.einheiten.includes(von))return;von.siege++;von.hp=Math.min(100,von.hp+10);if(von.art==='panzer'){von.erf=Math.min(10,von.erf+1);melde('erfahrung',von,false);fortschritt(von);return}const[i,name]=BEUTE[z.art],r=rang(von);von.erf=Math.min(10,von.erf+1);if(von.stufen[i]<5){von.stufen[i]++;melde('beute',von,name,i)}else melde('erfahrung',von,rang(von)>r)}
 function kaempfen(u,dt){const A=ART[u.art];if(u.befehl==='werkstatt'&&zurWerkstatt(u,dt))return true;if(u.art==='laster'&&u.befehl!=='werkstatt'){u.ruhe+=dt;return holen(u,dt)}if(u.art==='maschinist'){u.ruhe+=dt;if(u.befehl!=='werkstatt')return flicken(u,dt)}u.lade-=dt;u.denk-=dt;u.ruhe+=dt;if(u.ruhe>12&&u.hp<100&&rang(u)>1)u.hp=Math.min(100,u.hp+1.4*dt);
  if(unbewaffnet(u))return false;let steh=false;if(u.denk<=0){u.denk=.35+Math.random()*.15;u.schuss=u.befehl==='angriff'&&u.ziel&&inReich(u,u.ziel)?u.ziel:zielwahl(u);
   if(u.befehl==='angriff'&&u.ziel&&!inReich(u,u.ziel,u.weg.length?.9:1)){const d=abst(u,u.ziel);if(d<(A.min||0)){const k=(A.min+6)/Math.max(1,d);if(!u.weg.length)planen(u,u.ziel.x+(u.x-u.ziel.x)*k,u.ziel.z+(u.z-u.ziel.z)*k)}else if(!u.weg.length||Math.hypot(u.zx-u.ziel.x,u.zz-u.ziel.z)>5){u.zx=u.ziel.x;u.zz=u.ziel.z;planen(u,u.ziel.x,u.ziel.z)}}
@@ -90,7 +102,7 @@ function kaempfen(u,dt){const A=ART[u.art];if(u.befehl==='werkstatt'&&zurWerksta
  if(z&&z.hp>0){const wz=Math.atan2(-(z.z-u.z),z.x-u.x);if(A.turm){u.turm=dreheZu(u.turm,wz,2.6*dt);if(u.lade<=0&&Math.abs(winkelDiff(u.turm,wz))<.09&&inReich(u,z,1.03))feuern(u,z)}
   else if(!u.weg.length||steh){u.w=dreheZu(u.w,wz,A.dreh*dt);if(u.v<.5&&u.lade<=0&&Math.abs(winkelDiff(u.w,wz))<.12&&inReich(u,z,1.03))feuern(u,z)}}
  else if(A.turm)u.turm=dreheZu(u.turm,u.w,1.5*dt);if(!A.turm)u.turm=u.w;return steh}
-function fliegen(dt){for(let i=S.geschosse.length-1;i>=0;i--){const g=S.geschosse[i];g.t+=dt;if(g.ziel&&!g.ziel.istBau){g.tx=g.ziel.x;g.tz=g.ziel.z}if(g.t<g.dauer)continue;S.geschosse.splice(i,1);melde('einschlag',g);
+function fliegen(dt){for(let i=S.geschosse.length-1;i>=0;i--){const g=S.geschosse[i];g.t+=dt;if(g.ziel&&!g.ziel.istBau){g.tx=g.ziel.x;g.tz=g.ziel.z}if(g.t<g.dauer)continue;S.geschosse.splice(i,1);melde('einschlag',g);if(g.zier)continue;/* nur fürs Auge */
   if(g.ziel)treffen(g.ziel,g.schaden*(.8+Math.random()*.4),g.von);else for(const z of[...S.einheiten]){if(z.seite===g.seite)continue;const d=Math.hypot(z.x-g.tx,z.z-g.tz);if(d<6.5)treffen(z,schaden(g.von,z)*(1.25-d/6.5),g.von)}
   if(!g.ziel)for(const b of[...S.bauten]){if(b.seite===g.seite)continue;const d=randAbst(b,g.tx,g.tz);if(d<5)treffen(b,schaden(g.von,b)*(1.1-d/6),g.von)}}}
 
@@ -125,7 +137,7 @@ function setze(seite,art,x,z,fertig){const B=BAU[art],w=seite==='ich'?0:Math.PI,
 export function baue(seite,art,x,z){if(S.geld[seite]<BAU[art].preis)return'Nicht genug Material.';const g=hindernis(seite,art,x,z);if(g)return g;S.geld[seite]-=BAU[art].preis;setze(seite,art,x,z,false);return null}
 export function abreissen(b){if(b.art==='zentrale')return;S.geld[b.seite]+=Math.round(BAU[b.art].preis*.5*(b.fertig?1:2)*b.hp/(b.fertig?b.max:b.max*(.1+.9*b.bau)));for(const p of b.schlange)S.geld[b.seite]+=PRODUKT[p.art].preis;b.hp=0;S.bauten.splice(S.bauten.indexOf(b),1);vergiss(b);sperrenNeu();melde('bauWeg',b,false)}
 const vergiss=b=>{for(const u of[...S.einheiten,...S.bauten]){if(u.ziel===b){u.ziel=null;u.befehl='halt';u.weg=[]}if(u.schuss===b)u.schuss=null}};
-function einsturz(b,von){if(!S.bauten.includes(b))return;S.bauten.splice(S.bauten.indexOf(b),1);vergiss(b);sperrenNeu();melde('bauWeg',b,true);if(S.einheiten.includes(von)){von.siege++;erfahren(von,1)}if(b.art==='zentrale'&&!S.ende){S.ende=b.seite==='feind'?'sieg':'niederlage';melde('ende',S.ende)}}
+function einsturz(b,von){if(!S.bauten.includes(b))return;S.bauten.splice(S.bauten.indexOf(b),1);vergiss(b);sperrenNeu();melde('bauWeg',b,true);if(S.einheiten.includes(von)){von.siege++;erfahren(von,1);if(von.art==='panzer')fortschritt(von)}if(b.art==='zentrale'&&!S.ende){S.ende=b.seite==='feind'?'sieg':'niederlage';melde('ende',S.ende)}}
 /* Bestellen: wird sofort bezahlt, beim Abbestellen gibt es alles zurück */
 export function bestelle(b,art){if(!b.fertig)return'Das Gebäude ist noch nicht fertig.';if(b.schlange.length>=6)return'Die Warteschlange ist voll.';if(S.geld[b.seite]<PRODUKT[art].preis)return'Nicht genug Material.';if(S.einheiten.filter(u=>u.seite===b.seite).length+S.bauten.reduce((a,c)=>a+(c.seite===b.seite?c.schlange.length:0),0)>=MAXE)return'Mehr als '+MAXE+' Einheiten gehen nicht.';S.geld[b.seite]-=PRODUKT[art].preis;b.schlange.push({art,t:0});return null}
 export function abbestelle(b,art){for(let i=b.schlange.length-1;i>=0;i--)if(b.schlange[i].art===art){S.geld[b.seite]+=PRODUKT[art].preis;b.schlange.splice(i,1);return}}

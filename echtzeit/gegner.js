@@ -1,6 +1,6 @@
 /* Der Computergegner. Er spielt nach denselben Regeln wie der Mensch: gleiches Startgeld, gleiche Preise, gleiche Bauzeiten.
    Die Stufen unterscheiden sich nur darin, wie schnell und wie klug er handelt. */
-import {schickeWerkstatt,kaputt,unbewaffnet,S,BAU,PRODUKT,VORTEIL,strom,hindernis,baue,bestelle,fahre,greifAn,randAbst} from './kampf.js';
+import {klasse,schickeWerkstatt,kaputt,unbewaffnet,S,BAU,PRODUKT,VORTEIL,strom,hindernis,baue,bestelle,fahre,greifAn,randAbst} from './kampf.js';
 import {suche,wegAbst} from './karte.js';
 /* takt: Sekunden zwischen zwei Entscheidungen, laster: so viele Lastwagen, armee: höchstens so viele Kampfeinheiten,
    erster: frühester Angriff, pause: Sekunden zwischen Angriffen, gruppe: Größe des ersten Angriffs, mut: nötige Stärke gegenüber dem Gegner,
@@ -11,7 +11,7 @@ export const STUFEN={
  schwer:{name:'Schwer',takt:1.5,laster:6,armee:27,erster:300,pause:100,gruppe:8,wachs:2,mut:1,geduld:70,flucht:.5,wache:4,baustellen:2,schlange:2,klug:true,stoer:150,mech:2,schont:26,plan:['lager','kaserne','halle','turm','lager','halle','werkstatt','turm','turm','kaserne','turm','halle']}};
 export const neuerDenker=(seite,stufe)=>({seite,P:STUFEN[stufe],uhr:1,trupps:[],nr:0,wellen:0,groesse:STUFEN[stufe].gruppe,naechster:STUFEN[stufe].erster,stoer:STUFEN[stufe].stoer*1.6,sperre:{},wohin:0});
 const weit=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z),mitte=l=>({x:l.reduce((a,u)=>a+u.x,0)/l.length,z:l.reduce((a,u)=>a+u.z,0)/l.length});
-const kraft=u=>u.istBau?(u.art==='turm'&&u.fertig?420*u.hp/u.max:0):unbewaffnet(u)?0:PRODUKT[u.art].preis*(.4+.6*u.hp/100)*(1+.05*(u.erf-1))*(1+.07*(u.stufen[0]+u.stufen[1]+u.stufen[2]));
+const kraft=u=>u.istBau?(u.art==='turm'&&u.fertig?420*u.hp/u.max:0):unbewaffnet(u)?0:PRODUKT[u.art].preis*(.4+.6*u.hp/100)*(1+.05*(u.erf-1))*(klasse(u)?.kraft||1+.07*(u.stufen[0]+u.stufen[1]+u.stufen[2]));
 const summe=l=>l.reduce((a,u)=>a+kraft(u),0);
 
 export function denke(k,dt){if((k.uhr-=dt)>0)return;const P=k.P;k.uhr=P.takt*(.85+Math.random()*.3);
