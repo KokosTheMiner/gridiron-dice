@@ -56,9 +56,16 @@ export const gegnerFrei=st=>mitAnfuehrern(st,gegnerListe(st.nr));
 export const bonusZiel=nr=>({...(nr%3===1?{art:'ort',ort:'Ostdorf',bis:gross(nr)?12:8}:nr%6===3?{art:'siege',min:Math.ceil(plaetze(nr)*.6)}:{art:'verluste',max:Math.floor(plaetze(nr)/2)}),lohn:['general','prestige','geld'][nr%3]});
 export const bonusText=b=>b.art==='orte'?'Verliere keinen der drei Orte':b.art==='general'?'Besiege oder fange General Krall':b.art==='artillerie'?'Schalte beide Artillerien aus':b.art==='kolonne'?'Lass keinen Lastwagen entkommen':b.art==='regen'?`Sei fertig, bevor es in Runde ${b.bis+1} regnet`:b.art==='halle'?'Triff die Flugzeughalle nicht':b.art==='ort'?`Nimm ${b.ort} bis Runde ${b.bis} ein`:b.art==='siege'?`Vernichte mindestens ${b.min} Gegner`:`Verliere höchstens ${b.max===1?'eine Einheit':b.max+' Einheiten'}`,LOHNTEXT={general:'ein General',prestige:'60 Prestige',geld:'250 Geld',geld150:'150 Geld',pionier:'erfahrene Pioniere mit Ausrüstung',jagdflieger:'ein Veteranen-Luftkampfjet',nachschub:'400 Geld und 6 Ausrüstungsteile',wahl:'ein General deiner Wahl',schwer:'ein Schwerer Panzer mit Eliteabzeichen',abzeichen:'das goldene Rangabzeichen'};
 
+/* So kam die Truppe ins Depot: Bis zum Sieg lassen sich alle Einkäufe zurücknehmen, auch nach einer Wiederholung */
+const etappe=st=>st.kampagne?geschafft(st):st.nr,kern=st=>JSON.stringify([st.geld,st.prestige,st.lager,st.generaele,st.gefangene,st.trupp.map(({dabei,name,...t})=>t)]);
+export function merkeAnkunft(st){if(st.ankunft?.etappe===etappe(st))return;const{ankunft,...r}=st;st.ankunft={etappe:etappe(st),stand:structuredClone(r)}}
+export const geaendert=st=>!!st.ankunft?.stand&&kern(st)!==kern(st.ankunft.stand);
+/* Einsatz einer Kampagne mit frischer, passender Truppe; schon verdiente Sterne bleiben */
+export function kampagneAb(nr,alt){const st=kampagneStand(nr);for(let i=1;i<nr;i++)st.kampagne.fertig[i]=alt?.kampagne?.fertig?.[i]||1;return st}
 /* Jede Handlung prüft selbst, ob sie erlaubt ist, und meldet true oder false */
 const zahle=(st,n)=>st.geld>=n&&(st.geld-=n,true);
 export const TAT={
+ zurueck(st){const a=pruefeStand(structuredClone(st.ankunft?.stand??null));if(!a)return false;const{nr,phase,ankunft}=st,namen=new Map(st.trupp.map(t=>[t.id+t.art,t.name]));for(const k in st)delete st[k];Object.assign(st,a,{phase,ankunft});for(const t of st.trupp){const n=namen.get(t.id+t.art);if(n)t.name=n}if(st.kampagne)waehleEinsatz(st,nr);return true},
  befoerdern(st,u){if(!u.bef||u.erf>9||st.prestige<befKosten(u.erf))return false;st.prestige-=befKosten(u.erf);u.erf++;u.bef=false;return true},
  ausbauen(st,u,i){if(klassig(u)||!u.stufen[i])return false;u.stufen[i]--;st.lager[i]++;return true},
  einbauen(st,u,i){if(klassig(u)||u.stufen[i]>4)return false;if(st.lager[i])st.lager[i]--;else if(!zahle(st,TEIL_KAUF))return false;u.stufen[i]++;return true},
