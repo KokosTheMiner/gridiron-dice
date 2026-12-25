@@ -1,0 +1,24 @@
+Alle Aufnahmen außer sirene von OpenGameArt.org, für das Spiel geschnitten, auf Mono und gleiche Lautstärke gebracht.
+mg, mgstoss1, mgstoss2, mgschwer: The Free Firearm Sound Library, CC0, https://opengameart.org/content/the-free-firearm-sound-library
+kanone: Cannon fire, CC0, https://opengameart.org/content/cannon-fire
+truemmer: Battle at sea, CC0, https://opengameart.org/content/battle-at-sea
+knall: Chunky Explosion, CC0, https://opengameart.org/content/chunky-explosion
+donner: Muffled Distant Explosion (Nenad Simic), CC0, https://opengameart.org/content/muffled-distant-explosion
+marsch1, marsch2, gepaeck: gemischt aus Snow and Gravel Footsteps (Corsica_S), CC0, https://opengameart.org/content/42-snow-and-gravel-footsteps
+  und Fantasy Weapons and Apparel (Vehicle), CC0, https://opengameart.org/content/fantasy-weapons-and-apparel-sfx-library
+klirr, klapper: Mechanical Sounds (Brian MacIntosh), CC0, https://opengameart.org/content/mechanical-sounds
+anlasser: Car Engine Start 01, CC0, https://opengameart.org/content/car-engine-start-01
+motor: Engine-loop heavy vehicle/tank (Nayckron, qubodup), CC BY 3.0, https://opengameart.org/content/engine-loop-heavy-vehicletank
+propeller: Airplane prop loop (jakobthiesen, qubodup), CC BY 3.0, https://opengameart.org/content/airplane-prop-loop (zurzeit nicht verwendet)
+CC BY 3.0: https://creativecommons.org/licenses/by/3.0/
+sirene: Motorsirene - Feuerwehralarm (Nallchen), gemeinfrei, https://commons.wikimedia.org/wiki/File:Motorsirene_-_Feuerwehralarm.ogg (zurzeit nicht verwendet)
+
+Musik (Ordner musik/): vom Spielbesitzer selbst erstellt.
+gefecht.mp3 = "Ten Miles from the Trench", buero.mp3 = "The Map Under Candlelight"
+
+Raumbild (bilder/planungsbuero.jpg): vom Spielbesitzer mit Gemini erzeugt, für das Spiel retuschiert (leere Karte und Tafel, Abzeichen entfernt).
+Porträts der Generäle (bilder/general/): vom Spielbesitzer mit Gemini erzeugt, erfundene Personen, für das Spiel zugeschnitten.
+Hallenbild, Hangar und Kasernenhof (bilder/depot.jpg, hangar.jpg, kasernenhof.jpg): vom Spielbesitzer mit Gemini erzeugt.
+
+- Pionier (modelle/pionier, auch _klein): Bild mit Google Gemini vom Spielbesitzer, 3D-Modell mit TRELLIS (Microsoft, MIT-Lizenz) über Hugging Face, in Blender bearbeitet.
+- Soldaten (modelle/soldat, mg, rohr, sitz, offizier, granate, richter, je auch _klein): Bilder mit Google Gemini vom Spielbesitzer erzeugt, 3D-Modelle mit Tripo (tripo3d.ai, Gratis-Abo, H2.5) erstellt, in Blender bearbeitet. Tripo-Bedingungen geprüft am 25.12.2026 (Stand 13.11.2026, Abschnitt 5.2.1): Modelle aus dem Gratis-Konto darf jeder frei nutzen, ändern und weitergeben, auch ohne Namensnennung.
