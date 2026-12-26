@@ -6,5 +6,5 @@ export function neueMusik({knopf,ordner=new URL('./musik/',import.meta.url).href
  let frei=false;const wach=()=>{frei=true};for(const e of['pointerdown','keydown'])addEventListener(e,wach,{capture:true});
  const zeige=()=>{knopf.textContent=STUFEN[stufe][0]};knopf.onclick=()=>{stufe=(stufe+1)%3;try{localStorage.setItem('feldzugMusik',stufe)}catch{}zeige()};zeige();
  document.addEventListener('visibilitychange',()=>{if(document.hidden)for(const n in L)L[n].a.pause()});
- return{L,get jetzt(){return jetzt},bild(dt,szene){jetzt=szene;if(!frei||document.hidden)return;const g=STUFEN[stufe][1];if(g)holen(szene);for(const n in L){const o=L[n],soll=n===szene?STUECK[n][1]*g:0;if(!o.da)continue;if(soll&&o.a.paused){o.a.play().catch(()=>{frei=false})}
+ return{L,get jetzt(){return jetzt},bild(dt,szene){jetzt=szene;if(!frei||document.hidden)return;const g=STUFEN[stufe][1];if(g&&STUECK[szene])holen(szene);for(const n in L){const o=L[n],soll=n===szene?STUECK[n][1]*g:0;if(!o.da)continue;if(soll&&o.a.paused){o.a.play().catch(()=>{frei=false})}
    const s=dt/(soll>o.v?2.2:1.6)*.5;o.v+=Math.max(-s,Math.min(s,soll-o.v));o.a.volume=Math.max(0,Math.min(1,o.v));if(!soll&&o.v<.002&&!o.a.paused)o.a.pause()}}}}

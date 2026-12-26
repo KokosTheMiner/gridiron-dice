@@ -20,7 +20,7 @@ export const EINSAETZE=[
   linie:[['infanterie',-26,14],['panzerjaeger',-32,4],['infanterie',-36,-20],['panzer',-36,12],['panzer',-40,-6],['artillerie',-60,8]],
   minen:[[1,7],[24,-34]],
   gegner:[['infanterie',20,-32,4,'schakal'],['infanterie',18,5,99],['infanterie',18,50,99],['panzer',38,2,5],['pionier',26,2,0],['artillerie',64,12,99],['artillerie',66,-16,99],['flak',56,0,99],['jaeger',0,0,0]]},
- {name:'Nachschub',karte:'flugfeld2',lage:[566,342],text:'Unser Flugfeld liegt jetzt im Rücken des Gegners. Eine Kolonne aus fünf Lastwagen will auf dem Nordweg über Hochried nach Osten durchbrechen, sie fährt in Runde 3 los. Fang sie ab, ihr Weg ist auf der Übersichtskarte gelb eingezeichnet. Generalin Grimm deckt die Kolonne mit ihrem Panzer, du erkennst sie am Stern.',
+ {name:'Nachschub',karte:'flugfeld2',lage:[566,342],text:'Unser Flugfeld liegt jetzt im Rücken des Gegners. Eine Kolonne aus fünf Lastwagen will auf dem Nordweg über Hochried nach Osten durchbrechen, sie fährt in Runde 3 los. Fang sie ab. Wo sie vermutlich entlangkommt, erfährst du in der Besprechung. Generalin Grimm deckt die Kolonne mit ihrem Panzer, du erkennst sie am Stern.',
   ziel:{art:'kolonne',brauchst:3,los:3,frist:20,weg:[[8,-42],[78,-32],[117,20]]},bonus:{art:'kolonne',lohn:'nachschub'},blick:[40,-4],osten:true,besitz:{Flugfeld:'ich',Hochried:'feind',Mühlbach:'feind'},wetter:[['sonne',6],['regen',3],['sonne',9]],
   zone:[24,122],start:[[42,2],[40,20],[46,-16],[36,-8],[52,24],[32,10],[58,-26],[70,-24],[48,32]],hinten:[[82,18],[86,-4],[78,26]],
   linie:[['infanterie',38,-22],['panzerjaeger',34,24],['panzerjaeger',52,-32]],
