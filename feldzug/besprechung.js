@@ -139,6 +139,9 @@ export const PLAENE={1:{
   ['Unser Vorschlag','<ol><li>Besetzt alle drei Straßen und grabt euch ein. Panzerjäger und Artillerie nehmen Klopfer aufs Korn, bevor er heran ist.</li><li>Haltet eine schnelle Reserve hinter dem Marktplatz bereit. Wird es im Norden eng, fährt sie dorthin.</li><li>Dasselbe gilt für den Süden. Fahrzeuge kommen nur über die Straßen durch, plant den Weg also ein.</li><li>Flak nahe am Marktplatz hält euch die Jets vom Leib.</li></ol>'],
   ['Wetter','Zwei Runden Nebel, drei Runden Sonne, dann Regen. Im Nebel seht ihr den Gegner erst spät.']]},
 8:{
+ film:{datei:'hq',funk:['Hier Agent Mühlbach. General Krall hält die Kirche. Er blinzelt nie, aber er hat ja auch nur ein Auge dafür.','General Voodoo raucht, und aus dem Rauch kommen Soldaten. Ich habe zweimal nachgezählt.','Das ist der letzte Einsatz. Bringt es zu Ende!']},
+ siegfilm:{datei:'hq-sieg',titel:'Der Feldzug ist gewonnen',gefangen:'voodoo',funk:['Hier Stab. Das Hauptquartier ist gefallen, General Voodoo ist unser Gefangener.','Seine Zigarre ist ausgegangen. Feuer bekommt er von uns sicher keines.','Der Feldzug ist gewonnen. Danke, euch allen!'],
+  sonst:{datei:'hq-frei',titel:'Der Feldzug ist gewonnen',funk:['Hier Stab. Das Hauptquartier ist gefallen, am Fenster hängt ein weißes Leintuch.','Von General Voodoo haben wir nur noch den Zigarrenrauch gefunden.','Der Feldzug ist gewonnen. Danke, euch allen!']}},
  orte:[['Marktplatz',0,2],['Kirchviertel',40,-36],['Hauptquartier',78,-1]],
  kreise:{
   krall:{x:41,z:-36,r:16,name:'★ General Krall',k:['infanterie','general','panzerjaeger'],label:[2,-19]},
