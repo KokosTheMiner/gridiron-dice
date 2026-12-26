@@ -119,6 +119,9 @@ export const PLAENE={1:{
   ['Unser Vorschlag','<ol><li>Der Hauptstoß geht über den Nordweg, das ist der kürzeste Weg zum Lager.</li><li>Eine zweite Gruppe hält die Passstraße und fängt die Panzer ab. Lasst sie kommen, statt ihnen nachzufahren.</li><li>Nehmt Riegel zuerst unter Feuer, am besten mit Artillerie. Fällt er, sind die Wachen viel leichter zu schlagen.</li><li>Auf beiden Wegen könnten Minen liegen. Pioniere oder Aufklärer gehören nach vorn.</li></ol>'],
   ['Wetter','Zwei Runden Nebel, dann acht Runden Sonne. Ab Runde 11 regnet es lange, und die Feldwege werden zu Schlamm.']]},
 7:{
+ film:{datei:'gegenangriff',funk:['Hier Agent Mühlbach. Ich sitze am Marktplatz, und sie kommen auf allen drei Straßen.','General Klopfer geht zu Fuß voraus. Der Panzer hat Mühe, mit ihm Schritt zu halten.','Schießt aus der Ferne und lasst ihn nicht heran. Viel Glück!']},
+ siegfilm:{datei:'gegenangriff-sieg',titel:'Der Marktplatz hält',gefangen:'klopfer',funk:['Hier Stab. Der Gegenangriff ist gescheitert. General Klopfer hat ausgeklopft und ist unser Gefangener.','Die Handschuhe darf er behalten, den Panzer nicht.','Gute Arbeit. Und holt bitte den Kameraden aus dem Brunnen!'],
+  sonst:{datei:'gegenangriff-halt',titel:'Der Marktplatz hält',funk:['Hier Stab. Der Marktplatz hält, der Gegenangriff ist gescheitert.','Von General Klopfer haben wir nur noch das Barett gefunden. Es riecht nach Sporthalle.','Gute Arbeit. Jetzt ist das Hauptquartier an der Reihe!']}},
  orte:[['Marktplatz',0,2],['Nordviertel',0,-37],['Südviertel',0,39]],
  kreise:{
   nord:{x:54,z:-36,r:13,name:'Nordgruppe',k:['panzer','panzerjaeger'],label:[2,-16]},
