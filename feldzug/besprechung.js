@@ -96,6 +96,9 @@ export const PLAENE={1:{
   ['Unser Vorschlag','<ol><li>Panzerjäger und Panzer sperren den Nordweg östlich von Hochried. Dort muss die Kolonne vorbei. Den Ort selbst braucht ihr dafür nicht zu stürmen.</li><li>Der Rest hält die Straße vor dem Flugfeld. Grabt euch ein und lasst Grimm kommen.</li><li>Wer Erdkampfjets oder Bomber mitnimmt, schaltet zuerst den Jet und die Flak aus, die Flak am besten mit Artillerie und einem Aufklärer. Danach gehört der Himmel uns.</li></ol>'],
   ['Wetter','Bis Runde 6 trocken, danach etwa drei Runden Regen. Auf den Feldwegen kommen Räder dann kaum voran, die Lastwagen des Gegners genauso wie unsere.']]},
 6:{
+ film:{datei:'lager',funk:['Hier Agent Mühlbach. Ich liege im Wald über dem Lager, unsere Leute halten durch.','General Riegel sperrt jeden Morgen persönlich ab. Den Schlüssel gibt er nie aus der Hand.','Noch ist es neblig, aber ab Mittag riecht es nach Regen. Beeilt euch!']},
+ siegfilm:{datei:'lager-sieg',titel:'Das Lager ist frei',gefangen:'riegel',funk:['Hier Stab. Das Lager ist frei, und General Riegel ist unser Gefangener.','Er besteht auf einer Quittung für den Schlüsselbund.','Gute Arbeit. Bringt unsere Leute nach Hause!'],
+  sonst:{datei:'lager-frei',titel:'Das Lager ist frei',funk:['Hier Stab. Das Lager ist frei, alle unsere Leute sind wohlauf.','Einen Schlüssel haben wir nicht gebraucht. Das Tor leider auch nicht mehr.','Gute Arbeit. Bringt sie nach Hause!']}},
  orte:[['Talheim',-35,12],['Passhöhe',12,6],['Lager',74,-43]],
  kreise:{
   sperre:{x:32,z:5,r:12,name:'Straßensperre',k:['infanterie','panzerjaeger'],label:[2,17]},
@@ -179,8 +182,8 @@ function zeichne(E,P,jetzt){let s='';for(let i=1;i<5;i++)s+=`<path class="netz" 
  return`<svg viewBox="-125 -80 250 160" role="img" aria-label="Luftbild des Einsatzgebiets"><image href="bilder/karten/${BILD[E?.karte||'flusstal']}.jpg" x="-125" y="-80" width="250" height="160" preserveAspectRatio="none"/>${s}</svg>`}
 const LEGENDE=(P,jetzt)=>[P&&['l-ring','vermutete Stellung'],P?.konvoi&&['l-route','erwarteter Weg der Kolonne'],P?.linie&&['l-route','Fahnenlinie'],P?.pfeile.some(p=>!p.feind)&&['l-rot','unser Vorschlag'],P?.pfeile.some(p=>p.feind)&&['l-blau','erwarteter Angriff'],P?.front&&['l-front','Hauptkampflinie'],jetzt&&['l-ich','deine Einheiten'],jetzt&&['l-feind','entdeckte Gegner'],jetzt&&['l-frage','zuletzt gesehen']].filter(Boolean).map(([k,t])=>`<span><i class="${k}">${k==='l-frage'?'?':''}</i>${t}</span>`).join('');
 export const filmFuer=st=>hatPlan(st)?PLAENE[st.nr].film||null:null;
-/* Siegesfilm nur, wenn der Anführer aus dem Film in diesem Gefecht wirklich gefangen wurde */
-export const siegFilm=(st,S)=>{const f=hatPlan(st)&&S.sieg&&!S.zurueck&&PLAENE[st.nr].siegfilm;return f&&S.gefangen?.includes(f.gefangen)&&(S.ziel?.art!=='kolonne'||S.abgefangen>=S.ziel.brauchst)?f:null};
+/* Siegesfilm nur, wenn der Anführer aus dem Film in diesem Gefecht wirklich gefangen wurde; sonst: Film ohne ihn, falls es einen gibt */
+export const siegFilm=(st,S)=>{const f=hatPlan(st)&&S.sieg&&!S.zurueck&&PLAENE[st.nr].siegfilm;return!f||S.ziel?.art==='kolonne'&&S.abgefangen<S.ziel.brauchst?null:S.gefangen?.includes(f.gefangen)?f:f.sonst||null};
 export const hatPlan=st=>!!(st.kampagne&&PLAENE[st.nr]);
 export function neueBesprechung(){const w=document.getElementById('plan'),B={offen:false,auf,zu};let danach=null,nochmal=null;
  /* knoepfe: [[Aufschrift, was danach geschieht, wichtig]]; jetzt: Lage im laufenden Gefecht oder null */
