@@ -20,7 +20,8 @@ export const PLAENE={1:{
   ['Auftrag','Am Ende von Runde 8 muss Westdorf uns gehören. Der Stab hofft, dass ihr dabei höchstens eine Einheit verliert.'],
   ['Aufklärung','<ul><li>Hinter dem Fluss hat die Luftaufklärung eine [panzer|Panzerspitze] aus zwei Panzern gesehen. Sie kommt vermutlich über die mittlere Brücke und kann schon in Runde 2 vor dem Dorf stehen.</li><li>Dahinter folgen [tross|Infanterie und ein Panzerjäger].</li><li>Ein [spaeher|Aufklärer] tastet sich voraus. Bauern berichten außerdem von Kettenlärm auf dem Weg zur Südbrücke. Rechnet auch von dort mit Besuch.</li></ul>'],
   ['Unser Vorschlag','<ol><li>Panzer und Panzerjäger beobachten die Straße von der mittleren Brücke. Grabt euch ein und lasst den Gegner kommen.</li><li>Eine Gruppe sichert den Südostrand gegen die Südbrücke.</li><li>Infanterie bleibt in den Häusern. Dort ist sie gegen Panzer am stärksten.</li></ol>'],
-  ['Wetter','Bis Runde 4 trocken, danach etwa drei Runden Regen. Abseits der Straße wird es dann mühsam.']]},
+  ['Wetter','Bis Runde 4 trocken, danach etwa drei Runden Regen. Abseits der Straße wird es dann mühsam.']],
+ film:{datei:'grenzdorf',funk:['Hier Agent Mühlbach. Zwei Panzer stehen am Fluss, und sie wollen nach Westdorf.','Der Bauer hat sie zuerst gehört. Er sagt, seine Kühe geben heute sicher keine Milch mehr.','Grabt euch ein und lasst sie kommen. Viel Glück!']}},
 2:{
  orte:[['Westdorf',-50,36],['Brückstadt',0,0],['Ostdorf',50,-36]],
  kreise:{
@@ -34,7 +35,8 @@ export const PLAENE={1:{
   ['Auftrag','Nehmt Brückstadt ein und haltet es zwei Runden lang, spätestens bis Runde 16. Wer den Ort schon bis Runde 8 einnimmt, bekommt erfahrene Pioniere als Verstärkung.'],
   ['Aufklärung','<ul><li>Bei [bruecke|Brückstadt] liegen Infanterie und ein Panzerjäger in Stellung. Der Panzerjäger dürfte dort bleiben und die Brücke im Visier haben.</li><li>Dahinter stehen ein [reserve|Panzer und ein Aufklärer], vermutlich auch Flak. Panzer und Aufklärer stoßen wahrscheinlich gleich zu Beginn über den Fluss vor.</li><li>Weiter östlich wird [artillerie|Artillerie] vermutet. Solange sie schießt, ist die mittlere Brücke ein ungemütlicher Ort.</li></ul>'],
   ['Unser Vorschlag','<ol><li>Die Hauptgruppe lässt den Panzer herankommen und schaltet ihn auf unserer Seite aus. Danach bindet sie die Stellung an der Brücke.</li><li>Eine schnelle Gruppe fährt über die Nordbrücke und fasst die Artillerie von hinten.</li><li>Erst wenn die Artillerie schweigt, geht es mit allen über die mittlere Brücke.</li></ol>'],
-  ['Wetter','Die ersten fünf Runden Regen. Der Feldweg zur Nordbrücke ist dann schlammig, Räder kommen dort nur langsam voran.']]},
+  ['Wetter','Die ersten fünf Runden Regen. Der Feldweg zur Nordbrücke ist dann schlammig, Räder kommen dort nur langsam voran.']],
+ film:{datei:'bruecke',funk:['Hier Agent Mühlbach. Die Brücke ist gesperrt, davor steht ein Mann mit Regenschirm.','Mit dem Fernglas sucht er nach euch. Bei dem Wetter sieht er vor allem Regen.','Hinter der Brücke liegen noch mehr von ihnen. Passt auf euch auf!']}},
 3:{
  orte:[['Mühlbach',-27,3],['Flugfeld',58,4],['Hochried',12,-43]],
  kreise:{
