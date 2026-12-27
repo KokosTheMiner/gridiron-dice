@@ -24,7 +24,7 @@ function stelleAuf(g,plaetze,s,feind){const teile=new Map();
  for(const{w,an,l}of teile.values()){const mat=s[w].mat[feind?1:0];if(s===klein)stelle(mergeGeometries(l.map(m=>s[w].geo.clone().applyMatrix4(m))),mat,an);else for(const m of l)stelle(s[w].geo,mat,an).applyMatrix4(m)}return g}
 /* Offizier mit Fernglas in der Turmluke. Lukenplätze je Panzerstufe wie in echtzeit/panzer.js: x, y, z, Halbmesser */
 const LUKE=[[-.3,.72,.32,.25],[-.35,.8,.45,.3],[-.3,.92,.45,.33],[-.2,1.1,.42,.34],[-.35,1.36,.52,.38]],LOCH=new THREE.MeshStandardMaterial({color:'#0c0d0c',roughness:1}),DECKEL=[0,1].map(f=>new THREE.MeshStandardMaterial({color:f?'#5f676c':'#5d6142',roughness:.7,metalness:.3}));
-export function kommandant(g,klasse,feind){const o=klein?.offizier,T=g.userData.turm;if(!o||!T)return g;const[x,y,z,r]=LUKE[klasse],K=new THREE.Group(),teil=(geo,mat)=>{const m=new THREE.Mesh(geo,mat);m.castShadow=m.receiveShadow=true;K.add(m);return m};K.position.set(x,y+.235,z);
+export function kommandant(g,klasse,feind){const o=klein?.offizier,T=g.userData.turm;if(!o||!T)return g;const L=g.userData.luke,[x,y,z,r]=L||LUKE[klasse],K=new THREE.Group(),teil=(geo,mat)=>{const m=new THREE.Mesh(geo,mat);m.castShadow=m.receiveShadow=true;K.add(m);return m};K.position.set(x,y+(L?.02:.235),z);
  teil(new THREE.CylinderGeometry(r-.01,r-.01,.02,24),LOCH);const d=teil(new THREE.CylinderGeometry(r,r,.06,24),DECKEL[feind?1:0]);d.position.set(-r-.06,r*.9,0);d.rotation.z=Math.PI/2+.22;
  const m=teil(o.geo,o.mat[feind?1:0]),s=MASS.offizier[1];m.name='kommandant';m.scale.setScalar(s);m.position.y=-.558*s;T.add(K);return g}
 /* im Depot die feine Fassung einsetzen */

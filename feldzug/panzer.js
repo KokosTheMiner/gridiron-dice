@@ -31,7 +31,7 @@ const TEAM=[stoff('#94301f',.7,.15,{side:2}),stoff('#2f5796',.7,.15,{side:2})];
 /* ---------- Laufende Räder und Ketten ---------- */
 /* Gefahrener Weg, für alle Fahrzeuge gemeinsam; bei 0 steht alles still. Rad: lauf = 1, Mitte x, Mitte y, Halbmesser. Kettenglied: lauf = 2, Ort x, Ort y, Gliedabstand; schritt = Weg und Drehung bis zum Platz des nächsten Glieds */
 export const FAHRT={value:0};
-const LAUF=`attribute vec4 lauf;attribute vec3 schritt;uniform float fahrt;
+export const LAUF=`attribute vec4 lauf;attribute vec3 schritt;uniform float fahrt;
 vec3 laufWert(){float d=fahrt/length(modelMatrix[0].xyz);if(lauf.x>1.5){float f=fract(d/lauf.w);return vec3(schritt.xy*f,schritt.z*f);}return vec3(0.,0.,lauf.x>.5?-d/lauf.w:0.);}
 vec2 laufDreh(vec2 p,float w){float c=cos(w),s=sin(w);return vec2(c*p.x-s*p.y,s*p.x+c*p.y);}
 `;
