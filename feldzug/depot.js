@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {rangErf,leinwand,feldEinheit} from './einheiten.js';
 import {abbildung} from './buero.js';
 import {portraet,treue,istFrau,FEINDE,BUERO} from './generaele.js';
-import {ART,VORTEIL,trifft,tankMax,luft,AUSBAU,WETTER,wetterBei,KOENNEN,KLASSEN,klassig,nenne,wert,wegLaenge,groesse,FAHRNAME,fahrart} from './regeln.js';
+import {ART,VORTEIL,trifft,tankMax,luft,AUSBAU,WETTER,wetterBei,KOENNEN,KLASSEN,klassig,nenne,wert,wegLaenge,groesse,gespann,FAHRNAME,fahrart} from './regeln.js';
 import {baue,schluessel,bauart} from './modelle.js';
 import {trupp,mannschaft,kommandantFein,altbesetzt,ladeGrosse,grosseDa} from './soldaten.js';
 import {geaendert,imBuero,bueroHat,klassePreis,generalAb,BUERO_MAX,BUERO_PREIS,angebot,soeldner,soldSumme,SOELDNER_PREIS,SOELDNER_MAX,UEBERLAUF,TAUSCH,wetterFuer,gross,linienZahl,flugPlaetze,PREIS,TEIL_KAUF,TEIL_VERKAUF,TEILE,RAENGE,PUNKTE_NOETIG,GRENZE,MEHRZAHL,plaetze,summe,befKosten,imEinsatz,hindernis,erloes,TAT,gegnerText,generalVon,bonusFuer,einsatz,zielText,bonusText,LOHNTEXT} from './stand.js';
@@ -79,7 +79,7 @@ export function neuesDepot(ren,env,{sichern,klang}){
   st=stand;fertig=weiter;kaufen=false;frage=0;wahl=st.trupp.find(t=>t.bef)||st.trupp[0];D.offen=true;masse='';wurzel.hidden=false;wurzel.scrollTop=0;document.body.classList.add('imdepot');zeige(true)}
  function zu(){D.offen=false;wurzel.hidden=true;document.body.classList.remove('imdepot');ren.setScissorTest(false);const w=ren.domElement.clientWidth,h=ren.domElement.clientHeight;ren.setViewport(0,0,w,h);if(modell){modell.removeFromParent();modell=null}schlange.length=0}
  /* steht die Einheit an einem anderen Ort, wird erst abgeblendet */
- function neu(){const z=ortFuer(wahl);if(z!==ort){if(ort&&dunkel<1||!sz.userData.bereit(z)){wechsel=true;return}ort=z;sz.userData.geheZu(z);winkel=schwung=0;selbst=!ruhig&&!!ORTE[z].dreh;nah=(schmal.matches?1.35:1)*(ORTE[z].nah||1);if(dunkel===1)zoom=nah}wechsel=false;modell?.removeFromParent();const{teller,fleckchen}=sz.userData;modell=stelleHin(lack(wahl));const b=new THREE.Box3().setFromObject(modell),k=b.getSize(new THREE.Vector3()),m=b.getCenter(new THREE.Vector3());modell.position.set(-m.x,0,-m.z);fleckchen.scale.set(k.x*1.5,k.z*1.7,1);teller.add(modell)}
+ function neu(){const z=ortFuer(wahl);if(z!==ort){if(ort&&dunkel<1||!sz.userData.bereit(z)){wechsel=true;return}ort=z;sz.userData.geheZu(z);winkel=schwung=0;selbst=!ruhig&&!!ORTE[z].dreh;nah=(schmal.matches?1.35:1)*(ORTE[z].nah||1);if(dunkel===1)zoom=nah}wechsel=false;modell?.removeFromParent();const{teller,fleckchen}=sz.userData;modell=stelleHin(lack(wahl));/* der S-LKW würde die Soldaten verdecken */if(wahl.art==='infanterie'&&wahl.stufen[2]===2)modell.rotation.y=1.75;const b=new THREE.Box3().setFromObject(modell),k=b.getSize(new THREE.Vector3()),m=b.getCenter(new THREE.Vector3());modell.position.set(-m.x,0,-m.z);fleckchen.scale.set(k.x*1.5,k.z*1.7,1);teller.add(modell)}
  function mach(tat,w){if(tat==='taufen'){tauft=true;zeige(false);const f=$('dName');f.focus();f.select();return true}tauft=false;if(!['verkaufen','entlassen','austauschen','zurueck'].includes(tat))frage=0;if(tat==='waehle'){wahl=st.trupp.find(t=>t.id===+w);kaufen=false;zeige(true);return true}if(tat==='kaufmenue'){w=w==='generaele'?w:w==='x'?kaufen:'einheit';kaufen=kaufen===w?false:w;ansicht=null;zeige(false);if(kaufen)$('dKauf').querySelector('button:not(:disabled)')?.focus({preventScroll:true});return true}
   if(tat==='ansehen'){ansicht=ansicht===w?null:w;zeige(false);if(ansicht)$('dKauf').querySelector('.daten').scrollIntoView({block:'nearest',behavior:ruhig?'auto':'smooth'});return true}
   if(tat==='blaettern'){$('dListe').scrollBy({left:w*Math.max(200,$('dListe').clientWidth*.7),behavior:'smooth'});return true}
@@ -156,6 +156,6 @@ export function neuesDepot(ren,env,{sichern,klang}){
   zoom+=(nah-zoom)*Math.min(1,dt*10);const L=s?0:$('dInfo').offsetWidth+16,R=s?w:$('dUmbau').offsetLeft,U=s?h:$('dTrupp').offsetTop,gr=Math.min(BB,BH*w/h)/zoom,gh=gr*h/w,z=Math.min(1,(zoom-1)*2.5),k=(a,n,G)=>Math.min(G-n,Math.max(0,a)),unten=RING-(U-6)/h*gh,mitte=MITTE[1]-70-U*.52/h*gh;
   o.set(k(MITTE[0]-(L+R)/2/w*gr,gr,BB),k(unten+(mitte-unten)*z,gh,BH),gr,gh);cam.setViewOffset(...O.ganz,O.ab[0]+o.x,O.ab[1]+o.y,gr,gh);rx=600*w/gr;
   if(selbst)winkel+=dt*.1;else if(!finger.size){winkel+=schwung*dt;schwung*=Math.exp(-dt*2.6)}else schwung*=Math.exp(-dt*9);
-  u.teller.rotation.y=VORN+winkel;u.u.dreh.value=winkel;u.lebt(dt);puls=Math.max(0,puls-dt*2.6);if(!wechsel)modell?.scale.setScalar(groesse(wahl)*(1+Math.sin(puls*Math.PI)*.07));
+  u.teller.rotation.y=VORN+winkel;u.u.dreh.value=winkel;u.lebt(dt);puls=Math.max(0,puls-dt*2.6);if(!wechsel)modell?.scale.setScalar((gespann(wahl)?.74:1)*groesse(wahl)*(1+Math.sin(puls*Math.PI)*.07));
   const x=b.left-c.left,y=c.bottom-b.bottom;ren.setScissorTest(true);ren.setScissor(x,y,w,h);ren.setViewport(x,y,w,h);ren.render(sz,cam)}
  return D}
