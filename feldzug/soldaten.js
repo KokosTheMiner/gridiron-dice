@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {plaetzeAlt} from './einheiten.js';
-import {leereInfanterie,leereMannschaft} from './truppe.js';
+import {leereInfanterie,leereMannschaft,leererTruppenlaster} from './truppe.js';
 const MASS={gewehr:['soldat',1.86],mg:['mg',1.44],rohr:['rohr',1.86],sitz:['sitz',1.62],offizier:['offizier',1.98],granate:['granate',1.42],pionier:['pionier',1.4],richter:['richter',1.36]},DREH=[0,.35,-.3,.15,-.2,.25,-.1,.3],GROSS=[1,1.027,.98,1.01];
 /* Gegner: gleiche Uniform in Graublau, Haut bleibt */
 function graublau(bild){const c=document.createElement('canvas');c.width=c.height=512;const x=c.getContext('2d');x.drawImage(bild,0,0,512,512);const d=x.getImageData(0,0,512,512),p=d.data;for(let i=0;i<p.length;i+=4){const r=p[i],g=p[i+1],b=p[i+2];if(r>g*1.28&&r>115)continue;const h=(r*.35+g*.5+b*.15)*1.08;p[i]=r*.15+h*.52;p[i+1]=g*.15+h*.61;p[i+2]=b*.15+h*.76}x.putImageData(d,0,0);const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.flipY=false;t.anisotropy=4;return t}
@@ -14,6 +14,7 @@ export const grosseDa=()=>gross!==null,ladeGrosse=()=>lade(false).then(s=>{gross
 /* Infanterie mit echten Soldaten auf den Plätzen der gebauten Figuren; null, wenn die Modelle fehlen */
 export function trupp(stufen,feind,fein=false){return besetze(leereInfanterie,[stufen,feind,!!(fein&&gross||klein)?.sitz],feind,fein)}
 export function mannschaft(art,stufen,feind,fein=false){return klein?.granate&&klein.pionier?besetze(leereMannschaft,[art,stufen,feind],feind,fein):null}
+export function truppenlaster(){return klein?.sitz?besetze(leererTruppenlaster,[],false,false):leererTruppenlaster().g}
 function besetze(leer,werte,feind,fein){const s=fein&&gross||klein;if(!s)return null;const{g,plaetze}=leer(...werte);return stelleAuf(g,plaetze,s,feind)}
 /* klassische Einheiten aus alten Spielständen: gebaute Figuren gegen echte Soldaten tauschen */
 export function altbesetzt(bauen,feind,fein=false){const s=fein&&gross||klein;if(!s)return bauen();const{g,plaetze}=plaetzeAlt(bauen);return stelleAuf(g,plaetze,s,feind)}

@@ -126,6 +126,8 @@ const k=(e,mat,a,b,c,x,y,z,rx=0,ry=0,rz=0)=>setz(e,new THREE.BoxGeometry(a,b,c),
 let plaetze=null,mitSitz=false,alle=false;
 /* Geschütz oder Pionierfahrzeug ohne gebaute Figuren, dafür mit der Liste ihrer Plätze */
 export function leereMannschaft(art,stufen,feind){plaetze=[];alle=true;try{const g=TRUPPE[art].bau(stufen,feind);if(art==='maschinist')plaetze.push({x:.2,y:0,z:1.95,w:-.35,waffe:'pionier'},{x:-.9,y:0,z:-1.95,w:.5,waffe:'pionier'});return{g,plaetze}}finally{plaetze=null;alle=false}}
+/* offener Lastwagen für die Parade: acht Mann auf zwei Bänken, Blick zur Mitte */
+export function leererTruppenlaster(){const{G,L,TF}=anfang(false),plaetze=[];lkw(G,L,TF);pritsche(G,L);for(const s of seiten){q(G,HOLZ,3,.07,.36,-1.15,1.7,s*.86);for(const x of[-.12,-.8,-1.5,-2.2])plaetze.push({x:x+s*.1,y:1.05,z:s*.6,w:s*Math.PI/2,waffe:'sitz'})}fassen(G,[]);G.userData={rohre:[]};return{g:G,plaetze}}
 export function leereInfanterie(stufen,feind,sitz=false){plaetze=[];mitSitz=sitz;try{return{g:infanterie(stufen,feind),plaetze}}finally{plaetze=null}}
 export function mann(e,{x=0,y=0,z=0,w=0,kniet=false,waffe='gewehr',p=0,U,L=null,schild=false,oben=false}){if(plaetze&&(waffe||alle)){plaetze.push({an:e,x,y,z,w,waffe:!waffe?'granate':alle&&!kniet?'gewehr':waffe});return null}const g=new THREE.Group();g.position.set(x,y,z);g.rotation.y=w;e.add(g);const O=new THREE.Group();O.position.y=kniet?-.42:0;g.add(O);
  if(!oben){const B=kniet?[[[0,.55,.11],[.36,.52,.15],[.34,.1,.15]],[[0,.55,-.11],[-.04,.12,-.15],[-.45,.1,-.15]]]:[[[0,.97,.1],[.2,.54,.14],[.17,.1,.15]],[[0,.97,-.1],[-.06,.53,-.14],[-.32,.12,-.15]]];

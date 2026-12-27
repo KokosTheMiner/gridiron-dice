@@ -2,18 +2,23 @@
 import * as THREE from 'three';
 import {baue,bauart} from './modelle.js';
 import {leereMannschaft} from './truppe.js';
+import {truppenlaster} from './soldaten.js';
 import {FAHRT} from './panzer.js';
-import {luft,klassig,groesse} from './regeln.js';
+import {luft,klassig} from './regeln.js';
 /* Alle Bildmaße beziehen sich auf den Paradeplatz mit 1100 × 619 Punkten. Blick genau von vorne; Horizont und Augenhöhe sind aus Pflaster und Brüstung gemessen. */
 const BB=1100,BH=619,MITTE=555,HORIZONT=308,F=863,HOCH=4.1,SICHT=960,UNTEN=588;
-const weg=new THREE.Vector3(-1,0,0),NAH=new THREE.Vector3(7,0,-16.3),ABSTAND=7.4,TEMPO=1.4,WEIT=48,GROSS=.6;
+const weg=new THREE.Vector3(-1,0,0),NAH=new THREE.Vector3(7,0,-16.3),ABSTAND=7.4,TEMPO=1.4,WEIT=48;
+/* Größen passend zu den Generälen auf der Tribüne; Panzer je Klasse */
+const GROSS={panzer:[.74,.7,.66,.58],laster:.8,pionier:.8,aufklaerer:.82,rad:.8,kette:.74},massstab=u=>u.art==='panzer'?GROSS.panzer[u.klasse]:GROSS[u.art]||(u.stufen[2]>1?GROSS.kette:GROSS.rad);
+/* Reihenfolge der Kolonne, jede Art höchstens einmal, dazwischen Lastwagen mit Truppen. Panzer mit Klasse; der Mammutpanzer fährt nicht mit, der Sturmpanzer nur mit General */
+const KOLONNE=[['panzer',1],['laster'],['aufklaerer'],['panzer',0],['artillerie'],['pionier'],['laster'],['panzer',2],['flak'],['panzer',3],['panzerjaeger']];
 /* Reihenfolge im Bilderbogen (6 Spalten, 4 Zeilen) */
 const BOGEN=['brandt','hagen','steiner','rabe','winter','falk','sturm','jim','blaulicht','berger','havanna','busch','hammer','zora','billanzia','rot','granata','tuareg','samurai','ninja','frost','methusalem','stahl'];
 /* Aufstellung in lockeren Grüppchen. Je General: Name, x in Punkten, Größe, Neigung in Grad, 1 = steht halb hinter den Nachbarn. Oben links das Büro, oben rechts die Generäle späterer Seasons, unten Season 1 */
-const GRUPPEN=[{y:309.5,h:47,ton:'#ecc9ae',wer:[['billanzia',499,.97,-.8,0],['methusalem',531,1,0,0],['granata',557,.95,1,1],['stahl',607,1.02,0,0],
-  ['winter',709,1,-1,0],['hagen',735,1.03,1.2,1],['rabe',764,.94,.6,0],['sturm',811,1.04,-.6,0],['tuareg',837,.95,1.5,1],['samurai',880,1,-.8,0],['ninja',905,.95,.8,1],['frost',938,1.03,1,0]]},
- {y:371.5,h:56,ton:'#fbd8bd',wer:[['zora',497,.95,-1,0],['hammer',525,1.05,.8,1],['havanna',575,.93,1.2,0],['brandt',604,1.03,-.7,0],['falk',633,1.05,1,1],['steiner',664,.95,-.5,0],
-  ['blaulicht',692,1.02,.7,1],['jim',752,.99,-1.2,0],['rot',786,1.04,.5,0],['berger',812,.98,-.9,1],['busch',843,1.01,1.1,0]]}];
+const GRUPPEN=[{y:309.5,h:39,ton:'#ecc9ae',wer:[['billanzia',507,.97,-.8,0],['methusalem',534,1,0,0],['granata',556,.95,1,1],['stahl',598,1.02,0,0],
+  ['winter',726,1,-1,0],['hagen',748,1.03,1.2,1],['rabe',773,.94,.6,0],['sturm',813,1.04,-.6,0],['tuareg',835,.95,1.5,1],['samurai',871,1,-.8,0],['ninja',893,.95,.8,1],['frost',921,1.03,1,0]]},
+ {y:371.5,h:46,ton:'#fbd8bd',wer:[['zora',523,.95,-1,0],['hammer',547,1.05,.8,1],['havanna',589,.93,1.2,0],['brandt',614,1.03,-.7,0],['falk',639,1.05,1,1],['steiner',665,.95,-.5,0],
+  ['blaulicht',689,1.02,.7,1],['jim',740,.99,-1.2,0],['rot',769,1.04,.5,0],['berger',791,.98,-.9,1],['busch',817,1.01,1.1,0]]}];
 /* der Doppelgeneral Stahl belegt zwei Felder im Bilderbogen */
 const BREIT={stahl:2};
 /* sitzt im Rollstuhl: so viel vom Bild verschwindet hinter der Brüstung */
@@ -35,15 +40,17 @@ export function neueParade({ren,env,name}){
   for(let i=0;i<46;i++){const s=new THREE.Sprite(new THREE.SpriteMaterial({map:t,color:'#9a7763',transparent:true,opacity:0,depthWrite:false}));s.visible=false;sz.add(s);staub.push({s,t:1,v:new THREE.Vector3()})}}
  /* die eigene Truppe, Einheiten mit General zuerst; Leute zu Fuß und Geschütze ohne eigenes Fahrwerk fahren nicht mit */
  function auf(st){zu();P.offen=true;document.body.classList.add('immenue');if(!hg)bauen();
-  const alle=(st?.trupp||[]).filter(t=>t.art!=='infanterie'&&(!['panzerjaeger','artillerie','flak'].includes(t.art)||t.stufen?.[2])),wert=t=>(t.general?100:0)+(t.klasse||0)*8+(t.erf||0)+(t.art==='panzer'?4:0);
-  liste=alle.filter(t=>!luft(t)).sort((a,b)=>wert(b)-wert(a)).slice(0,14);jetListe=alle.filter(luft);
-  /* kleine Truppe: ein paar Fahrzeuge der Armee füllen die Kolonne auf */if(liste.length<6)liste.push(...[['artillerie',0],['panzer',2],['flak',0],['aufklaerer',0],['panzerjaeger',0]].map(([art,klasse])=>({art,stufen:[2,2,2],klasse,erf:1,st:10})));
+  const alle=st?.trupp||[],wert=t=>(t.general?100:0)+(t.erf||0);jetListe=alle.filter(luft);
+  /* eigene Einheiten zuerst; was dem Spieler fehlt, stellt die übrige Armee */
+  liste=KOLONNE.map(([art,klasse])=>{if(art==='laster')return{art,stufen:[0,0,0],name:'Lastwagen mit Truppen'};
+   const u=alle.filter(t=>t.art===art&&!t.alt&&(klasse===undefined?!['panzerjaeger','artillerie','flak'].includes(art)||t.stufen?.[2]:t.klasse===klasse)).sort((a,b)=>wert(b)-wert(a))[0];
+   return klasse===3&&!u?.general?null:u||{art,stufen:[2,2,art==='artillerie'?2:1],klasse:klasse||0,erf:1,st:10}}).filter(Boolean);
   if(!jetListe.length)jetListe=[{art:'jaeger',stufen:[0,0,0],klasse:0,erf:1,st:10}];
   naechste=0;zug=[];jetUhr=5;schild='';for(let s=8;s<WEIT;s+=ABSTAND)zug.push({s,b:null,u:null});}
  function raus(e){if(e.b)sz.remove(e.b.g);e.b=null}
  function zu(){if(!P.offen)return;P.offen=false;FAHRT.value=0;document.body.classList.remove('immenue');zug.forEach(raus);jets.forEach(raus);zug=[];jets=[];for(const f of staub){f.t=1;f.s.visible=false}ren.autoClear=true}
  /* Fahrzeuge ohne die Leute, die sonst daneben knien */const leer=new Map();
- function fahrzeug(u){if(luft(u)||klassig(u)||u.alt)return baue(u);const k=[u.art,u.stufen].join();if(!leer.has(k))leer.set(k,leereMannschaft(bauart(u),u.stufen,false).g);const g=leer.get(k).clone(true);g.scale.setScalar(groesse(u));return{g}}
+ function fahrzeug(u){if(luft(u))return baue(u);let g;if(klassig(u))g=baue(u).g;else{const k=[u.art,u.stufen].join();if(!leer.has(k))leer.set(k,u.art==='laster'?truppenlaster():leereMannschaft(bauart(u),u.stufen,false).g);g=leer.get(k).clone(true)}g.scale.setScalar(massstab(u));return{g}}
  function stelle(u){const b=fahrzeug(u);b.g.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true}});sz.add(b.g);return b}
  function wolke(o){const f=staub.find(f=>f.t>=1);if(!f)return;f.t=0;f.s.visible=true;f.s.position.copy(o);f.s.position.x+=(Math.random()-.5)*2.4;f.s.position.z+=(Math.random()-.5)*2.4;f.s.position.y=.3;f.v.set(-.5+Math.random()*.4,.35+Math.random()*.3,-.3)}
  function bild(dt){uhr+=dt;FAHRT.value+=TEMPO*dt;
@@ -52,7 +59,7 @@ export function neueParade({ren,env,name}){
   const n=.5;cam.projectionMatrix.makePerspective((x0-MITTE)/F*n,(x1-MITTE)/F*n,(HORIZONT-y0)/F*n,(HORIZONT-y1)/F*n,n,300,cam.coordinateSystem);cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
   for(const f of figuren){f.m.position.y=f.y+Math.sin(uhr*1.5*f.f+f.t)*.22-.6;f.m.position.x=f.x+Math.sin(uhr*.6*f.f+f.t*2)*.35;f.m.rotation.z=f.w+Math.sin(uhr*.5*f.f+f.t)*.006}
   /* höchstens ein neues Fahrzeug je Bild, damit nichts ruckelt */
-  let neu=true,vorn=null;for(const e of zug){e.s-=TEMPO*dt;if(!e.b&&neu){neu=false;e.u=liste[naechste++%liste.length];e.b=stelle(e.u);e.b.g.scale.multiplyScalar(GROSS);e.b.g.rotation.y=-Math.atan2(-weg.z,-weg.x)}
+  let neu=true,vorn=null;for(const e of zug){e.s-=TEMPO*dt;if(!e.b&&neu){neu=false;e.u=liste[naechste++%liste.length];e.b=stelle(e.u);e.b.g.rotation.y=-Math.atan2(-weg.z,-weg.x)}
    if(!e.b)continue;const g=e.b.g;g.position.copy(NAH).addScaledVector(weg,e.s);g.position.y=Math.sin(uhr*9+e.s*2)*.012;g.rotation.z=Math.sin(uhr*5+e.s)*.0035;if(e.s<46&&Math.random()<dt*2.6)wolke(g.position.clone().addScaledVector(weg,1.8));if(e.s>-2&&e.s<9&&(!vorn||e.s<vorn.s))vorn=e}
   if(zug.length&&zug[0].s<-11){raus(zug.shift());zug.push({s:zug.at(-1).s+ABSTAND,b:null,u:null})}
   if(vorn){const u=vorn.u,t=name(u)+(u.general?', geführt von '+u.general.name:'');if(t!==schild){schild=t;document.getElementById('mParade').textContent=t}}
