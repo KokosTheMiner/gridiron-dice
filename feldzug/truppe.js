@@ -2,16 +2,16 @@
 /* Alle Einheiten außer den Panzern, im selben Stil. Vorne ist +x. Ausbau: k Waffe, p Schutz, m Fahrwerk, je 0 bis 5. */
 import * as THREE from 'three';
 import {saatSetzen,zz} from './einheiten.js';
-import {V,LACK,STAHL,GUMMI,DUNKEL,ROST,ROT,PLANE,GLAS,LICHT,MESSING,TEAM,stoff,setz,q,form,dreh,rund,stab,niete,kacheln,fassen,raupe,kanone,mg,antenne,wimpel,wanne,schuerzen,turmform,gitter,lampe,haken,nebel,streifen,korb,werkzeug,auspuff,luke} from './panzer.js';
+import {V,LACK,STAHL,GUMMI,DUNKEL,ROST,ROT,PLANE,GLAS,LICHT,MESSING,TEAM,stoff,setz,q,form,dreh,rund,stab,niete,kacheln,fassen,raupe,kanone,mg,antenne,wimpel,wanne,schuerzen,turmform,gitter,lampe,haken,nebel,streifen,korb,werkzeug,auspuff,luke,dreht} from './panzer.js';
 const UNI=LACK.map(l=>{const m=l.map.clone();m.repeat.set(3.2,3.2);m.needsUpdate=true;return stoff('#e4e0d0',.96,0,{map:m})});
 const HAUT=stoff('#a97f62',.8,0),HOLZ=stoff('#76603f',.9,0),WARN=stoff('#c99a2b',.7,.2),GRAU=stoff('#5e625c',.7,.4),BLINK=new THREE.MeshStandardMaterial({color:'#ffb347',emissive:'#ff8a1c',emissiveIntensity:1.5});
 const anfang=f=>{saatSetzen(23);return{G:new THREE.Group(),L:LACK[f?1:0],TF:TEAM[f?1:0],U:UNI[f?1:0]}};
 const seiten=[1,-1];
 /* gerade Kachelwand außen an der Seite s */
 const wand=(e,L,x0,x1,y0,y1,z,s,nx,ny,d=.09)=>{const l=[[x0,y0,s*z],[x1,y0,s*z],[x1,y1,s*z],[x0,y1,s*z]];s>0?kacheln(e,L,...l,nx,ny,d,.04,.022):kacheln(e,L,l[1],l[0],l[3],l[2],nx,ny,d,.04,.022)};
-function rad(G,L,x,y,z,s,r,b){dreh(G,GUMMI,[[-b/2,r*.6],[-b/2,r*.88],[-b*.36,r*.97],[b*.36,r*.97],[b/2,r*.88],[b/2,r*.6]],x,y,z,24,-s*Math.PI/2);
+function rad(G,L,x,y,z,s,r,b){const ab=G.children.length;dreh(G,GUMMI,[[-b/2,r*.6],[-b/2,r*.88],[-b*.36,r*.97],[b*.36,r*.97],[b/2,r*.88],[b/2,r*.6]],x,y,z,24,-s*Math.PI/2);
  for(let i=0;i<18;i++)for(const k of seiten){const a=(i+(k>0?.5:0))*.349;setz(G,new THREE.BoxGeometry(.07,r*.2,b*.46),GUMMI,x+Math.cos(a)*r*.975,y+Math.sin(a)*r*.975,z+k*b*.25,0,0,a)}
- dreh(G,L,[[b/2-.05,r*.67],[b/2+.01,r*.62],[b/2-.12,r*.5],[b/2-.1,r*.28],[b/2,r*.22],[b/2,.001]],x,y,z,20,-s*Math.PI/2);for(let i=0;i<6;i++){const a=i*1.047;setz(G,new THREE.SphereGeometry(.028,6,4),STAHL,x+Math.cos(a)*r*.38,y+Math.sin(a)*r*.38,z+s*(b/2-.1))}}
+ dreh(G,L,[[b/2-.05,r*.67],[b/2+.01,r*.62],[b/2-.12,r*.5],[b/2-.1,r*.28],[b/2,r*.22],[b/2,.001]],x,y,z,20,-s*Math.PI/2);for(let i=0;i<6;i++){const a=i*1.047;setz(G,new THREE.SphereGeometry(.028,6,4),STAHL,x+Math.cos(a)*r*.38,y+Math.sin(a)*r*.38,z+s*(b/2-.1))}/* das Reserverad in der Mitte steht still */if(Math.abs(z)>.3)dreht(G,ab,x,y,r)}
 /* Stangenpanzerung */
 function kaefig(G,x0,x1,z,y0,y1,s){for(let i=0;i<6;i++)stab(G,STAHL,[x0,y0+(y1-y0)*i/5,s*z],[x1,y0+(y1-y0)*i/5,s*z],.022,6);const n=Math.max(3,Math.round((x1-x0)/.8));for(let i=0;i<=n;i++){const x=x0+(x1-x0)*i/n;q(G,STAHL,.05,y1-y0+.08,.04,x,(y0+y1)/2,s*(z-.03));stab(G,STAHL,[x,y1-.1,s*(z-.03)],[x,y1-.16,s*(z-.35)],.022,6)}}
 

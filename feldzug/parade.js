@@ -2,10 +2,11 @@
 import * as THREE from 'three';
 import {baue,bauart} from './modelle.js';
 import {leereMannschaft} from './truppe.js';
+import {FAHRT} from './panzer.js';
 import {luft,klassig,groesse} from './regeln.js';
 /* Alle Bildmaße beziehen sich auf den Paradeplatz mit 1100 × 619 Punkten. Blick genau von vorne; Horizont und Augenhöhe sind aus Pflaster und Brüstung gemessen. */
 const BB=1100,BH=619,MITTE=555,HORIZONT=308,F=863,HOCH=4.1,SICHT=960,UNTEN=588;
-const weg=new THREE.Vector3(-1,0,0),NAH=new THREE.Vector3(7,0,-16.3),ABSTAND=7.4,TEMPO=2.1,WEIT=48,GROSS=.6;
+const weg=new THREE.Vector3(-1,0,0),NAH=new THREE.Vector3(7,0,-16.3),ABSTAND=7.4,TEMPO=1.4,WEIT=48,GROSS=.6;
 /* Reihenfolge im Bilderbogen (6 Spalten, 4 Zeilen) */
 const BOGEN=['brandt','hagen','steiner','rabe','winter','falk','sturm','jim','blaulicht','berger','havanna','busch','hammer','zora','billanzia','rot','granata','tuareg','samurai','ninja','frost','methusalem','stahl'];
 /* Aufstellung in lockeren Grüppchen. Je General: Name, x in Punkten, Größe, Neigung in Grad, 1 = steht halb hinter den Nachbarn. Oben links das Büro, oben rechts die Generäle späterer Seasons, unten Season 1 */
@@ -40,12 +41,12 @@ export function neueParade({ren,env,name}){
   if(!jetListe.length)jetListe=[{art:'jaeger',stufen:[0,0,0],klasse:0,erf:1,st:10}];
   naechste=0;zug=[];jetUhr=5;schild='';for(let s=8;s<WEIT;s+=ABSTAND)zug.push({s,b:null,u:null});}
  function raus(e){if(e.b)sz.remove(e.b.g);e.b=null}
- function zu(){if(!P.offen)return;P.offen=false;document.body.classList.remove('immenue');zug.forEach(raus);jets.forEach(raus);zug=[];jets=[];for(const f of staub){f.t=1;f.s.visible=false}ren.autoClear=true}
+ function zu(){if(!P.offen)return;P.offen=false;FAHRT.value=0;document.body.classList.remove('immenue');zug.forEach(raus);jets.forEach(raus);zug=[];jets=[];for(const f of staub){f.t=1;f.s.visible=false}ren.autoClear=true}
  /* Fahrzeuge ohne die Leute, die sonst daneben knien */const leer=new Map();
  function fahrzeug(u){if(luft(u)||klassig(u)||u.alt)return baue(u);const k=[u.art,u.stufen].join();if(!leer.has(k))leer.set(k,leereMannschaft(bauart(u),u.stufen,false).g);const g=leer.get(k).clone(true);g.scale.setScalar(groesse(u));return{g}}
  function stelle(u){const b=fahrzeug(u);b.g.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true}});sz.add(b.g);return b}
  function wolke(o){const f=staub.find(f=>f.t>=1);if(!f)return;f.t=0;f.s.visible=true;f.s.position.copy(o);f.s.position.x+=(Math.random()-.5)*2.4;f.s.position.z+=(Math.random()-.5)*2.4;f.s.position.y=.3;f.v.set(-.5+Math.random()*.4,.35+Math.random()*.3,-.3)}
- function bild(dt){uhr+=dt;
+ function bild(dt){uhr+=dt;FAHRT.value+=TEMPO*dt;
   const gr=ren.getSize(new THREE.Vector2()),a=gr.x/gr.y,h=Math.min(SICHT/a,UNTEN),w=h*a,x1=BB,x0=x1-w,y1=UNTEN,y0=y1-h;
   Object.assign(ortho,{left:x0,right:x1,top:-y0,bottom:-y1});ortho.updateProjectionMatrix();
   const n=.5;cam.projectionMatrix.makePerspective((x0-MITTE)/F*n,(x1-MITTE)/F*n,(HORIZONT-y0)/F*n,(HORIZONT-y1)/F*n,n,300,cam.coordinateSystem);cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
