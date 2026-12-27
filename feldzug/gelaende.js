@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import {JETS} from './jets.js';
 import {zz,leinwand,fleck,netz,M,rohr,verschmelze} from '../hexpanzer/einheiten.js';
+import {stelleHaeuser} from './haeuser.js';
 import {HX,HZ,hoehe,wolkig,rausch,hash,imWald,feldBei,FELDER,wegAbst,strasseAbst,seeAbst,flussAbst,HAEUSER,WASSER,FLUSS,BRUECKEN,ORTE,FLUGFELD,HUETTEN,flugAbst,HALLE,TURM,BANK,FELSEN,LAGER,STADT,inStadt} from './karte.js';
 const korn=(grund,toene,n,lang)=>leinwand(1024,(g,w)=>{g.fillStyle=grund;g.fillRect(0,0,w,w);for(let i=0;i<60;i++)fleck(g,w,zz()*w,zz()*w,30+zz()*90,toene[i%toene.length]+'22');for(let i=0;i<n;i++){g.fillStyle=toene[Math.floor(zz()*toene.length)]+'88';g.fillRect(zz()*w,zz()*w,1+zz()*1.6,1+zz()*lang)}});
 const GRAS=korn('#5b6238',['#6f7343','#4a5430','#7d7a4c','#3f4a2a','#686b3c'],60000,7);
@@ -158,7 +159,9 @@ export function baueLandschaft(sz){
  const mm=new THREE.Matrix4(),qq=new THREE.Quaternion(),q2=new THREE.Quaternion(),hoch=new THREE.Vector3(0,1,0),vp=new THREE.Vector3(),vs=new THREE.Vector3(),achse=new THREE.Vector3(),RG=4,kacheln=new Map(),laeden=[];const merke=(lad,j)=>{const p=lad.l[j],s=Math.floor(p.x/RG)+','+Math.floor(p.z/RG);if(!kacheln.has(s))kacheln.set(s,[]);kacheln.get(s).push([lad,j])};
  const stelle=(lad,j)=>{const p=lad.l[j];if(p.weg){mm.makeScale(0,0,0).setPosition(p.x,-9,p.z);for(const m of lad.ms){m.setMatrixAt(j,mm);m.instanceMatrix.addUpdateRange(j*16,16);m.instanceMatrix.needsUpdate=true}return}qq.setFromAxisAngle(hoch,p.dreh);let sy=p.s*p.hoch;if(p.lage){if(p.knick===2)qq.premultiply(q2.setFromAxisAngle(achse.set(Math.sin(p.lage),0,-Math.cos(p.lage)).negate(),1.42));else sy*=.2}mm.compose(vp.set(p.x,hoehe(p.x,p.z)-.05+(p.lage&&p.knick===2?.25:0),p.z),qq,vs.set(p.s,sy,p.s));for(const m of lad.ms){m.setMatrixAt(j,mm);if(lad.fertig)m.instanceMatrix.addUpdateRange(j*16,16);m.instanceMatrix.needsUpdate=true}};
  for(const[art,teile]of lager)teile.forEach((l,k)=>{if(!l.length)return;const ms=[new THREE.InstancedMesh(art.krone,art.mat,l.length)];if(art.stamm)ms.push(new THREE.InstancedMesh(art.stamm,RINDE,l.length));const c=new THREE.Color();l.forEach((p,j)=>ms[0].setColorAt(j,c.setRGB(...p.f)));ms.forEach(m=>{m.castShadow=k>0&&art!==GRASB&&art!==GRUEN&&art!==STEINE;m.receiveShadow=k>0;sz.add(m)});const lad={l,ms};l.forEach((p,j)=>{stelle(lad,j);merke(lad,j)});laeden.push(lad);ms.forEach(m=>m.computeBoundingSphere());lad.fertig=true});
- const dorf=new THREE.Group();for(const h of HAEUSER)haus(dorf,...h);for(const b of BRUECKEN)bruecke(dorf,...b);['ich','feind'].forEach((s,i)=>flugfeld(dorf,FLUGFELD[s],HUETTEN[i],FLUGFELD[s].k<0?1:0));if(HALLE)halle(dorf);if(LAGER)gefangenenlager(dorf);if(STADT){kirche(dorf);amt(dorf)}FELSEN.forEach(felsblock.bind(null,dorf));sz.add(verschmelze(dorf));
+ const dorf=new THREE.Group();/* Zufallsfolge wie früher, damit Bäume und Felsen gleich bleiben */for(const h of HAEUSER){zz();zz()}for(const b of BRUECKEN)bruecke(dorf,...b);['ich','feind'].forEach((s,i)=>flugfeld(dorf,FLUGFELD[s],HUETTEN[i],FLUGFELD[s].k<0?1:0));if(HALLE)halle(dorf);if(LAGER)gefangenenlager(dorf);if(STADT){kirche(dorf);amt(dorf)}FELSEN.forEach(felsblock.bind(null,dorf));sz.add(verschmelze(dorf));
+ /* eigene Häuser; fehlt die Datei, stehen die einfachen da */
+ stelleHaeuser(sz,HAEUSER,mitDecke).catch(f=>{console.warn('Häuser',f);const alt=new THREE.Group();for(const h of HAEUSER)haus(alt,...h);sz.add(verschmelze(alt))});
  return{uhr(t){zeit.value=t},
   /* Neue Schlacht: alles steht wieder */
   frisch(){kacheln.clear();for(const lad of laeden)lad.l.forEach((p,j)=>{if(p.weg||p.lage){p.weg=false;p.lage=0;stelle(lad,j)}merke(lad,j)})},
