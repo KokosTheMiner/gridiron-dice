@@ -1,5 +1,5 @@
-/* Hintergrundmusik: ein Stück fürs Gefecht, eines für Planungsbüro, Depot und Menü. Beim Wechsel wird überblendet. */
-const STUECK={gefecht:['gefecht.mp3',.5],buero:['buero.mp3',.5]},STUFEN=[['Musik an',1],['Musik leise',.4],['Musik aus',0]];
+/* Hintergrundmusik: ein Stück fürs Gefecht, eines für Planungsbüro und Depot, eines fürs Hauptmenü. Beim Wechsel wird überblendet. */
+const STUECK={gefecht:['gefecht.mp3',.5],buero:['buero.mp3',.5],menue:['menue.mp3',.45]},STUFEN=[['Musik an',1],['Musik leise',.4],['Musik aus',0]];
 export function neueMusik({knopf,ordner=new URL('./musik/',import.meta.url).href}){
  let stufe=0,jetzt='buero';try{stufe=Math.min(2,Math.max(0,+localStorage.getItem('feldzugMusik')||0))}catch{}
  const L={},holen=n=>L[n]??=(()=>{const a=new Audio();a.loop=true;a.volume=0;a.preload='auto';const o={a,v:0,da:false};fetch(ordner+STUECK[n][0]).then(r=>r.ok?r.blob():Promise.reject()).then(b=>{a.src=URL.createObjectURL(b);o.da=true}).catch(()=>{});return o})();
