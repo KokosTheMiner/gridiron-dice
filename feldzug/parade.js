@@ -9,7 +9,7 @@ import {luft,klassig} from './regeln.js';
 const BB=1100,BH=619,MITTE=555,HORIZONT=308,F=863,HOCH=4.1,SICHT=960,UNTEN=588;
 const weg=new THREE.Vector3(-1,0,0),NAH=new THREE.Vector3(7,0,-16.3),ABSTAND=7.4,TEMPO=1.4,WEIT=48;
 /* Größen passend zu den Generälen auf der Tribüne; Panzer je Klasse */
-const GROSS={panzer:[.74,.7,.66,.58],laster:.8,pionier:.62,aufklaerer:.82,rad:.8,kette:.74},massstab=u=>u.art==='panzer'?GROSS.panzer[u.klasse]:GROSS[u.art]||(u.stufen[2]===1?.46:u.stufen[2]>1?GROSS.kette:GROSS.rad);
+const GROSS={panzer:[.74,.7,.66,.58],laster:.8,aufklaerer:.82,rad:.8,kette:.74},massstab=u=>u.art==='panzer'?GROSS.panzer[u.klasse]:GROSS[u.art]||(u.art==='pionier'?[.62,.78][u.stufen[2]]||.74:u.stufen[2]===1?.46:u.stufen[2]>1?GROSS.kette:GROSS.rad);
 /* Reihenfolge der Kolonne, jede Art höchstens einmal, dazwischen Lastwagen mit Truppen. Panzer mit Klasse; der Mammutpanzer fährt nicht mit, der Sturmpanzer nur mit General */
 const KOLONNE=[['panzer',1],['laster'],['aufklaerer'],['panzer',0],['artillerie'],['pionier'],['laster'],['panzer',2],['flak'],['panzer',3],['panzerjaeger']];
 /* Reihenfolge im Bilderbogen (6 Spalten, 4 Zeilen) */

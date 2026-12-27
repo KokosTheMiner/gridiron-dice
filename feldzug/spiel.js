@@ -1,5 +1,6 @@
 /* Bild, Kamera, Bedienung und Ablauf der Züge. Die Regeln stehen in regeln.js, die Karte in karte.js. */
 import * as THREE from 'three';
+import {iskander} from './eigene.js';
 import {MapControls} from 'three/addons/controls/MapControls.js';
 import {saatSetzen} from './einheiten.js';
 import {HX,HZ,hoehe,stand,ORTE,ORT_R,aufBruecke,WASSER,feldAbst,FLUGFELD,parkplatz,HALLE,hallenAbst} from './karte.js';
@@ -72,7 +73,7 @@ function seheNeu(seite,nur=null){const neu=sehen(seite,nur);if(seite==='ich')neb
 
 /* ================= Aktionen ================= */
 const zeigbar=u=>u.seite==='ich'||bekannt('ich',u),PI2=Math.PI*2,wdiff=(a,b)=>{let d=(b-a)%PI2;if(d>Math.PI)d-=PI2;if(d<-Math.PI)d+=PI2;return d},richtung=(a,b)=>Math.atan2(-(b.z-a.z),b.x-a.x);
-/* Turm dreht allein: Panzer und Co., Artilleriepanzer; zug: angehängtes Geschütz feuert nach hinten */const drehturm=u=>ART[u.art].turm||u.art==='artillerie'&&u.stufen[2]>3,zug=u=>gespann(u)&&!drehturm(u),/* angehängte Flak: Rohre in Ruhe nach hinten */ruhe=u=>gespann(u)&&drehturm(u)?Math.PI:0;
+/* Turm dreht allein: Panzer und Co., Artilleriepanzer; zug: angehängtes Geschütz feuert nach hinten */const drehturm=u=>ART[u.art].turm||u.art==='artillerie'&&u.stufen[2]===4,zug=u=>gespann(u)&&!drehturm(u),/* angehängte Flak: Rohre in Ruhe nach hinten */ruhe=u=>gespann(u)&&drehturm(u)?Math.PI:0;
 async function dreheZu(u,p){const hinten=zug(u)?Math.PI:0,ziel=richtung(u,p)+hinten,turm=drehturm(u),a=turm?u.turm:u.w,d=wdiff(a,ziel);if(!zeigbar(u)){if(turm)u.turm=ziel;else{u.w=ziel;u.turm=ziel+hinten}return}await lauf(.1+Math.abs(d)*.22,t=>{const w=a+d*t*t*(3-2*t);if(turm)u.turm=w;else{u.w=w;u.turm=w+hinten}})}
 const TEMPO={pionier:19,flak:17,panzer:20,infanterie:13,panzerjaeger:17,artillerie:16,aufklaerer:28,laster:21};
 /* Fahrt entlang der weichen Linie. Hält an, sobald ein neuer Gegner auftaucht. */
@@ -123,10 +124,19 @@ const geschosse=[];
 /* Schüsse mit Mündungsfeuer, Flug und Einschlag */
 /* drei Granaten: die erste sitzt, wenn der Schuss gut ist, die anderen streuen */
 const einschlaege=(z,r,voll)=>[0,1,2].map(i=>{const w=Math.random()*6.283,d=i||!voll?r*(.3+Math.random()*.5):0;return{x:z.x+Math.cos(w)*d,z:z.z+Math.sin(w)*d}});
-async function feuere(u,z,orte=null){if(schnell)return;const A=ART[u.art],b=bilder.get(u),sichtbar=zeigbar(u)||zeigbar(z);if(!sichtbar)return;const n=orte?orte.length:A.salve?7:b.v.raketen?6:b.rohre.length>1?2:1,st=A.salve?.34:.65+(klassig(u)?u.klasse:u.stufen[0])*.14+(A.bogen?.4:0),l=[];
+async function feuere(u,z,orte=null){if(schnell)return;const A=ART[u.art],b=bilder.get(u),sichtbar=zeigbar(u)||zeigbar(z);if(!sichtbar)return;if(orte&&b.g.getObjectByName('Dachklappe_links'))return raketenstart(u,b,orte[0]);const n=orte?orte.length:A.salve?7:b.v.raketen?6:b.rohre.length>1?2:1,st=A.salve?.34:.65+(klassig(u)?u.klasse:u.stufen[0])*.14+(A.bogen?.4:0),l=[];
  /* unentdeckte Schützen: das Geschoss taucht erst kurz vor dem Ziel auf */const fremd=!zeigbar(u),fw=richtung(z,u)+zr()*.9;for(let k=0;k<n;k++){const p=fremd?{x:z.x+Math.cos(fw)*13,y:stand(z.x,z.z)+(A.bogen?14:2.5),z:z.z-Math.sin(fw)*13}:muendung(u,k),dx=Math.cos(u.turm),dz=-Math.sin(u.turm);if(bekannt('ich',u)||u.seite==='ich'){fx.wolke(p.x,p.y,p.z,0,0,0,'#ffd884',2.1*st,.09,1);for(let j=0;j<(A.salve?1:6);j++)fx.wolke(p.x,p.y,p.z,dx*(1+j)*1.3+zr(),Math.random()*.8,dz*(1+j)*1.3+zr(),'#cfc8b6',.9*st,.6+Math.random()*.7,.45)}
   if(b.rohre.length&&!b.v.raketen&&b.rohre[0]){const r=b.rohre[k]||b.rohre[0];lauf(.38,t=>r.position.x=b.v.rx-Math.sin(Math.min(1,t*1.25)*Math.PI)*(A.salve?.15:.45))}if(!A.salve)klang.schuss(u,p,b.v.raketen);else if(!k)klang.salve(u,p,n,.09);
-  l.push(flug(p,orte?orte[k]:z,A,n,wucht(u)));await warte(A.salve?.09:b.v.raketen?.16:.2)}await Promise.all(l)}
+  l.push(flug(p,orte?orte[k]:z,A,n,wucht(u)));await warte(A.salve?.09:b.v.raketen?.16:.2)}
+ /* Flakpanzer der letzten Stufe: dazu zwei Raketen */if(u.art==='flak'&&u.stufen[2]===5&&b.turm&&!fremd&&!b.v.alt)for(const s of[1,-1]){const p=b.turm.localToWorld(new THREE.Vector3(1.4,1.25,s*1.15));klang.schuss(u,p,true);fx.wolke(p.x,p.y,p.z,zr(),1,zr(),'#d8d2c4',1.6,.9,.6);l.push(flug(p,z,{...A,salve:false},2,.35));await warte(.18)}await Promise.all(l)}
+/* Klappen auf, Rakete aufrichten, Start; danach legt sich der Werfer von selbst wieder schlafen */
+async function raketenstart(u,b,z){const fremd=!zeigbar(u),r=b.g.getObjectByName('Rakete'),m=r.clone(true),hoch=new THREE.Vector3(0,1,0),p=new THREE.Vector3(),q=new THREE.Vector3(),v=new THREE.Vector3(),y=stand(z.x,z.z)+.2;
+ if(fremd){const w=Math.random()*6.283;p.set(z.x+Math.cos(w)*14,y+34,z.z+Math.sin(w)*14)}else{/* erst den Werfer zeigen, beim Flug wieder das Ziel */await schaue(u);klang.metall(u.x,u.z,.3);await lauf(1.9,t=>iskander(b.g,t));await warte(.25);r.getWorldPosition(p);for(let k=0;k<14;k++)fx.wolke(p.x,p.y+.3,p.z,zr()*7,.5+Math.random(),zr()*7,k%3?'#d8d2c4':'#ffd884',1.8,1.4,.7)}
+ b.g.updateWorldMatrix(true,true);r.getWorldScale(m.scale);r.visible=false;sz.add(m);const D=Math.hypot(z.x-p.x,z.z-p.z),zeit=fremd?.8:1.7+D/70,h=fremd?0:16+D*.22,ax=p.x,ay=p.y,az=p.z;klang.schuss(u,p,true);klang.pfeifen(z.x,z.z,zeit,1,.26);if(!fremd)warte(.35).then(()=>schaue(z));
+ const ort=(s,o)=>{const a=(1-s)**3,c=3*s*(1-s)**2,d=3*s*s*(1-s),e=s**3;return o.set(ax*(a+c)+z.x*(d+e),ay*a+(ay+h)*c+(y+h)*d+y*e,az*(a+c)+z.z*(d+e))};
+ await lauf(zeit,t=>{const s=fremd?t:t**1.7;ort(s,m.position);ort(Math.min(1,s+.01),q);v.subVectors(q,ort(Math.max(0,s-.01),p)).normalize();m.quaternion.setFromUnitVectors(hoch,v);const o=m.position;fx.wolke(o.x,o.y,o.z,zr()*.5,0,zr()*.5,'#e4dfd2',1.3,1.3,.6);fx.wolke(o.x,o.y,o.z,0,0,0,'#ffb95e',1.2,.1,1)});
+ sz.remove(m);fx.knall(z.x,z.z,1.9,y);klang.einschlag(z.x,z.z,1,.95);if(aufBruecke(z.x,z.z,-1)===null&&LAND[zelle(z.x,z.z)]!==5)fx.krater(z.x,z.z,Math.random()*6,6,6);
+ if(fremd)r.visible=true;else lauf(1.9,t=>{iskander(b.g,1-t);if(t===1)r.visible=true})}
 async function flug(p,z,A,n,w=.3){const e={x:z.x+zr()*(n>1?2.4:.8),z:z.z+zr()*(n>1?2.4:.8)};e.y=stand(e.x,e.z)+(A.bogen?.2:1.1)+hochBei(z);const D=Math.hypot(e.x-p.x,e.z-p.z),bogen=A.bogen?Math.min(18,D*.3):0,g={x:p.x,y:p.y,z:p.z,dx:e.x-p.x,dy:0,dz:e.z-p.z,lang:A.salve?1.8:A.bogen?1.1:2.6,dick:A.salve?.8:2};geschosse.push(g);
  /* Artillerie fliegt lang genug, dass man sie kommen hört */const zeit=A.bogen?1.2+D/45:Math.max(.05,D/110);if(A.bogen)klang.pfeifen(e.x,e.z,zeit,w,n>3?.16:.26);await lauf(zeit,t=>{g.x=p.x+(e.x-p.x)*t;g.z=p.z+(e.z-p.z)*t;g.y=p.y+(e.y-p.y)*t+bogen*4*t*(1-t);g.dy=(e.y-p.y)+bogen*4*(1-2*t)});geschosse.splice(geschosse.indexOf(g),1);
  if(A.salve){fx.wolke(e.x,e.y,e.z,zr(),1,zr(),'#ffd48a',.8,.12,.8);fx.wolke(e.x,e.y,e.z,zr(),1,zr(),'#9a8b6c',.8,.6,.5)}else{fx.knall(e.x,e.z,A.bogen?1.15:.8,e.y);klang.einschlag(e.x,e.z,A.bogen?.45+.5*w:.15+.55*w,A.bogen?.7:.15+.3*w);if(!hochBei(z)&&aufBruecke(e.x,e.z,-1)===null&&LAND[zelle(e.x,e.z)]!==5)fx.krater(e.x,e.z,Math.random()*6,3.6,3.6)}}
