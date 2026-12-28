@@ -6,6 +6,8 @@ const HX=125,HZ=80,BILD={flusstal:'flusstal',flugfeld:'flugfeld',flugfeld2:'flug
 /* Planquadrate: A bis D von Norden, 1 bis 5 von Westen */
 export const quadrat=(x,z)=>'ABCD'[Math.min(3,Math.max(0,Math.floor((z+HZ)/40)))]+Math.min(5,Math.max(1,Math.floor((x+HX)/50)+1));
 /* Je Einsatz: orte und kreise in Kartenmetern. Kreise liegen absichtlich nicht genau auf der Einheit. In den Texten heißt [flak|Flak], dass die Stelle auf der Karte aufleuchtet; das Planquadrat kommt von selbst dazu. */
+/* Nach dem letzten Einsatz: Vorschau auf die nächste Season */
+const WINTER={datei:'winter-vorschau',titel:'Fortsetzung folgt',funk:['Hier Agent Mühlbach. Ich weiß, ihr wolltet jetzt Urlaub machen.','Weit im Norden hat es zu schneien begonnen. Und da fahren Panzer, die keiner kennt.','Packt die langen Unterhosen ein. Fortsetzung folgt!']};
 export const PLAENE={1:{
  orte:[['Westdorf',-50,36],['Brückstadt',0,0]],
  kreise:{
@@ -21,7 +23,8 @@ export const PLAENE={1:{
   ['Aufklärung','<ul><li>Hinter dem Fluss hat die Luftaufklärung eine [panzer|Panzerspitze] aus zwei Panzern gesehen. Sie kommt vermutlich über die mittlere Brücke und kann schon in Runde 2 vor dem Dorf stehen.</li><li>Dahinter folgen [tross|Infanterie und ein Panzerjäger].</li><li>Ein [spaeher|Aufklärer] tastet sich voraus. Bauern berichten außerdem von Kettenlärm auf dem Weg zur Südbrücke. Rechnet auch von dort mit Besuch.</li></ul>'],
   ['Unser Vorschlag','<ol><li>Panzer und Panzerjäger beobachten die Straße von der mittleren Brücke. Grabt euch ein und lasst den Gegner kommen.</li><li>Eine Gruppe sichert den Südostrand gegen die Südbrücke.</li><li>Infanterie bleibt in den Häusern. Dort ist sie gegen Panzer am stärksten.</li></ol>'],
   ['Wetter','Bis Runde 4 trocken, danach etwa drei Runden Regen. Abseits der Straße wird es dann mühsam.']],
- film:{datei:'grenzdorf',funk:['Hier Agent Mühlbach. Zwei Panzer stehen am Fluss, und sie wollen nach Westdorf.','Der Bauer hat sie zuerst gehört. Er sagt, seine Kühe geben heute sicher keine Milch mehr.','Grabt euch ein und lasst sie kommen. Viel Glück!']}},
+ film:{datei:'grenzdorf',funk:['Hier Agent Mühlbach. Zwei Panzer stehen am Fluss, und sie wollen nach Westdorf.','Der Bauer hat sie zuerst gehört. Er sagt, seine Kühe geben heute sicher keine Milch mehr.','Grabt euch ein und lasst sie kommen. Viel Glück!']},
+ siegfilm:{datei:'grenzdorf-sieg',titel:'Westdorf ist sicher',funk:['Hier Stab. Westdorf ist sicher, und der Bauer lacht wieder.','Seine Kühe haben sich auch beruhigt. Die erste Kanne Milch ist für euch.','Gute Arbeit. Trinkt aus, es geht gleich weiter!']}},
 2:{
  orte:[['Westdorf',-50,36],['Brückstadt',0,0],['Ostdorf',50,-36]],
  kreise:{
@@ -36,7 +39,8 @@ export const PLAENE={1:{
   ['Aufklärung','<ul><li>Bei [bruecke|Brückstadt] liegen Infanterie und ein Panzerjäger in Stellung. Der Panzerjäger dürfte dort bleiben und die Brücke im Visier haben.</li><li>Dahinter stehen ein [reserve|Panzer und ein Aufklärer], vermutlich auch Flak. Panzer und Aufklärer stoßen wahrscheinlich gleich zu Beginn über den Fluss vor.</li><li>Weiter östlich wird [artillerie|Artillerie] vermutet. Solange sie schießt, ist die mittlere Brücke ein ungemütlicher Ort.</li></ul>'],
   ['Unser Vorschlag','<ol><li>Die Hauptgruppe lässt den Panzer herankommen und schaltet ihn auf unserer Seite aus. Danach bindet sie die Stellung an der Brücke.</li><li>Eine schnelle Gruppe fährt über die Nordbrücke und fasst die Artillerie von hinten.</li><li>Erst wenn die Artillerie schweigt, geht es mit allen über die mittlere Brücke.</li></ol>'],
   ['Wetter','Die ersten fünf Runden Regen. Der Feldweg zur Nordbrücke ist dann schlammig, Räder kommen dort nur langsam voran.']],
- film:{datei:'bruecke',funk:['Hier Agent Mühlbach. Die Brücke ist gesperrt, davor steht ein Mann mit Regenschirm.','Mit dem Fernglas sucht er nach euch. Bei dem Wetter sieht er vor allem Regen.','Hinter der Brücke liegen noch mehr von ihnen. Passt auf euch auf!']}},
+ film:{datei:'bruecke',funk:['Hier Agent Mühlbach. Die Brücke ist gesperrt, davor steht ein Mann mit Regenschirm.','Mit dem Fernglas sucht er nach euch. Bei dem Wetter sieht er vor allem Regen.','Hinter der Brücke liegen noch mehr von ihnen. Passt auf euch auf!']},
+ siegfilm:{datei:'bruecke-sieg',titel:'Die Brücke gehört uns',funk:['Hier Stab. Die Brücke gehört uns, und die Fahne weht.','An der Mauer lehnt noch ein Regenschirm. Der Besitzer kann ihn jederzeit bei uns abholen.','Gute Arbeit. Ab jetzt darf die Sonne scheinen.']}},
 3:{
  orte:[['Mühlbach',-27,3],['Flugfeld',58,4],['Hochried',12,-43]],
  kreise:{
@@ -56,7 +60,8 @@ export const PLAENE={1:{
   ['Aufklärung','<ul><li>Hinter dem Flugfeld steht die Artillerie von [donner|General Donner]. Er trifft auf jede Entfernung voll. Aus der Nähe ist er fast wehrlos.</li><li>An der Straße wird eine [sperre|Sperre aus Panzer und Panzerjäger] vermutet, am Feldrand dazu [rand|Infanterie]. Der Panzer macht wahrscheinlich gleich zu Beginn einen Ausfall.</li><li>In [hochried|Hochried] liegt vermutlich nur ein kleiner Posten.</li><li>Südlich der Landebahn wartet eine [reserve|Panzerreserve]. Sie dürfte sich erst nach Runde 5 rühren.</li><li>Auf dem Platz steht ein [jet|Luftkampfjet], gedeckt von [flak|Flak].</li></ul>'],
   ['Unser Vorschlag','<ol><li>Die Hauptgruppe rückt entlang der Straße vor, fängt den Ausfall ab und bindet die Sperre.</li><li>Eine schnelle Gruppe nimmt den Nordweg und wirft den Posten in Hochried hinaus.</li><li>Von dort geht es im Bogen weiter zu Donner. Sobald er schweigt, ist der Weg zum Flugfeld viel leichter.</li></ol>'],
   ['Wetter','Drei Runden Sonne, dann etwa fünf Runden Nebel. Im Nebel sieht man weniger weit, wir genauso wie der Gegner. Gut für den Marsch auf dem Nordweg.']],
- film:{datei:'flugfeld',funk:['Hier Agent Mühlbach. General Donner steht am Flugfeld und dirigiert das Gewitter.','Nur das letzte Grollen, das war kein Gewitter. Das war seine Artillerie, und die trifft immer.','Fahrt schnell an ihn heran. Und bitte nicht auf unsere Halle schießen!']}},
+ film:{datei:'flugfeld',funk:['Hier Agent Mühlbach. General Donner steht am Flugfeld und dirigiert das Gewitter.','Nur das letzte Grollen, das war kein Gewitter. Das war seine Artillerie, und die trifft immer.','Fahrt schnell an ihn heran. Und bitte nicht auf unsere Halle schießen!']},
+ siegfilm:{datei:'donner-gefangen',titel:'General Donner ist gefangen',gefangen:'donner',funk:['Hier Stab. Das Flugfeld ist befreit, und General Donner ist unser Gefangener.','Er möchte wissen, wer jetzt das Gewitter dirigiert. Wir haben ihm einen Wetterbericht gegeben.','Gute Arbeit. Und Daumen hoch vom ganzen Stab!'],sonst:{datei:'flugfeld-sieg',titel:'Das Flugfeld ist befreit',funk:['Hier Stab. Das Flugfeld ist befreit, das Gewitter hat sich verzogen.','Nach dem ganzen Gedonner hören wir hier zum ersten Mal wieder die Vögel.','Gute Arbeit. Und Daumen hoch vom ganzen Stab!']}}},
 4:{
  orte:[['Talheim',-35,12],['Passhöhe',12,6],['Hinterberg',84,-4]],linie:48,
  kreise:{
@@ -77,7 +82,8 @@ export const PLAENE={1:{
   ['Aufklärung','<ul><li>An der [pass|Passhöhe] liegen Infanterie und Pioniere, dahinter ein [panzer|Panzer]. Das ist der direkte Weg, und genau dort erwartet man euch.</li><li>Am Nordpfad lauert vermutlich [schakal|General Schakal] mit seinem Trupp. Man sieht ihn erst aus der Nähe. Ab Runde 4 zieht er wahrscheinlich los.</li><li>Den [sued|Südweg] deckt nach allem, was wir wissen, nur ein einzelner Infanterieposten.</li><li>Hinter dem Pass vermuten wir Artillerie, eine [artnord|nördlich] und eine [artsued|südlich] der Straße, dazwischen [flak|Flak].</li><li>Vom [platz|Flugplatz im Osten] startet ein Luftkampfjet.</li></ul>'],
   ['Unser Vorschlag','<ol><li>Der Hauptstoß geht über den Südweg. Er ist weiter, aber am schwächsten besetzt.</li><li>Von dort ist es nicht mehr weit bis zur südlichen Artillerie, danach kommt die nördliche dran.</li><li>Der Rest hält Talheim. Etwa ab Runde 5 rechnen wir mit einem Gegenstoß über den Pass.</li><li>Rechnet auf der Passstraße und am Nordpfad mit Minen. Aufklärer und Pioniere fahren voraus.</li></ol>'],
   ['Wetter','Fünf Runden Sonne, dann drei Runden Nebel. Ab Runde 15 kommt Regen, bis dahin solltet ihr durch sein.']],
- siegfilm:{datei:'durchbruch-sieg',titel:'Der Durchbruch ist geschafft',gefangen:'schakal',funk:['Hier Stab. Der Durchbruch ist geschafft, und General Schakal ist unser Gefangener.','Ihr habt ihn im eigenen Wald gefunden. Das nimmt er uns wirklich übel.','Gute Arbeit. Genießt die Aussicht, morgen geht es weiter.'],sonst:{datei:'durchbruch-sieg',titel:'Der Durchbruch ist geschafft',funk:['Hier Stab. Der Durchbruch ist geschafft, das Waldgebirge liegt hinter euch.','Ab hier geht es bergab. Das ist ausnahmsweise eine gute Nachricht.','Gute Arbeit. Genießt die Aussicht, morgen geht es weiter.']}}},
+ film:{datei:'durchbruch',funk:['Hier Agent Mühlbach. Das ist General Schakal, und dieser Wald ist sein Wohnzimmer.','Wenn es am Nordpfad ganz still ist, dann ist er da.','Nehmt lieber einen anderen Weg. Und bitte leise!']},
+ siegfilm:{datei:'schakal-gefangen',titel:'General Schakal ist gefangen',gefangen:'schakal',funk:['Hier Stab. Der Durchbruch ist geschafft, und General Schakal ist unser Gefangener.','Ihr habt ihn im eigenen Wald gefunden. Er nimmt es sportlich, nur das Laub geht nicht mehr aus den Haaren.','Gute Arbeit. Genießt die Aussicht, morgen geht es weiter.'],sonst:{datei:'durchbruch-sieg',titel:'Der Durchbruch ist geschafft',funk:['Hier Stab. Der Durchbruch ist geschafft, das Waldgebirge liegt hinter euch.','Ab hier geht es bergab. Das ist ausnahmsweise eine gute Nachricht.','Gute Arbeit. Genießt die Aussicht, morgen geht es weiter.']}}},
 5:{
  film:{datei:'konvoi',funk:['Hier Agent Mühlbach. Die Kolonne ist beladen und abfahrbereit.','Generalin Grimm ist persönlich hier, sie begleitet den Ausbruch.','Es zieht Regen auf. Beeilt euch!']},
  siegfilm:{datei:'konvoi-sieg',titel:'Die Kolonne ist zerschlagen',gefangen:'grimm',funk:['Hier Stab. Die Kolonne ist zerschlagen, Generalin Grimm ist unsere Gefangene.','Sie hat nur eine einzige Bitte: Die Pfeife möchte sie behalten.','Gute Arbeit. Kommt gut nach Hause!']},
@@ -144,8 +150,8 @@ export const PLAENE={1:{
   ['Wetter','Zwei Runden Nebel, drei Runden Sonne, dann Regen. Im Nebel seht ihr den Gegner erst spät.']]},
 8:{
  film:{datei:'hq',funk:['Hier Agent Mühlbach. General Krall hält die Kirche. Er blinzelt nie, aber er hat ja auch nur ein Auge dafür.','General Voodoo raucht, und aus dem Rauch kommen Soldaten. Ich habe zweimal nachgezählt.','Das ist der letzte Einsatz. Bringt es zu Ende!']},
- siegfilm:{datei:'hq-sieg',titel:'Der Feldzug ist gewonnen',gefangen:'voodoo',funk:['Hier Stab. Das Hauptquartier ist gefallen, General Voodoo ist unser Gefangener.','Seine Zigarre ist ausgegangen. Feuer bekommt er von uns sicher keines.','Der Feldzug ist gewonnen. Danke, euch allen!'],
-  sonst:{datei:'hq-frei',titel:'Der Feldzug ist gewonnen',funk:['Hier Stab. Das Hauptquartier ist gefallen, am Fenster hängt ein weißes Leintuch.','Von General Voodoo haben wir nur noch den Zigarrenrauch gefunden.','Der Feldzug ist gewonnen. Danke, euch allen!']}},
+ siegfilm:{datei:'hq-sieg',titel:'Der Feldzug ist gewonnen',gefangen:'voodoo',funk:['Hier Stab. Das Hauptquartier ist gefallen, General Voodoo ist unser Gefangener.','Seine Zigarre ist ausgegangen. Feuer bekommt er von uns sicher keines.','Der Feldzug ist gewonnen. Danke, euch allen!'],danach:WINTER,
+  sonst:{datei:'hq-frei',titel:'Der Feldzug ist gewonnen',funk:['Hier Stab. Das Hauptquartier ist gefallen, am Fenster hängt ein weißes Leintuch.','Von General Voodoo haben wir nur noch den Zigarrenrauch gefunden.','Der Feldzug ist gewonnen. Danke, euch allen!'],danach:WINTER}},
  orte:[['Marktplatz',0,2],['Kirchviertel',40,-36],['Hauptquartier',78,-1]],
  kreise:{
   krall:{x:41,z:-36,r:16,name:'★ General Krall',k:['infanterie','general','panzerjaeger'],label:[2,-19]},
@@ -192,8 +198,8 @@ function zeichne(E,P,jetzt){let s='';for(let i=1;i<5;i++)s+=`<path class="netz" 
  return`<svg viewBox="-125 -80 250 160" role="img" aria-label="Luftbild des Einsatzgebiets"><image href="bilder/karten/${BILD[E?.karte||'flusstal']}.jpg" x="-125" y="-80" width="250" height="160" preserveAspectRatio="none"/>${s}</svg>`}
 const LEGENDE=(P,jetzt)=>[P&&['l-ring','vermutete Stellung'],P?.konvoi&&['l-route','erwarteter Weg der Kolonne'],P?.linie&&['l-route','Fahnenlinie'],P?.pfeile.some(p=>!p.feind)&&['l-rot','unser Vorschlag'],P?.pfeile.some(p=>p.feind)&&['l-blau','erwarteter Angriff'],P?.front&&['l-front','Hauptkampflinie'],jetzt&&['l-ich','deine Einheiten'],jetzt&&['l-feind','entdeckte Gegner'],jetzt&&['l-frage','zuletzt gesehen']].filter(Boolean).map(([k,t])=>`<span><i class="${k}">${k==='l-frage'?'?':''}</i>${t}</span>`).join('');
 export const filmFuer=st=>hatPlan(st)?PLAENE[st.nr].film||null:null;
-/* Siegesfilm nur, wenn der Anführer aus dem Film in diesem Gefecht wirklich gefangen wurde; sonst: Film ohne ihn, falls es einen gibt */
-export const siegFilm=(st,S)=>{const f=hatPlan(st)&&S.sieg&&!S.zurueck&&PLAENE[st.nr].siegfilm;return!f||S.ziel?.art==='kolonne'&&S.abgefangen<S.ziel.brauchst?null:S.gefangen?.includes(f.gefangen)?f:f.sonst||null};
+/* Siegesfilm nur, wenn der Anführer aus dem Film in diesem Gefecht wirklich gefangen wurde; sonst: Film ohne ihn, falls es einen gibt; ohne gefangen: bei jedem Sieg */
+export const siegFilm=(st,S)=>{const f=hatPlan(st)&&S.sieg&&!S.zurueck&&PLAENE[st.nr].siegfilm;return!f||S.ziel?.art==='kolonne'&&S.abgefangen<S.ziel.brauchst?null:!f.gefangen||S.gefangen?.includes(f.gefangen)?f:f.sonst||null};
 export const hatPlan=st=>!!(st.kampagne&&PLAENE[st.nr]);
 export function neueBesprechung(){const w=document.getElementById('plan'),B={offen:false,auf,zu};let danach=null,nochmal=null;
  /* knoepfe: [[Aufschrift, was danach geschieht, wichtig, gesperrt]]; jetzt: Lage im laufenden Gefecht oder null */

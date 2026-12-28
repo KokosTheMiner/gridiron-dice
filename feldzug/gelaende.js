@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import {JETS} from './jets.js';
 import {zz,leinwand,fleck,netz,M,rohr,verschmelze} from '../hexpanzer/einheiten.js';
 import {stelleHaeuser} from './haeuser.js';
+import {DEKO} from './dorf.js';
 import {HX,HZ,hoehe,wolkig,rausch,hash,imWald,feldBei,FELDER,wegAbst,strasseAbst,seeAbst,flussAbst,HAEUSER,WASSER,FLUSS,BRUECKEN,ORTE,FLUGFELD,HUETTEN,flugAbst,HALLE,TURM,BANK,FELSEN,LAGER,STADT,inStadt} from './karte.js';
 const korn=(grund,toene,n,lang)=>leinwand(1024,(g,w)=>{g.fillStyle=grund;g.fillRect(0,0,w,w);for(let i=0;i<60;i++)fleck(g,w,zz()*w,zz()*w,30+zz()*90,toene[i%toene.length]+'22');for(let i=0;i<n;i++){g.fillStyle=toene[Math.floor(zz()*toene.length)]+'88';g.fillRect(zz()*w,zz()*w,1+zz()*1.6,1+zz()*lang)}});
 const GRAS=korn('#5b6238',['#6f7343','#4a5430','#7d7a4c','#3f4a2a','#686b3c'],60000,7);
@@ -147,7 +148,7 @@ export function baueLandschaft(sz){
  for(let j=0;j<SHP;j++)for(let i=0;i<SW;i++)for(let c=0;c<3;c++){let s=0,n=0;const r=c?2:1;for(let b=-r;b<=r;b++)for(let a=-r;a<=r;a++){const y=j+b,x=i+a;if(x<0||y<0||x>=SW||y>=SHP)continue;s+=roh[(y*SW+x)*3+c];n++}D[(j*SW+i)*4+c]=s/n*255}
  splat.needsUpdate=feldart.needsUpdate=true;
  /* Pflanzen */
- const lager=new Map();const setze=(art,x,z,s,knick=0,hoch=1,farbe=null,dreh=zz()*6.283)=>{if(innen(x,z)&&(seeAbst(x,z)<1.08||flugAbst(x,z)<.6||HUETTEN.some(h=>Math.hypot(x-h[0],z-h[1])<3)||HAEUSER.some(h=>Math.hypot(x-h[0],z-h[1])<3.4)))return;const k=Math.abs(x)<HX+6&&Math.abs(z)<HZ+6?1+Math.min(3,Math.max(0,Math.floor((x/HX+1)*2)))+4*Math.min(2,Math.max(0,Math.floor((z/HZ+1)*1.5))):0;if(!lager.has(art))lager.set(art,Array.from({length:13},()=>[]));lager.get(art)[k].push({x,z,s,hoch,dreh,knick,lage:0,f:farbe||[.82+zz()*.34,.86+zz()*.26,.78+zz()*.3]})};
+ const lager=new Map();const setze=(art,x,z,s,knick=0,hoch=1,farbe=null,dreh=zz()*6.283)=>{if(DEKO.some(d=>Math.hypot(x-d[1],z-d[2])<d[4])||innen(x,z)&&(seeAbst(x,z)<1.08||flugAbst(x,z)<.6||HUETTEN.some(h=>Math.hypot(x-h[0],z-h[1])<3)||HAEUSER.some(h=>Math.hypot(x-h[0],z-h[1])<3.4)))return;const k=Math.abs(x)<HX+6&&Math.abs(z)<HZ+6?1+Math.min(3,Math.max(0,Math.floor((x/HX+1)*2)))+4*Math.min(2,Math.max(0,Math.floor((z/HZ+1)*1.5))):0;if(!lager.has(art))lager.set(art,Array.from({length:13},()=>[]));lager.get(art)[k].push({x,z,s,hoch,dreh,knick,lage:0,f:farbe||[.82+zz()*.34,.86+zz()*.26,.78+zz()*.3]})};
  const laub=()=>ARTEN[Math.floor(zz()*3)],nadel=()=>ARTEN[3+Math.floor(zz()*2)];
  for(let a=-HX-2;a<HX+2;a+=3)for(let b=-HZ-2;b<HZ+2;b+=3){const x=a+(zz()-.5)*2.4,z=b+(zz()-.5)*2.4;if(imWald(x,z)){setze(zz()<(wolkig(x/30+20,z/30)>.5?.75:.12)?nadel():laub(),x,z,1.45+zz()*.75,2);if(!imWald(x+3,z)||!imWald(x-3,z)||!imWald(x,z+3)||!imWald(x,z-3))for(let i=0;i<2;i++)setze(BUSCH,x+(zz()-.5)*3,z+(zz()-.5)*3,1+zz()*1.1)}
   else{const f=feldBei(x,z),w=wegAbst(x,z);if(!f&&w>4&&zz()<.018)setze(laub(),x,z,1.5+zz()*.6,2);if(!f&&w>3&&zz()<.045)setze(BUSCH,x,z,.8+zz()*1.1,1);if(f&&f[1]<1.1&&w>4&&zz()<.35)setze(BUSCH,x,z,.8+zz()*.9,1);if(!f&&zz()<.03)setze(STEINE,x,z,.6+zz()*1.1)}}
