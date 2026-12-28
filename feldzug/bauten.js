@@ -25,7 +25,7 @@ export function bunker(feind){const G=new THREE.Group(),B=BETON[feind?1:0],T=new
  const f=netz(T,kist(.05,1.7,.05),EISEN,-1.1,1.6,.5);f.castShadow=true;netz(T,kist(.8,.42,.03),stoff(feind?'#3b6fc4':'#c23a22'),-1.5,2.2,.5);
  verschmelze(G,[T,R]);R.userData={x:1.4,ende:3.5,hoch:0};G.userData={turm:T,rohre:[R]};return G}
 /* Regenstriche rund um den Blickpunkt */
-export function regen(){const H=44,n=2800,p=new Float32Array(n*12);for(let i=0;i<n;i++){const x=(zz()-.5)*150,z=(zz()-.5)*150,y=zz()*H,l=1+zz()*1.3;for(const k of[0,1])p.set([x,y+k*H,z,x+l*.12,y+k*H+l,z],i*12+k*6)}const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(p,3));const m=new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:'#c3d2dc',transparent:true,opacity:0,depthWrite:false,fog:false}));m.frustumCulled=false;m.visible=false;return{m,bild(k,t,um){m.visible=k>.02;m.material.opacity=.46*k;m.position.set(um.x,-((t*62)%H)-4,um.z)}}}
+export function regen(){const H=44,n=4200,p=new Float32Array(n*12);for(let i=0;i<n;i++){const x=(zz()-.5)*150,z=(zz()-.5)*150,y=zz()*H,l=1+zz()*1.3;for(const k of[0,1])p.set([x,y+k*H,z,x+l*.12,y+k*H+l,z],i*12+k*6)}const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(p,3));const m=new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:'#c3d2dc',transparent:true,opacity:0,depthWrite:false,fog:false}));m.frustumCulled=false;m.visible=false;return{m,bild(k,t,um,stark=0){m.visible=k>.02;g.setDrawRange(0,Math.round(n*(2/3+stark/3))*2);m.material.opacity=.46*k+.4*stark;m.position.set(um.x,-((t*62)%H)-4,um.z)}}}
 
 /* Minenfeld: halb eingegrabene Tellerminen, zwei Warnschilder */
 const SCHILD=stoff('#c9b23a'),MINE=stoff('#3c4236',.6,.4);
