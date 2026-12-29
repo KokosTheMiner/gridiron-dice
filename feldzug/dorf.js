@@ -2,13 +2,13 @@
 import {KARTE} from './ablage.js';
 import {HAEUSER,ORTE,STRASSEN,WEGE,BAUTEN,FLUGFELD,LAGER,TURM,FELDER,wegAbst,flussAbst,platzAbst,inStadt,hash,HX,HZ} from './karte.js';
 /* gr: Maßstab, vorn: Seite der Haustür im Modell (Bogenmaß, 0 = +x) */
-export const ALPEN={alpenhaus_1stoeckig:{gr:.46},alpenhaus_2stoeckig:{gr:.46},alpenhaus_klein_mit_zaun:{gr:.39},kleine_kirche:{gr:.38},gaststube_schenke:{gr:.42,vorn:-Math.PI/2},dorfschule:{gr:.5,vorn:Math.PI},alter_holzstadel:{gr:.46,vorn:Math.PI/2},alter_kornspeicher:{gr:.45},kleine_kapelle:{gr:.62},stockhaus_krueppelwalm:{gr:.74},
- fachwerk_stockhaus:{gr:.72,vorn:Math.PI},stockhaus1:{gr:.72},stockhaus2_balkon:{gr:.72},landhaus_einfach:{gr:.78,vorn:Math.PI/2},reihenhaus_3x:{gr:.46},
+export const ALPEN={alpenhaus_1stoeckig:{gr:.46},alpenhaus_2stoeckig:{gr:.46},alpenhaus_klein_mit_zaun:{gr:.39},kleine_kirche:{gr:.36},gaststube_schenke:{gr:.42},dorfschule:{gr:.5},alter_holzstadel:{gr:.46},alter_kornspeicher:{gr:.45},kleine_kapelle:{gr:.62},stockhaus_krueppelwalm:{gr:.74},
+ fachwerk_stockhaus:{gr:.72},stockhaus1:{gr:.72},stockhaus2_balkon:{gr:.72},landhaus_einfach:{gr:.78},reihenhaus_3x:{gr:.46},
  stadthaus_2stoeckig_schmal:{gr:.54},stadthaus_3stoeckig:{gr:.45},stadthaus_4stoeckig:{gr:.47},stadthaus_4stoeckig_breite1:{gr:.47},stadthaus_4stoeckig_breite2:{gr:.47},stadthaus_4stoeckig_stuck:{gr:.47},
  palais:{gr:1},friedhof:{gr:1},jugendstilvilla:{gr:1},jagdschloss:{gr:1},kleine_burgruine:{gr:1},kleiner_aussichtsturm:{gr:1},holzkohlemeiler:{gr:1},torfgraeben:{gr:1},bauerngehoeft:{gr:1},
  stadttor:{gr:.5},stadtmauer_zwischenturm:{gr:1},flugfeldtower:{gr:.7,vorn:Math.PI},flutlichtmast:{gr:.5},lagerbaracke1:{gr:.62,datei:'gefangenenlager_baracken'},lagerbaracke2:{gr:.62,datei:'gefangenenlager_baracken'},lagerwachturm:{gr:.62},
  jagdhochsitz:{gr:.62},verfallene_steinmauer:{gr:.35},holzstoss_lang:{gr:.62},grabhuegel:{gr:.45},kukuruzraeusche:{gr:.6},strohballenhaufen:{gr:.62},
- dorfbrunnen:{gr:.6},bildstock:{gr:.62,vorn:-Math.PI/2},holzstoss_kurz:{gr:.62},strohschober:{gr:.55},handwagen:{gr:.62},taubenschlag:{gr:.55},wassermuehle:{gr:.52}};
+ dorfbrunnen:{gr:.6},bildstock:{gr:.62},holzstoss_kurz:{gr:.62},strohschober:{gr:.55},handwagen:{gr:.62},taubenschlag:{gr:.55},wassermuehle:{gr:.52}};
 const[E,Z,G,K,W,S,H,O,P,M,F,A,B,L,R]=Object.keys(ALPEN);
 /* Westdorf gerade, Ostdorf ungerade Nummern bis 13, ab 14 Brückstadt. Kirche, Wirtshaus, Schule und Kapelle gibt es nur einmal. */
 const FLUSS=KARTE==='flusstal',FF=KARTE.startsWith('flugfeld'),WALD=KARTE.startsWith('waldgebirge'),STADT=KARTE.startsWith('stadt');
@@ -20,7 +20,9 @@ export const HAUSART=FLUSS?[H,G, K,P, Z,M, O,Z, G,H, E,E, Z,Z, W,S, H,O, E,Z, M,
 /* Kleine Sachen am Rand: [Modell, x, z, Drehung, freier Umkreis]. Sie sind nur Schmuck und sperren nichts. */
 export const DEKO=[],LATERNEN=[];
 /* Wandlaternen neben der Haustür: [x, y, z, Blickrichtung] im Modell */
-export const WAND={gaststube_schenke:[[1.36,2.2,4.97,-Math.PI/2],[-1.36,2.2,4.97,-Math.PI/2]],dorfschule:[[-4.5,2.3,1.3,Math.PI],[-4.5,2.3,-1.3,Math.PI]],alpenhaus_2stoeckig:[[4.32,1.95,1.36,0]],stockhaus_krueppelwalm:[[2.91,1.9,-.05,0]]};
+export const WAND={alpenhaus_2stoeckig:[[4.32,1.95,1.36,0]],stockhaus_krueppelwalm:[[2.66,1.9,.2,0]]};
+/* Laternen, die schon am Modell hängen: Mitte des Glases */
+export const LAMPE={gaststube_schenke:[[5,2.62,1.58],[5,2.62,-1.25],[-5,2.48,-1.6],[-5,2.48,1.25]],dorfschule:[[5.02,3.23,.07]],jugendstilvilla:[[1.93,2.98,-7.61]]};
 /* große Bauwerke aus karte.js */
 for(const[art,x,z,w,k,a,b]of BAUTEN)DEKO.push([art,x,z,w,Math.max(a,b)+.8,k/ALPEN[art].gr]);
 const frei=(x,z,weg,r)=>platzAbst(x,z)>r+1&&wegAbst(x,z)>weg&&flussAbst(x,z)>10&&!HAEUSER.some(h=>Math.hypot(h[0]-x,h[1]-z)<3.7+r)&&!DEKO.some(d=>Math.hypot(d[1]-x,d[2]-z)<d[4]+2.2);

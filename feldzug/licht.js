@@ -43,9 +43,10 @@ function maske(art){const d=new Uint8Array(N*N);FENSTER[art].forEach(([a,b,c,e],
 function scheiben(g){if(g.attributes.fen)return;const p=g.attributes.position,ix=g.index,n=ix?ix.count:p.count,f=new Float32Array(p.count),mitten=[],k=i=>ix?ix.getX(i):i;
  for(let i=0;i<n;i+=3){const e=[k(i),k(i+1),k(i+2)],m=[0,1,2].map(a=>e.reduce((s,q)=>s+p.getComponent(q,a),0)/3);let c=mitten.findIndex(o=>Math.hypot(o[0]-m[0],o[1]-m[1],o[2]-m[2])<1.05);if(c<0)c=mitten.push(m)-1;for(const q of e)f[q]=(c*.618%1)*.9+.08}
  g.setAttribute('fen',new THREE.BufferAttribute(f,1))}
+/* tafel: die Scheibe ist ein Foto mit Sprossen, nur die dunklen Stellen leuchten */
 /* Haus leuchtet: anteil = wie viele Fenster hell sind. m kommt aus mitDecke. */
 const ANTEIL={kleine_kirche:.95,kleine_kapelle:.95,gaststube_schenke:.8,dorfschule:.35,wassermuehle:.6,palais:.75,flugfeldtower:1,flugfeld_hangar:.8,flugfeld_grosser_hangar:.8};
-export function fenster(m,art,glas,geo){if(!glas&&!FENSTER[art])return m;if(glas)scheiben(geo);const vor=m.onBeforeCompile,bild=glas?leer:maske(art);
+export function fenster(m,art,glas,geo,tafel){if(!glas&&!FENSTER[art])return m;if(glas)scheiben(geo);const vor=m.onBeforeCompile,bild=glas?leer:maske(art);
  m.onBeforeCompile=s=>{vor(s);s.uniforms.uFen={value:bild};s.uniforms.uAnteil={value:ANTEIL[art]??.55};
   s.vertexShader=s.vertexShader.replace('#include <common>',`#include <common>\n${glas?'attribute float fen;':''}varying vec2 vF;varying float vH;`).replace('#include <begin_vertex>',`#include <begin_vertex>
  vF=${glas?'vec2(fen)':'uv'};vH=${glas?'0.':'step(0.,position.x)*.37+step(0.,position.z)*.21'};
@@ -54,9 +55,9 @@ export function fenster(m,art,glas,geo){if(!glas&&!FENSTER[art])return m;if(glas
  #endif`);
   s.fragmentShader=s.fragmentShader.replace('#include <common>','#include <common>\nvarying vec2 vF;varying float vH;uniform sampler2D uFen;uniform float uAnteil;').replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
  if(uLicht>.004){float nr=${glas?'vF.x':'texture2D(uFen,vF).r'};if(nr>.03){float an=step(fract(nr*17.31+vH*5.7),uAnteil);
-  ${glas?'float hell=.9;':'/* Holzrahmen sind braun und heller als die Scheibe */float hm=dot(diffuseColor.rgb,vec3(.33));float hell=1.-smoothstep(.03,.15,hm);'}
+  ${glas&&!tafel?'float hell=.9;':'/* Holzrahmen sind braun und heller als die Scheibe */float hm=dot(diffuseColor.rgb,vec3(.33));float hell=1.-smoothstep(.03,.15,hm);'}
   totalEmissiveRadiance+=vec3(1.,.47,.13)*an*(.1+.9*hell)*(.2+1.7*uLicht)*min(1.,uLicht*12.);}}`)};
- m.customProgramCacheKey=()=>'fenster'+(glas?1:0);return m}
+ m.customProgramCacheKey=()=>'fenster'+(glas?tafel?2:1:0);return m}
 
 /* ---- Scheinwerfer ---- */
 const STRAHL=new THREE.ShaderMaterial({uniforms:{uLicht:LICHT.uLicht,uDunst:{value:0}},transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,
