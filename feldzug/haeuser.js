@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import {hole} from './auspacken.js';
 import {hoehe,hash,wegAbst,BRUECKEN} from './karte.js';
 import {fenster,festesLicht,laternenGlas,leuchtPunkte} from './licht.js';
+import {brunnenDatei,stelleBrunnen} from './brunnen.js';
 import {AN,ALPEN,HAUSART,DEKO,LATERNEN,WAND} from './dorf.js';
 /* gr: Maßstab, passend zur Sperrfläche von 2,4 um die Mitte; m: Mitte des Grundrisses in der Datei */
 const ARTEN=[{name:'Stockhaus',gr:.74,m:0},{name:'Stockhaus_Balkon',gr:.74,m:0},{name:'Toskana_Stockhaus',gr:.72,m:0},{name:'Toskana_L_Haus',gr:.6,m:-.8}];
@@ -30,8 +31,9 @@ export async function stelleHaeuser(sz,plaetze,stoff,nass){if(AN)return stelleAl
    I.castShadow=I.receiveShadow=true;I.computeBoundingSphere();G.add(I)})});
  sz.add(G);return G}
 /* Alpendorf: je Gebäudeart ein Aufruf, egal wie oft sie vorkommt */
-async function stelleAlpen(sz,plaetze,stoff,nass){const glb=await datei,je=new Map(),G=new THREE.Group();G.name='haeuser';const dazu=(art,x,z,w,k)=>{if(!je.has(art))je.set(art,[]);je.get(art).push([x,z,w-(ALPEN[art].vorn||0),ALPEN[art].gr*k])};
- plaetze.forEach(([x,z,dreh],i)=>dazu(HAUSART[i],x,z,richtung(x,z,dreh),.97+hash(i,32)*.06));for(const[art,x,z,w]of DEKO)dazu(art,x,z,w,1);
+async function stelleAlpen(sz,plaetze,stoff,nass){const glb=await datei,brunnen=await brunnenDatei?.catch(f=>{console.warn('Brunnen',f);return null}),je=new Map(),G=new THREE.Group();G.name='haeuser';const dazu=(art,x,z,w,k)=>{if(!je.has(art))je.set(art,[]);je.get(art).push([x,z,w-(ALPEN[art].vorn||0),ALPEN[art].gr*k])};
+ plaetze.forEach(([x,z,dreh],i)=>dazu(HAUSART[i],x,z,richtung(x,z,dreh),.97+hash(i,32)*.06));/* fehlt die neue Brunnendatei, steht der alte Brunnen da */for(const[art,x,z,w]of DEKO)if(!brunnen||art!=='dorfbrunnen')dazu(art,x,z,w,1);
+ if(brunnen)stelleBrunnen(G,brunnen,DEKO.filter(d=>d[0]==='dorfbrunnen').map(([art,x,z,w])=>[x,z,w,ALPEN[art].gr]),stoff);
  const M=new THREE.Matrix4(),Q=new THREE.Quaternion(),O=new THREE.Vector3(),S=new THREE.Vector3(),Y=new THREE.Vector3(0,1,0);
  for(const[art,l]of je){const o=glb.scene.children.find(c=>c.name===art);if(!o)throw new Error('Haus fehlt: '+art);const r=new THREE.Box3().setFromObject(o).getSize(S.clone()).x*.4*ALPEN[art].gr;
   o.traverse(m=>{if(!m.isMesh)return;const s=m.material.name,glas=s.endsWith('Fensterglas'),n=stoff(new THREE.MeshStandardMaterial({map:m.material.map,color:m.material.color,roughness:glas?.35:.92,side:m.material.side,transparent:m.material.transparent,opacity:m.material.opacity}));if(n.map)n.map.anisotropy=16;fenster(n,art,glas,m.geometry);

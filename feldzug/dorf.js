@@ -20,8 +20,8 @@ if(AN){const frei=(x,z,weg,r)=>wegAbst(x,z)>weg&&flussAbst(x,z)>10&&!HAEUSER.som
  for(const[x,z]of[[-72,-5],[72,5],[-68,0],[-104,52]])setz('strohschober',x,z,4,1.8);
  /* Mühle am Ufer südlich von Westdorf, knapp außerhalb des Spielfelds: das Rad schaut zum Fluss */
  DEKO.push(['wassermuehle',-26.6,86.5,-Math.PI/2-.2,6])
- /* Straßenlaternen: dreifache an Brunnen, Kirche, Wirtshaus und Schule, einfache in den Orten abwechselnd links und rechts am Randstein */
- const weitWeg=(x,z,r)=>!LATERNEN.some(l=>Math.hypot(l[1]-x,l[2]-z)<r)&&flussAbst(x,z)>11.5&&!HAEUSER.some(h=>Math.hypot(h[0]-x,h[1]-z)<3.5)&&!DEKO.some(d=>Math.hypot(d[1]-x,d[2]-z)<d[4]+.7),
+ /* Straßenlaternen: dreifache an Kirche, Wirtshaus und Schule (der Brunnen leuchtet selbst), einfache in den Orten abwechselnd links und rechts am Randstein */
+ const weitWeg=(x,z,r)=>!LATERNEN.some(l=>Math.hypot(l[1]-x,l[2]-z)<r)&&flussAbst(x,z)>11.5&&!HAEUSER.some(h=>Math.hypot(h[0]-x,h[1]-z)<3.5)&&!DEKO.some(d=>Math.hypot(d[1]-x,d[2]-z)<(d[0]==='dorfbrunnen'?6:d[4]+.7)),
   dreifach=(x,z)=>{for(let q=2.4;q<9;q+=.5)for(let i=0;i<16;i++){const a=i/16*6.283+q,X=x+Math.cos(a)*q,Y=z+Math.sin(a)*q,b=wegAbst(X,Y);if(b>2.95&&b<5.5&&weitWeg(X,Y,7)){LATERNEN.push(['laterne3',X,Y,a]);return}}};
- for(const d of DEKO)if(d[0]==='dorfbrunnen')dreifach(d[1],d[2]);for(const n of[2,14,15])dreifach(HAEUSER[n][0],HAEUSER[n][1]);
+ for(const n of[2,14,15])dreifach(HAEUSER[n][0],HAEUSER[n][1]);
  let seite=1;for(const l of STRASSEN){let weg=3;for(let i=1;i<l.length;i++){const[a,b]=l[i-1],[c,d]=l[i],L=Math.hypot(c-a,d-b)||1;for(;weg<L;weg+=1){const t=weg/L,x=a+(c-a)*t,z=b+(d-b)*t;if(!ORTE.some(o=>Math.hypot(o.x-x,o.z-z)<19))continue;for(const q of[seite,-seite]){const X=x-(d-b)/L*q*3,Z=z+(c-a)/L*q*3;if(wegAbst(X,Z)>2.85&&weitWeg(X,Z,8.5)){LATERNEN.push(['laterne1',X,Z,Math.atan2(-(d-b),c-a)]);seite=-q;break}}}weg-=L}}}

@@ -5,6 +5,7 @@ import {zz,leinwand,fleck,netz,M,rohr,verschmelze} from '../hexpanzer/einheiten.
 import {LICHT,LICHT_KOPF,LICHT_TEIL} from './licht.js';
 import {stelleHaeuser,stelleBruecken} from './haeuser.js';
 import {DEKO} from './dorf.js';
+import {brunnenUhr} from './brunnen.js';
 import {HX,HZ,hoehe,wolkig,rausch,hash,imWald,feldBei,FELDER,wegAbst,strasseAbst,seeAbst,flussAbst,HAEUSER,WASSER,FLUSS,BRUECKEN,STRASSEN,WEGE,aufBruecke,ORTE,FLUGFELD,HUETTEN,flugAbst,HALLE,TURM,BANK,FELSEN,LAGER,STADT,inStadt} from './karte.js';
 const korn=(grund,toene,n,lang)=>leinwand(1024,(g,w)=>{g.fillStyle=grund;g.fillRect(0,0,w,w);for(let i=0;i<60;i++)fleck(g,w,zz()*w,zz()*w,30+zz()*90,toene[i%toene.length]+'22');for(let i=0;i<n;i++){g.fillStyle=toene[Math.floor(zz()*toene.length)]+'88';g.fillRect(zz()*w,zz()*w,1+zz()*1.6,1+zz()*lang)}});
 const GRAS=korn('#5b6238',['#6f7343','#4a5430','#7d7a4c','#3f4a2a','#686b3c'],60000,7);
@@ -200,7 +201,7 @@ export function baueLandschaft(sz){
  {const feste=[...BRUECKEN];if(feste.length)stelleBruecken(sz,feste,mitDecke).catch(f=>{console.warn('Brücken',f);const alt=new THREE.Group();for(const b of feste)bruecke(alt,...b);sz.add(verschmelze(alt))})}
  /* eigene Häuser; fehlt die Datei, stehen die einfachen da */
  let muehlrad=null;stelleHaeuser(sz,HAEUSER,mitDecke,NASS).then(G=>{muehlrad=G.userData.rad||null}).catch(f=>{console.warn('Häuser',f);const alt=new THREE.Group();for(const h of HAEUSER)haus(alt,...h);sz.add(verschmelze(alt))});
- return{uhr(t){zeit.value=t;if(muehlrad)muehlrad.rotation.z=-(t*.75%6.2832)},
+ return{uhr(t){zeit.value=brunnenUhr.value=t;if(muehlrad)muehlrad.rotation.z=-(t*.75%6.2832)},
   /* Neue Schlacht: alles steht wieder */
   frisch(){kacheln.clear();for(const lad of laeden)lad.l.forEach((p,j)=>{if(p.weg||p.lage){p.weg=false;p.lage=0;stelle(lad,j)}merke(lad,j)})},
   /* Baugrund freimachen */
