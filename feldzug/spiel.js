@@ -1,7 +1,7 @@
 /* Bild, Kamera, Bedienung und Ablauf der Züge. Die Regeln stehen in regeln.js, die Karte in karte.js. */
 import * as THREE from 'three';
 import {iskander,fahrzeugeDa} from './eigene.js';
-import {soldatenDa} from './soldaten.js';
+import {soldatenDa,ladeGrosse} from './soldaten.js';
 import {losladen,anteil,aufraeumen,filmAufheben,pause} from './laden.js';
 import {MapControls} from 'three/addons/controls/MapControls.js';
 import {HX,HZ,hoehe,stand,ORTE,ORT_R,aufBruecke,WASSER,feldAbst,FLUGFELD,parkplatz,HALLE,hallenAbst} from './karte.js';
@@ -16,7 +16,7 @@ import {neueMusik} from './musik.js';
 import {baue,vorlage,rohrspitze} from './modelle.js';
 import {fallbombe,lenkwaffe,hubschrauber} from './jets.js';
 import {fahnen,minenfeld,schanze,ponton,regen} from './bauten.js';
-import {neuesDepot} from './depot.js';
+import {neuesDepot,depotFotos} from './depot.js';
 import {portraet,istFrau,feindVon,FEINDE} from './generaele.js';
 import {merkeAnkunft,kampagneAb,bueroHat,gegnerFrei,geschafft,wetterFuer,einsatzLinie,einsatz,einsatzGegner,bonusFuer,zielText,kampagneStand,gross as grossNr,linienListe,schlachtStand,neuerStand,pruefeStand,imEinsatz,gegnerListe,nachGefecht,einkauf,bonusText,LOHNTEXT,generalVon,LOHN,EHRE,WACHSTUM,SCHWER,stufeVon,setzeStufe} from './stand.js';
 import {EINSAETZE} from './einsaetze.js';
@@ -382,7 +382,7 @@ $('dlgMenue').addEventListener('close',()=>{if(!$('dlgMenue').open)parade.zu()})
  for(const id of['voll','mVoll']){$(id).hidden=!document.fullscreenEnabled;$(id).onclick=()=>{$(id).blur();schalte()}}
  document.addEventListener('fullscreenchange',()=>{if(!geht)merkeVoll(an());for(const id of['voll','mVoll'])$(id).textContent=an()?'Vollbild aus':'Vollbild'});
  let soll=null;try{soll=sessionStorage.getItem(K)}catch{}if(soll)addEventListener('click',e=>{if(!an()&&!e.target.closest?.('#voll,#mVoll'))hinein()},{once:true,capture:true})}
-$('mTon').onclick=()=>{$('ton').click();knopfText()};$('mMusik').onclick=()=>{$('musik').click();knopfText()};$('mHilfe').onclick=()=>hilfeAuf();
+$('mTon').onclick=()=>{$('ton').click();knopfText()};$('mMusik').onclick=()=>{$('musik').click();knopfText()};$('mHilfe').onclick=()=>hilfeAuf();$('mGrafik').hidden=!!window.istApp;$('mGrafik').onclick=()=>window.grafikFrage(true);
 function hauptmenue(){plan.zu();if(depot.offen)depot.zu();lage.zu();waehle(null);const k=roh('kampagne'),f=roh('frei'),mitten=(m,s)=>{const g=s?.phase==='gefecht'?gefechtRoh(m):null;return g&&g.nr===s.nr?(m==='kampagne'?'Weiter in Einsatz ':'Weiter in Gefecht ')+g.nr+(g.dran==='aufstellung'?', Aufstellung':', Runde '+g.S.runde):''};$('mKampagne').lastElementChild.textContent=mitten('kampagne',k)?mitten('kampagne',k):k?.nr?(k.nr>8?'Gewonnen, alle 8 Einsätze geschafft':k.nr>1?geschafft(k)+' von 8 Einsätzen geschafft'+(stufeVon(k)===2?'':', '+SCHWER[stufeVon(k)][0].toLowerCase()):'Einsatz 1 steht bereit'):'8 Einsätze mit Zielen und Belohnungen';$('mFrei').lastElementChild.textContent=mitten('frei',f)?mitten('frei',f):f?.nr?'Weiter mit Gefecht '+f.nr:'Ein Gefecht nach dem anderen, ab dem 4. große Schlachten';$('neuKampagne').hidden=!k?.nr;$('neuStufe').innerHTML=SCHWER.map((s,i)=>`<option value="${i}">${s[0]}</option>`).join('');$('neuStufe').value=k?.nr?stufeVon(k):2;for(const d of $('dlgMenue').querySelectorAll('details'))d.open=false;$('neuGefecht').hidden=!laeuft();$('neuGefecht').textContent=(LG.kampagne?'Einsatz ':'Gefecht ')+LG.nr+' neu beginnen';{/* bis zum Konvoi steht jeder Einsatz offen, danach jeder erreichte */const n=Math.min(EINSAETZE.length,k?.nr||1);$('abNr').innerHTML=EINSAETZE.slice(1,Math.max(5,n)).map((e,i)=>`<option value="${i+2}">Einsatz ${i+2}: ${e.name}</option>`).join('');$('abNr').value=n>1?n:5}$('standInfo').textContent='Als Datei sichern, zum Beispiel für ein anderes Gerät.';$('mKampagne').firstElementChild.textContent=k?.nr?'Weiterspielen':'Kampagne starten';knopfText();if(!$('dlgMenue').open){parade.auf();$('dlgMenue').showModal()}}
 function spiele(m){$('dlgMenue').close();modus=m;merke('feldzugModus',m);LG=laden(m);if(!LG){LG=anfang(m);gefechtWeg()}sichern(LG);if(!wechselNoetig()){weiter();ersteHilfe()}}
 const wechselNoetig=()=>{if(karteFuer(modus,LG.nr)===KARTE)return false;$('ladetext').textContent='Neue Karte …';$('laedt').hidden=false;kartenwechsel();return true};
@@ -432,16 +432,18 @@ function waermen(){if(!warm.length)return;const ende=performance.now()+(wartet?6
 const gewaermt=l=>new Promise(f=>{warm.push(...l,f)});
 let truppebereit=false,kartenbereit=false,wartet=false;
 const truppeDa=Promise.all([soldatenDa,fahrzeugeDa]).then(()=>{truppebereit=true;lage.modelleDa()});
+/* installierte Fassung: das ganze Spiel auf den PC holen, während man schon spielt */
+async function appLaden(){if(!window.istApp)return;const e=$('mApp');try{const r=await(await import('./app.js?v=1')).allesHolen((p,ganz)=>{e.hidden=p>=1;e.firstElementChild.textContent='Wird auf den PC geholt … '+Math.floor(p*100)+' % von '+Math.round(ganz/1e6)+' MB';e.lastElementChild.style.transform=`scaleX(${p})`});if(r?.fehlt){e.hidden=false;e.firstElementChild.textContent='Ein Teil fehlt noch, der kommt beim nächsten Start.'}}catch(f){e.hidden=true;console.warn('Speichern',f)}}
 const karteDa=(async()=>{await truppeDa;const L=await baueLandschaft(sz,f=>landTeil=f);
  /* die Einheiten dieses Gefechts vorab bauen */const muster=new THREE.Group(),schon=new Set();for(const[l,f]of[[LG.trupp||[],false],[LG.kampagne?[...einsatzGegner(LG)]:gegnerFrei(LG),true],[LG.kampagne?einsatzLinie(LG):[],false]])for(const u of l){await pause();try{const v=vorlage(u,f);if(!schon.has(v)){schon.add(v);muster.add(baue(u,f).g)}}catch(e){console.warn('Vorlage',u.art,e)}}
  muster.position.y=-60;sz.add(muster);const teile=[],bilderAlle=new Set();sz.traverse(o=>{if(!o.isMesh||!o.visible)return;teile.push(o);for(const m of[].concat(o.material))for(const k in m)if(m[k]?.isTexture&&m[k].image)bilderAlle.add(m[k])});
- land=L;warmGanz=teile.length+bilderAlle.size;{const da=new Set();for(const o of teile)if([].concat(o.material).some(m=>!da.has(m)&&da.add(m))){await pause();ren.compile(o,cam,sz)}}await gewaermt([...bilderAlle]);await gewaermt(teile);warmTeil=1;sz.remove(muster);kartenbereit=true;aufraeumen().catch(()=>{});filmAufheben().catch(()=>{});
+ land=L;warmGanz=teile.length+bilderAlle.size;{const da=new Set();for(const o of teile)if([].concat(o.material).some(m=>!da.has(m)&&da.add(m))){await pause();ren.compile(o,cam,sz)}}await gewaermt([...bilderAlle]);await gewaermt(teile);warmTeil=1;sz.remove(muster);kartenbereit=true;aufraeumen().catch(()=>{});ladeGrosse().then(filmAufheben).catch(()=>{}).then(appLaden);
  setTimeout(()=>{if(!S.einheiten.length)return;const w=wuerfelStand();ortPlan('ich');wuerfelStand(w)},1500)})();karteDa.catch(e=>{console.error(e);$('ladetext').textContent='Beim Aufbau der Karte ist etwas schiefgegangen. Bitte lade die Seite neu.'});
 const ladeStand=()=>kartenbereit?1:.5*anteil(2)+.3*landTeil+.2*warmTeil;let hoch=0;
 const ladeUhr=setInterval(()=>{const p=hoch=Math.max(hoch,ladeStand()),n=Math.floor(p*100);$('mLade').hidden=p>=1;$('mLade').firstElementChild.textContent=(truppebereit?'Die Karte wird vorbereitet … ':'Die Truppe rückt an … ')+n+' %';$('mLade').lastElementChild.style.transform=`scaleX(${p})`;
  if(wartet){const q=nurTruppe?Math.min(1,anteil(1)):p,m=Math.floor(q*100);$('ladebalken').firstChild.style.transform=`scaleX(${q})`;$('ladebalken').setAttribute('aria-valuenow',m);$('ladezahl').textContent=m+' %'}if(p>=1)clearInterval(ladeUhr)},120);
 let nurTruppe=false;function warteAuf(p,danach){if(wartet)return;nurTruppe=p===truppeDa;wartet=true;$('ladetext').textContent=nurTruppe?'Die Truppe rückt an …':'Die Karte wird aufgebaut …';$('laedt').hidden=false;/* hinter dem Ladebalken so schnell wie möglich */const eile=setInterval(waermen,4);p.then(()=>{clearInterval(eile);wartet=false;$('laedt').hidden=true;danach()})}
-masse();kameraStart();$('laedt').hidden=true;$('laedt').className='';if(TESTLAUF||PROBE||EINSATZ||GLEICH){weiter();ersteHilfe()}else hauptmenue();losladen();
+masse();kameraStart();$('laedt').hidden=true;$('laedt').className='';if(TESTLAUF||PROBE||EINSATZ||GLEICH){weiter();ersteHilfe()}else{await window.grafikWahl;hauptmenue()}depotFotos();losladen();
 /* Einheiten schon vorab bauen, damit das erste Aufsteigen nicht ruckelt */
 let zaehl=0,summe=0;
 function schaerfe(ms){if(feinStufe>1||document.hidden||ms>250||!S.einheiten.length||film.offen||depot.offen||lage.offen||parade.offen){zaehl=summe=0;return}summe+=ms;if(++zaehl<150)return;const m=summe/zaehl;zaehl=summe=0;if(m>25){feinStufe++;ren.setPixelRatio(FEIN[feinStufe]);masse()}}

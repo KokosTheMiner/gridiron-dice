@@ -5,7 +5,8 @@ import {abbildung} from './buero.js';
 import {portraet,treue,istFrau,FEINDE,BUERO} from './generaele.js';
 import {ART,VORTEIL,trifft,tankMax,luft,AUSBAU,WETTER,wetterBei,KOENNEN,KLASSEN,klassig,nenne,wert,wegLaenge,groesse,gespann,FAHRNAME,fahrart} from './regeln.js';
 import {baue,schluessel,bauart} from './modelle.js';
-import {trupp,mannschaft,kommandantFein,altbesetzt,ladeGrosse,grosseDa} from './soldaten.js';
+import {trupp,mannschaft,kommandantFein,altbesetzt,grosseJetzt,grosseDa} from './soldaten.js';
+import {datei,ausgepackt} from './laden.js';
 import {geaendert,imBuero,bueroHat,klassePreis,generalAb,BUERO_MAX,BUERO_PREIS,angebot,soeldner,soldSumme,SOELDNER_PREIS,SOELDNER_MAX,UEBERLAUF,TAUSCH,wetterFuer,gross,linienZahl,flugPlaetze,PREIS,TEIL_KAUF,TEIL_VERKAUF,TEILE,RAENGE,PUNKTE_NOETIG,GRENZE,MEHRZAHL,plaetze,summe,befKosten,imEinsatz,hindernis,erloes,TAT,gegnerText,generalVon,bonusFuer,einsatz,zielText,bonusText,LOHNTEXT} from './stand.js';
 
 /* ================= Drei Orte =================
@@ -25,9 +26,11 @@ void main(){vec2 p=rand.xy+vec2(v.x,1.-v.y)*rand.zw,g=vec2(${BB}.,${BH}.);vec3 c
  if(ab>0.&&p.y>ab)c=mix(c,d,smoothstep(.988,.975,r));vec2 f=(p-funke)/vec2(330.,230.);c+=blitz*vec3(.34,.42,.55)*exp(-dot(f,f)*2.2)*(c+.12);gl_FragColor=vec4(c,1.);}`;
 function schein(farbe,gr,a){const s=new THREE.Sprite(new THREE.SpriteMaterial({map:tupfen(),color:farbe,opacity:a,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,fog:false}));s.scale.setScalar(gr);return s}
 function tupfen(){const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d'),v=g.createRadialGradient(32,32,0,32,32,32);v.addColorStop(0,'#fff');v.addColorStop(.35,'rgba(255,255,255,.6)');v.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=v;g.fillRect(0,0,64,64);return new THREE.CanvasTexture(c)}
-function halle(env,ren){const s=new THREE.Scene(),K=new THREE.Group();s.environment=env;s.add(K);
+/* Fotos der drei Orte: kommen schon im Menü und bleiben auf dem PC (laden.js) */
+const FOTOS={};export function depotFotos(){for(const o of Object.values(ORTE))FOTOS[o.bild]??=(async()=>{const n='../bilder/'+o.bild,b=new Image();try{b.src=URL.createObjectURL(new Blob([await datei(n,o===ORTE.halle?.5:1.2)],{type:'image/jpeg'}));await b.decode();return b}finally{ausgepackt(n)}})();for(const p of Object.values(FOTOS))p.catch(()=>{})}
+function halle(env,ren){depotFotos();const s=new THREE.Scene(),K=new THREE.Group();s.environment=env;s.add(K);
  const cam=new THREE.PerspectiveCamera(40,BB/BH,.5,160),bilder={},vier=[[-1,-1],[1,-1],[1,1],[-1,1]];
- for(const[n,o]of Object.entries(ORTE)){const t=bilder[n]=new THREE.TextureLoader().load(new URL('./bilder/'+o.bild,import.meta.url).href,()=>t.userData.da=true,undefined,()=>t.userData.fehlt=true);t.flipY=false;t.colorSpace=THREE.NoColorSpace;t.anisotropy=ren.capabilities.getMaxAnisotropy()}
+ for(const[n,o]of Object.entries(ORTE)){const t=bilder[n]=new THREE.Texture();FOTOS[o.bild].then(b=>{t.image=b;t.needsUpdate=true;t.userData.da=true},()=>t.userData.fehlt=true);t.flipY=false;t.colorSpace=THREE.NoColorSpace;t.anisotropy=ren.capabilities.getMaxAnisotropy()}
  const E=()=>new THREE.Matrix3(),u={rand:{value:new THREE.Vector4(0,0,BB,BH)},raum:{value:bilder.halle},hin:{value:E()},her:{value:E()},dreh:{value:0},ab:{value:0},blitz:{value:0},funke:{value:new THREE.Vector2(880,690)}};
  const stelleKamera=o=>{const[W,H]=o.ganz;cam.fov=2*Math.atan(H/2/o.linse)*180/Math.PI;cam.aspect=W/H;cam.position.set(o.x,o.auge[0],o.auge[1]);cam.rotation.x=-o.auge[2];cam.clearViewOffset();cam.updateProjectionMatrix();cam.updateMatrixWorld()};
  stelleKamera(ORTE.halle);
@@ -75,7 +78,7 @@ export function neuesDepot(ren,env,{sichern,klang}){
  schau.addEventListener('pointermove',e=>{const a=finger.get(e.pointerId);if(!a)return;const b=[e.clientX,e.clientY];if(finger.size===1){const d=(b[0]-a[0])/rx;winkel+=d;schwung=schwung*.5+d*30}else{const o=[...finger].find(([i])=>i!==e.pointerId)[1];naeher(Math.hypot(b[0]-o[0],b[1]-o[1])/Math.max(20,Math.hypot(a[0]-o[0],a[1]-o[1])))}finger.set(e.pointerId,b)});
  schau.addEventListener('wheel',e=>{e.preventDefault();naeher(Math.exp(-e.deltaY*.0014))},{passive:false});
  const D={offen:false,auf,zu,bild,tat:mach,get wahl(){return wahl},get szene(){return sz},get ort(){return ort},dreh(a){winkel=a;selbst=false;schwung=0}};
- function auf(stand,weiter){ort='';wechsel=false;dunkel=1;geladen??=ladeGrosse().then(()=>{if(D.offen&&wahl&&(wahl.art==='infanterie'||MIT.includes(wahl.art)||klassig(wahl)))neu()});if(!sz){sz=halle(env,ren);cam=sz.userData.cam}winkel=schwung=0;selbst=!ruhig;zoom=nah=schmal.matches?1.35:1;
+ function auf(stand,weiter){ort='';wechsel=false;dunkel=1;geladen??=grosseJetzt().then(()=>{if(D.offen&&wahl&&(wahl.art==='infanterie'||MIT.includes(wahl.art)||klassig(wahl)))neu()});if(!sz){sz=halle(env,ren);cam=sz.userData.cam}winkel=schwung=0;selbst=!ruhig;zoom=nah=schmal.matches?1.35:1;
   st=stand;fertig=weiter;kaufen=false;frage=0;wahl=st.trupp.find(t=>t.bef)||st.trupp[0];D.offen=true;masse='';wurzel.hidden=false;wurzel.scrollTop=0;document.body.classList.add('imdepot');zeige(true)}
  function zu(){D.offen=false;wurzel.hidden=true;document.body.classList.remove('imdepot');ren.setScissorTest(false);const w=ren.domElement.clientWidth,h=ren.domElement.clientHeight;ren.setViewport(0,0,w,h);if(modell){modell.removeFromParent();modell=null}schlange.length=0}
  /* steht die Einheit an einem anderen Ort, wird erst abgeblendet */

@@ -1,0 +1,39 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Leichte Modelle</title><pre id="log">bereit</pre>
+<script type="module">
+/* Erzeugt modelle/leicht/: dieselben Modelle mit weniger Dreiecken und kleineren Bildern, für „Sofort spielen“.
+   Start: werkzeug/leicht.ps1 ausführen, dann http://localhost:8770/feldzug/werkzeug/leicht.html?los öffnen. Danach werkzeug/liste.sh.
+   Knoten, Namen, Gelenke und Zusatzangaben bleiben unverändert. */
+import {MeshoptSimplifier as M} from 'https://cdn.jsdelivr.net/npm/meshoptimizer@0.22.0/meshopt_simplifier.module.js';
+await M.ready;
+/* Anteil der Dreiecke, erlaubte Abweichung (Anteil der Größe), längste Bildkante, JPEG-Güte */
+const REGEL=[[/^haus\//,.18,.02,768,.65],[/_klein\.glb$/,.5,.02,512,.72],[/\.glb$/,.3,.02,768,.7],[/./,.3,.02,768,.7]];
+const ART={5120:Int8Array,5121:Uint8Array,5122:Int16Array,5123:Uint16Array,5125:Uint32Array,5126:Float32Array},ZAHL={SCALAR:1,VEC2:2,VEC3:3,VEC4:4,MAT4:16};
+const strom=async(b,S)=>new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(S)).arrayBuffer());
+async function bild(bytes,mime,kante,guete){const b=await createImageBitmap(new Blob([bytes],{type:mime})),k=Math.min(1,kante/Math.max(b.width,b.height)),c=new OffscreenCanvas(Math.max(1,Math.round(b.width*k)),Math.max(1,Math.round(b.height*k))),x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(b,0,0,c.width,c.height);
+ let durch=false;if(mime!=='image/jpeg'){const d=x.getImageData(0,0,c.width,c.height).data;for(let i=3;i<d.length;i+=4)if(d[i]<250){durch=true;break}}
+ const o=await c.convertToBlob({type:durch?mime:'image/jpeg',quality:guete}),n=new Uint8Array(await o.arrayBuffer());return n.length<bytes.length?[n,o.type]:[bytes,mime]}
+export async function kleiner(pfad,roh){const[,anteil,fehler,kante,guete]=REGEL.find(([r])=>r.test(pfad)),gz=pfad.endsWith('.bin'),B=gz?await strom(roh,new DecompressionStream('gzip')):roh,dv=new DataView(B.buffer,B.byteOffset,B.byteLength),jl=dv.getUint32(12,true),d=JSON.parse(new TextDecoder().decode(B.subarray(20,20+jl))),bin=B.subarray(28+jl);
+ const bv=[],teile=[];let lang=0;const leg=(u,mehr={})=>{const p=-lang&3;if(p){teile.push(new Uint8Array(p));lang+=p}bv.push({buffer:0,byteOffset:lang,byteLength:u.byteLength,...mehr});teile.push(new Uint8Array(u.buffer,u.byteOffset,u.byteLength));lang+=u.byteLength;return bv.length-1};
+ /* eine Zahlenreihe dicht gepackt lesen */
+ const lies=a=>{const v=d.bufferViews[a.bufferView],T=ART[a.componentType],n=ZAHL[a.type],g=n*T.BYTES_PER_ELEMENT,w=v.byteStride||g,o=(v.byteOffset||0)+(a.byteOffset||0),r=new Uint8Array(g*a.count);for(let i=0;i<a.count;i++)r.set(bin.subarray(o+i*w,o+i*w+g),i*g);return new T(r.buffer)};
+ const alt=d.accessors,neu=[],schon=new Map();let vor=0,nach=0;
+ const schreib=(a,t)=>{const n=ZAHL[a.type],g=n*t.BYTES_PER_ELEMENT,c={...a,count:t.length/n};delete c.byteOffset;if(g%4){const w=g+3&~3,r=new Uint8Array(w*c.count),q=new Uint8Array(t.buffer,t.byteOffset,t.byteLength);for(let i=0;i<c.count;i++)r.set(q.subarray(i*g,i*g+g),i*w);c.bufferView=leg(r,{byteStride:w})}else c.bufferView=leg(t);neu.push(c);return neu.length-1};
+ for(const m of d.meshes)for(const p of m.primitives){if(p.targets||(p.mode??4)!==4)throw Error(pfad+': unbekannte Form');const key=JSON.stringify([p.attributes,p.indices]);if(schon.has(key)){const s=schon.get(key);p.attributes=s.attributes;p.indices=s.indices;continue}
+  const A=alt[p.attributes.POSITION],P=lies(A),q=p.extras?.q,f=new Float32Array(A.count*3);for(let i=0;i<f.length;i++)f[i]=A.componentType===5126?P[i]:P[i]/32767*(q?q[3+i%3]:1);
+  let I=p.indices===undefined?Uint32Array.from({length:A.count},(_,i)=>i):Uint32Array.from(lies(alt[p.indices]));vor+=I.length/3;
+  if(I.length>900){const[J]=M.simplify(I,f,3,Math.max(300,Math.floor(I.length*anteil/3)*3),fehler,[]);if(J.length)I=J}nach+=I.length/3;
+  const platz=new Int32Array(A.count).fill(-1);let n=0;for(let i=0;i<I.length;i++){const k=I[i];if(platz[k]<0)platz[k]=n++;I[i]=platz[k]}
+  const attribute={};for(const[k,i]of Object.entries(p.attributes)){const a=alt[i],t=lies(a),z=ZAHL[a.type],r=new t.constructor(n*z);for(let e=0;e<A.count;e++)if(platz[e]>=0)for(let j=0;j<z;j++)r[platz[e]*z+j]=t[e*z+j];const c={...a};if(k==='POSITION'){c.min=[0,1,2].map(j=>{let m=Infinity;for(let e=j;e<r.length;e+=z)m=Math.min(m,r[e]);return m});c.max=[0,1,2].map(j=>{let m=-Infinity;for(let e=j;e<r.length;e+=z)m=Math.max(m,r[e]);return m})}attribute[k]=schreib(c,r)}
+  const J=n<65536?Uint16Array.from(I):I;neu.push({bufferView:leg(J),componentType:n<65536?5123:5125,count:J.length,type:'SCALAR'});p.attributes=attribute;p.indices=neu.length-1;schon.set(key,{attributes:attribute,indices:p.indices})}
+ /* Zahlenreihen, die nicht zu Netzen gehören */
+ const uebrig=a=>{const v=alt[a];return schreib(v,lies(v))};for(const s of d.skins||[])if(s.inverseBindMatrices!==undefined)s.inverseBindMatrices=uebrig(s.inverseBindMatrices);for(const a of d.animations||[])for(const s of a.samplers){s.input=uebrig(s.input);s.output=uebrig(s.output)}
+ for(const b of d.images||[]){const v=d.bufferViews[b.bufferView],o=v.byteOffset||0,[n,t]=await bild(bin.slice(o,o+v.byteLength),b.mimeType,kante,guete);b.bufferView=leg(n);b.mimeType=t}
+ const p=-lang&3;if(p){teile.push(new Uint8Array(p));lang+=p}d.accessors=neu;d.bufferViews=bv;d.buffers=[{byteLength:lang}];let j=new TextEncoder().encode(JSON.stringify(d));if(j.length&3){const k=new Uint8Array(j.length+3&~3).fill(32);k.set(j);j=k}
+ const K=new Uint8Array(28+j.length),D=new DataView(K.buffer);D.setUint32(0,0x46546c67,true);D.setUint32(4,2,true);D.setUint32(8,28+j.length+lang,true);D.setUint32(12,j.length,true);D.setUint32(16,0x4e4f534a,true);K.set(j,20);D.setUint32(20+j.length,lang,true);D.setUint32(24+j.length,0x004e4942,true);
+ const G=new Uint8Array(await new Blob([K,...teile]).arrayBuffer()),out=gz?await strom(G,new CompressionStream('gzip')):G;return{out,vor:Math.round(vor),nach:Math.round(nach)}}
+window.kleiner=kleiner;
+window.alle=async(nur=/./)=>{const liste=await(await fetch('../modelle/liste.json',{cache:'no-store'})).json(),namen=Object.keys(liste).filter(n=>/\.(bin|glb)$/.test(n)&&!n.startsWith('leicht/')&&nur.test(n)),E=window.E={n:0,ganz:namen.length,vor:0,nach:0,zeilen:[],fehler:[]};
+ const arbeite=async()=>{for(let n;n=namen.shift();){try{const roh=new Uint8Array(await(await fetch('../modelle/'+n,{cache:'no-store'})).arrayBuffer());let{out,vor,nach}=await kleiner(n,roh);if(out.length>roh.length)out=roh;const r=await fetch('/speichern?pfad='+encodeURIComponent(n),{method:'POST',body:out});if(!r.ok)throw Error('Speichern '+r.status);E.vor+=roh.length;E.nach+=out.length;E.zeilen.push([n,vor,nach,Math.round(roh.length/1e3),Math.round(out.length/1e3)].join(' '))}catch(f){E.fehler.push(n+': '+f)}E.n++;log.textContent=E.n+' von '+E.ganz+'\n'+E.fehler.join('\n')+'\n'+E.zeilen.join('\n')}};
+ await Promise.all([1,2,3,4].map(arbeite));E.fertig=true;return E};
+if(location.search==='?los')alle();
+</script>
