@@ -22,20 +22,29 @@ export const LICHT_TEIL=`#include <lights_fragment_end>
 
 /* ---- Fenster ---- */
 /* Gemalte Fenster: Rechtecke im Bild des Hauses (Tausendstel: links, oben, rechts, unten) */
+const gitter=(sp,ze)=>ze.flatMap(([a,b])=>sp.map(([c,d])=>[c,a,d,b]));
 const FENSTER={
+ stadthaus_2stoeckig_schmal:[[155,80,213,177],[438,80,461,130],[572,70,614,162],[73,318,104,366],[252,318,280,366],[417,318,446,368],[580,314,606,364],[803,318,828,360],[724,448,772,500],[322,532,350,618],[98,712,138,792],[326,712,366,792]],
+ stadthaus_3stoeckig:[...gitter([[50,90],[230,268],[374,412],[546,586]],[[30,84],[144,198]]),[140,28,176,112],[138,144,178,198],[52,260,88,304],[228,260,266,306],[378,260,414,304],[548,260,588,304],...gitter([[702,742],[880,918]],[[88,142],[204,258]]),[702,318,738,364],[68,568,92,612],[156,566,182,614],[238,568,262,612],[752,466,790,510]],
+ stadthaus_4stoeckig:[...gitter([[55,88],[148,180],[238,270],[400,428],[490,520],[580,612],[904,928]],[[28,84],[148,204],[268,322]]),[148,204,180,232],...gitter([[58,92],[238,274],[396,428],[578,608],[726,762],[892,928]],[[390,436]]),...gitter([[106,128],[156,180],[206,226]],[[628,668]]),[772,528,820,580]],
+ stadthaus_4stoeckig_breite1:[[96,40,138,112],[94,198,140,314],[96,364,138,438],[358,50,396,122],[358,214,396,286],[358,376,396,448],[756,32,772,98],[756,176,774,238],[756,314,774,376],[292,556,316,592],[422,556,446,592],[566,454,604,508],[744,454,780,508],[576,694,602,736],[570,630,606,660],[852,248,898,298]],
+ stadthaus_4stoeckig_breite2:[[74,36,114,108],[192,36,236,108],[74,194,114,262],[192,194,236,300],[74,352,114,424],[192,352,236,424],[414,34,450,94],[402,166,440,228],[402,304,440,364],...gitter([[518,552]],[[34,94],[166,228],[304,364]]),[74,512,120,578],[404,442,444,498],[514,442,552,498],[876,30,898,90],[878,152,898,214],[876,282,898,342],[688,416,720,464],[864,412,898,464],[708,642,732,682],[754,642,778,682],[882,558,924,606]],
+ stadthaus_4stoeckig_stuck:[...gitter([[78,114],[190,226],[302,338],[480,516],[682,718]],[[34,100],[180,244],[326,390]]),[76,474,114,532],[294,474,332,532],[480,472,520,534],[686,472,726,534],...gitter([[108,128],[156,180],[206,228]],[[736,776]]),[772,638,814,690]],
+ palais:[...gitter([[58,98],[175,214],[300,340],[428,470],[562,604],[698,738],[815,856]],[[132,184],[254,330]]),...gitter([[58,98],[175,214],[300,340],[562,604],[698,738],[815,856]],[[404,468]]),[420,406,472,508],[286,554,326,604],[280,672,328,752]],
+ flugfeldtower:[[58,34,108,94],[56,224,104,282],[346,34,398,94],[462,34,510,94],[462,224,510,282],[650,34,700,94],[764,34,816,94],[172,570,216,630],[8,706,168,806],[296,692,460,794],[462,692,620,794],[636,740,796,842],[806,740,960,842]],
  alpenhaus_1stoeckig:[[88,94,133,152],[343,94,388,148],[562,97,608,150],[806,97,848,152],[82,269,129,330],[378,273,427,332]],
  alpenhaus_2stoeckig:[[96,68,142,122],[343,69,388,120],[97,223,140,276],[332,222,379,274],[536,50,581,102],[838,45,885,95],[538,197,584,247],[836,195,876,245],[541,380,586,432],[697,383,736,432],[846,383,886,434],[548,526,594,578],[837,526,881,578]],
  alpenhaus_klein_mit_zaun:[[517,94,564,150],[773,94,819,148],[520,327,565,380],[763,325,808,378],[82,499,129,560],[378,503,427,562]],
  kleine_kapelle:[[396,78,447,170],[662,248,684,314]],
  wassermuehle:[[166,48,204,86],[304,50,341,88],[442,47,480,84],[166,316,204,354],[304,318,341,356],[442,315,480,352],[638,27,672,66],[844,29,882,67],[632,152,670,192],[841,152,878,192],[614,288,652,328],[828,284,864,322],[640,412,670,448],[838,410,874,446]]};
 const N=512,leer=new THREE.DataTexture(new Uint8Array(1),1,1,THREE.RedFormat);leer.needsUpdate=true;
-function maske(art){const d=new Uint8Array(N*N);FENSTER[art].forEach(([a,b,c,e],i)=>{const f=v=>Math.round(v/1000*N);for(let y=f(b);y<f(e);y++)for(let x=f(a);x<f(c);x++)d[y*N+x]=20+i*15});const t=new THREE.DataTexture(d,N,N,THREE.RedFormat);t.unpackAlignment=1;t.needsUpdate=true;return t}
+function maske(art){const d=new Uint8Array(N*N);FENSTER[art].forEach(([a,b,c,e],i)=>{const f=v=>Math.round(v/1000*N);for(let y=f(b);y<f(e);y++)for(let x=f(a);x<f(c);x++)d[y*N+x]=20+i*37%230});const t=new THREE.DataTexture(d,N,N,THREE.RedFormat);t.unpackAlignment=1;t.needsUpdate=true;return t}
 /* Eigene Scheiben: Dreiecke, die nahe beisammen liegen, sind ein Fenster und bekommen dieselbe Nummer */
 function scheiben(g){if(g.attributes.fen)return;const p=g.attributes.position,ix=g.index,n=ix?ix.count:p.count,f=new Float32Array(p.count),mitten=[],k=i=>ix?ix.getX(i):i;
  for(let i=0;i<n;i+=3){const e=[k(i),k(i+1),k(i+2)],m=[0,1,2].map(a=>e.reduce((s,q)=>s+p.getComponent(q,a),0)/3);let c=mitten.findIndex(o=>Math.hypot(o[0]-m[0],o[1]-m[1],o[2]-m[2])<1.05);if(c<0)c=mitten.push(m)-1;for(const q of e)f[q]=(c*.618%1)*.9+.08}
  g.setAttribute('fen',new THREE.BufferAttribute(f,1))}
 /* Haus leuchtet: anteil = wie viele Fenster hell sind. m kommt aus mitDecke. */
-const ANTEIL={kleine_kirche:.95,kleine_kapelle:.95,gaststube_schenke:.8,dorfschule:.35,wassermuehle:.6};
+const ANTEIL={kleine_kirche:.95,kleine_kapelle:.95,gaststube_schenke:.8,dorfschule:.35,wassermuehle:.6,palais:.75,flugfeldtower:1,flugfeld_hangar:.8,flugfeld_grosser_hangar:.8};
 export function fenster(m,art,glas,geo){if(!glas&&!FENSTER[art])return m;if(glas)scheiben(geo);const vor=m.onBeforeCompile,bild=glas?leer:maske(art);
  m.onBeforeCompile=s=>{vor(s);s.uniforms.uFen={value:bild};s.uniforms.uAnteil={value:ANTEIL[art]??.55};
   s.vertexShader=s.vertexShader.replace('#include <common>',`#include <common>\n${glas?'attribute float fen;':''}varying vec2 vF;varying float vH;`).replace('#include <begin_vertex>',`#include <begin_vertex>
