@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import {JETS} from './jets.js';
 import {zz,leinwand,fleck,netz,M,rohr,verschmelze} from '../hexpanzer/einheiten.js';
-import {stelleHaeuser} from './haeuser.js';
+import {stelleHaeuser,stelleBruecken} from './haeuser.js';
 import {DEKO} from './dorf.js';
 import {HX,HZ,hoehe,wolkig,rausch,hash,imWald,feldBei,FELDER,wegAbst,strasseAbst,seeAbst,flussAbst,HAEUSER,WASSER,FLUSS,BRUECKEN,ORTE,FLUGFELD,HUETTEN,flugAbst,HALLE,TURM,BANK,FELSEN,LAGER,STADT,inStadt} from './karte.js';
 const korn=(grund,toene,n,lang)=>leinwand(1024,(g,w)=>{g.fillStyle=grund;g.fillRect(0,0,w,w);for(let i=0;i<60;i++)fleck(g,w,zz()*w,zz()*w,30+zz()*90,toene[i%toene.length]+'22');for(let i=0;i<n;i++){g.fillStyle=toene[Math.floor(zz()*toene.length)]+'88';g.fillRect(zz()*w,zz()*w,1+zz()*1.6,1+zz()*lang)}});
@@ -45,7 +45,7 @@ BODEN.onBeforeCompile=s=>{decke(s,true);Object.assign(s.uniforms,{uSplat:{value:
  c=mix(c,erde*vec3(.75,.7,.58),smoothstep(-.6,-1.,vW.y)*step(abs(P.x),${BANK}.));
  diffuseColor.rgb=c;`)};
 /* ---- Pflanzen ---- */
-function blattwerk(n,mal,mittel){const c=document.createElement('canvas');c.width=c.height=n;const g=c.getContext('2d');mal(g,n);const d=g.getImageData(0,0,n,n).data;for(let i=0;i<d.length;i+=4)if(d[i+3]<128){[d[i],d[i+1],d[i+2]]=mittel}const t=new THREE.DataTexture(new Uint8Array(d.buffer.slice(0)),n,n);t.colorSpace=THREE.SRGBColorSpace;t.generateMipmaps=true;t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;t.anisotropy=4;t.flipY=false;t.needsUpdate=true;return t}
+function blattwerk(n,mal,mittel){const c=document.createElement('canvas');c.width=c.height=n;const g=c.getContext('2d');mal(g,n);const d=g.getImageData(0,0,n,n).data;for(let i=0;i<d.length;i+=4)if(d[i+3]<128){[d[i],d[i+1],d[i+2]]=mittel}const t=new THREE.DataTexture(new Uint8Array(d.buffer.slice(0)),n,n);t.colorSpace=THREE.SRGBColorSpace;t.generateMipmaps=true;t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;t.anisotropy=8;t.flipY=false;t.needsUpdate=true;return t}
 const ton=(a,b)=>{const t=zz();return`rgb(${a.map((v,i)=>Math.round(v+(b[i]-v)*t))})`};
 const LAUB=blattwerk(256,(g,n)=>{for(let i=0;i<330;i++){const a=zz()*6.283,d=Math.sqrt(zz())*n*.43;g.save();g.translate(n/2+Math.cos(a)*d,n/2+Math.sin(a)*d);g.rotate(zz()*6.283);g.fillStyle=ton([58,72,34],[116,124,62]);g.beginPath();g.ellipse(0,0,8+zz()*6,3.5+zz()*3,0,0,7);g.fill();g.restore()}},[78,90,44]);
 const NADEL=blattwerk(256,(g,n)=>{g.lineCap='round';for(let k=0;k<26;k++){const y=n*(.04+k/27*.92),w=n*.47*Math.sqrt(1-k/27*.8);for(const q of[1,-1])for(let i=0;i<13;i++){const x=n/2+q*w*i/13;g.strokeStyle=ton([34,48,30],[78,92,52]);g.lineWidth=2.6;g.beginPath();g.moveTo(x,y);g.lineTo(x+q*(9+zz()*9),y+9+zz()*12);g.stroke()}}},[50,64,38]);
@@ -127,9 +127,21 @@ function halle(e){const G=new THREE.Group(),{a,b}=HALLE;G.position.set(HALLE.x,.
 
 /* ---- Wasser ---- */
 const NASS=new THREE.MeshStandardMaterial({color:'#26342f',roughness:.1,metalness:0,transparent:true,opacity:.9,envMapIntensity:1.5});
-NASS.onBeforeCompile=s=>{decke(s,false);s.uniforms.uZeit=zeit;s.vertexShader=s.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vW;').replace('#include <project_vertex>','#include <project_vertex>\nvW=(modelMatrix*vec4(transformed,1.)).xyz;');
- s.fragmentShader=s.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vW;uniform float uZeit;').replace('#include <normal_fragment_maps>',`
+NASS.onBeforeCompile=s=>{decke(s,false);s.uniforms.uZeit=zeit;s.vertexShader=s.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vW;attribute vec3 lauf;attribute vec2 zug;varying vec3 vL;varying vec2 vZ;').replace('#include <project_vertex>','#include <project_vertex>\nvW=(modelMatrix*vec4(transformed,1.)).xyz;vL=lauf;vZ=zug;');
+ /* Strömung: lauf = Weg flussab, Abstand von der Mitte, Schaum; zug = Richtung. Zwei Schichten laufen verschieden schnell flussab. */
+ s.fragmentShader=s.fragmentShader.replace('#include <common>',`#include <common>
+varying vec3 vW;varying vec3 vL;varying vec2 vZ;uniform float uZeit;
+float zf(vec2 p){p=fract(p*vec2(.1031,.1130));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x);}
+float wr(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(zf(i),zf(i+vec2(1,0)),f.x),mix(zf(i+vec2(0,1)),zf(i+vec2(1,1)),f.x),f.y);}
+float well(vec2 l){return wr(vec2(l.x*.55-uZeit*1.05,l.y*1.5))+.6*wr(vec2(l.x*1.3-uZeit*2.1+7.,l.y*2.9+3.));}`).replace('#include <color_fragment>',`#include <color_fragment>
+ float rand=abs(vL.y),kr=wr(vec2(vL.x*.16-uZeit*.24,vL.y*.5))*3.;
+ float str=wr(vec2(vL.x*.42-uZeit*.8,vL.y*4.2+kr))*.6+wr(vec2(vL.x*1.1-uZeit*2.+20.,vL.y*8.-kr))*.4;
+ float faden=smoothstep(.62,.95,str),ufer=smoothstep(3.6,6.2,rand)*(1.-step(8.6,rand));
+ float gischt=smoothstep(.45,.8,wr(vec2(vL.x*1.7-uZeit*2.6,vL.y*3.2)));
+ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.17,.24,.2),ufer*.4);
+ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.62,.7,.68),clamp(faden*(.14+.16*ufer)*mix(.4,1.,1.-smoothstep(45.,110.,length(vViewPosition)))+vL.z*(.35+.65*gischt),0.,1.));`).replace('#include <normal_fragment_maps>',`
  vec2 q=vW.xz;vec2 n2=vec2(sin(q.x*1.7+q.y*.6+uZeit*1.1)+sin(q.x*.8-q.y*2.1-uZeit*.9)+.6*sin(q.x*4.1+q.y*3.3+uZeit*1.9),sin(q.y*1.9-q.x*.5+uZeit)+sin(q.y*.7+q.x*1.6-uZeit*1.2)+.6*sin(q.y*4.6-q.x*2.9-uZeit*2.1))*.022;
+ float h0=well(vL.xy);vec2 hg=vec2(well(vL.xy+vec2(.12,0.))-h0,well(vL.xy+vec2(0.,.12))-h0)/.12*.085;n2=n2*.6-vZ*hg.x-vec2(-vZ.y,vZ.x)*hg.y;
  normal=normalize(normal+(viewMatrix*vec4(n2.x,0.,n2.y,0.)).xyz);`)};
 
 /* ---- Zusammenbau ---- */
@@ -138,7 +150,7 @@ export function baueLandschaft(sz){
  const g=new THREE.PlaneGeometry(2,2,330,250).rotateX(-Math.PI/2),p=g.attributes.position,dehne=(s,i,a)=>{const b=Math.abs(s);return Math.sign(s)*(b<.72?b/.72*i:i+((b-.72)/.28)**2*(a-i))};
  for(let i=0;i<p.count;i++){const x=dehne(p.getX(i),HX+12,390),z=dehne(p.getZ(i),HZ+12,330);p.setXYZ(i,x,hoehe(x,z),z)}g.computeVertexNormals();
  const boden=new THREE.Mesh(g,BODEN);boden.receiveShadow=true;boden.frustumCulled=false;sz.add(boden);
- {const pp=[],ix=[];FLUSS.forEach(([x,z],i)=>{const a=FLUSS[Math.max(0,i-1)],b=FLUSS[Math.min(FLUSS.length-1,i+1)],l=Math.hypot(b[0]-a[0],b[1]-a[1]),nx=-(b[1]-a[1])/l*8.5,nz=(b[0]-a[0])/l*8.5;pp.push(x+nx,WASSER,z+nz,x-nx,WASSER,z-nz);if(i){const k=i*2;ix.push(k-2,k,k-1,k,k+1,k-1)}});const w=new THREE.BufferGeometry();w.setAttribute('position',new THREE.Float32BufferAttribute(pp,3));w.setAttribute('normal',new THREE.Float32BufferAttribute(pp.map((_,i)=>i%3===1?1:0),3));w.setIndex(ix);const m=new THREE.Mesh(w,NASS);m.frustumCulled=false;m.receiveShadow=true;sz.add(m)}
+ {const pp=[],ix=[],lf=[],zu=[];let weit=0;FLUSS.forEach(([x,z],i)=>{if(i)weit+=Math.hypot(x-FLUSS[i-1][0],z-FLUSS[i-1][1]);const a=FLUSS[Math.max(0,i-1)],b=FLUSS[Math.min(FLUSS.length-1,i+1)],l=Math.hypot(b[0]-a[0],b[1]-a[1]),nx=-(b[1]-a[1])/l*8.5,nz=(b[0]-a[0])/l*8.5;pp.push(x+nx,WASSER,z+nz,x-nx,WASSER,z-nz);lf.push(-weit,8.5,0,-weit,-8.5,0);zu.push(-nz/8.5,nx/8.5,-nz/8.5,nx/8.5);if(i){const k=i*2;ix.push(k-2,k,k-1,k,k+1,k-1)}});const w=new THREE.BufferGeometry();w.setAttribute('position',new THREE.Float32BufferAttribute(pp,3));w.setAttribute('normal',new THREE.Float32BufferAttribute(pp.map((_,i)=>i%3===1?1:0),3));w.setAttribute('lauf',new THREE.Float32BufferAttribute(lf,3));w.setAttribute('zug',new THREE.Float32BufferAttribute(zu,2));w.setIndex(ix);const m=new THREE.Mesh(w,NASS);m.frustumCulled=false;m.receiveShadow=true;sz.add(m)}
  const aussenWald=(x,z)=>wolkig(x/38+3.1,z/38+1)>.52&&wegAbst(x,z)>6&&flussAbst(x,z)>12,innen=(x,z)=>Math.abs(x)<HX&&Math.abs(z)<HZ,wald=(x,z)=>innen(x,z)?imWald(x,z):aussenWald(x,z);
  /* Bodenkarte */
  const D=splat.image.data,F=feldart.image.data,roh=new Float32Array(SW*SHP*3);
@@ -155,15 +167,19 @@ export function baueLandschaft(sz){
  for(let a=-196;a<196;a+=7)for(let b=-150;b<150;b+=7){const x=a+zz()*6,z=b+zz()*6;if(innen(x,z)||Math.abs(x)<HX+3&&Math.abs(z)<HZ+3)continue;if(aussenWald(x,z)?zz()<.92:zz()<.06&&wegAbst(x,z)>5&&flussAbst(x,z)>12)setze(wolkig(x/30+20,z/30)>.5?nadel():laub(),x,z,1.9+zz()*.8)}
  FELDER.forEach(([mx,mz,w,h,d,so])=>{if(so===1)return;const art=so?GRUEN:WEIZEN,c=Math.cos(d),s=Math.sin(d);for(let u=-w/2+.5;u<w/2-.4;u+=so?1.25:.72)for(let v=-h/2+.5;v<h/2-.4;v+=so?.72:.66){const a=u+(zz()-.5)*.2,b=v+(zz()-.5)*.5,x=mx+c*a-s*b,z=mz+s*a+c*b;if(wegAbst(x,z)<3.6||imWald(x,z))continue;const k=.8+wolkig(x/9,z/9)*.45;setze(art,x,z,1.3+zz()*.3,1,k,[k*.92,k*.9,k*.86])}});
  for(let i=0;i<17000;i++){const x=(zz()*2-1)*(HX+5),z=(zz()*2-1)*(HZ+5);if(!(inStadt(x,z)&&wegAbst(x,z)<11)&&rausch(x*.3,z*.3)>.42&&!feldBei(x,z)&&wegAbst(x,z)>2.4&&!imWald(x,z))setze(GRASB,x,z,.9+zz()*.8)}
+ /* zusätzliches Gras mit eigenem Zufall, damit alles andere an seinem Platz bleibt */
+ {let sa=4711;const z2=()=>(sa=(sa*16807)%2147483647)/2147483647;for(let i=0;i<26000;i++){const x=(z2()*2-1)*(HX+5),z=(z2()*2-1)*(HZ+5),k=z2(),r=z2(),f=[.8+z2()*.34,.86+z2()*.26,.74+z2()*.3];if(!(inStadt(x,z)&&wegAbst(x,z)<11)&&rausch(x*.3,z*.3)>.34&&!feldBei(x,z)&&wegAbst(x,z)>2.2&&flussAbst(x,z)>6.2&&!imWald(x,z))setze(GRASB,x,z,.7+k*.8,0,.8+r*.5,f,r*6.283)}}
  /* Schilf und Büsche am Ufer */
  for(let i=0;i<5200*BANK/75;i++){const x=(zz()*2-1)*BANK*.64,z=(zz()*2-1)*(HZ+40),f=flussAbst(x,z);if(f<6||f>9.6||wegAbst(x,z)<5||rausch(x*.18+4,z*.18)<.42)continue;if(zz()<.035)setze(BUSCH,x,z,1+zz(),1);else setze(GRASB,x,z,1.5+zz()*1.1,1,1.7+zz()*.9,[.9,.95,.62])}
  const mm=new THREE.Matrix4(),qq=new THREE.Quaternion(),q2=new THREE.Quaternion(),hoch=new THREE.Vector3(0,1,0),vp=new THREE.Vector3(),vs=new THREE.Vector3(),achse=new THREE.Vector3(),RG=4,kacheln=new Map(),laeden=[];const merke=(lad,j)=>{const p=lad.l[j],s=Math.floor(p.x/RG)+','+Math.floor(p.z/RG);if(!kacheln.has(s))kacheln.set(s,[]);kacheln.get(s).push([lad,j])};
  const stelle=(lad,j)=>{const p=lad.l[j];if(p.weg){mm.makeScale(0,0,0).setPosition(p.x,-9,p.z);for(const m of lad.ms){m.setMatrixAt(j,mm);m.instanceMatrix.addUpdateRange(j*16,16);m.instanceMatrix.needsUpdate=true}return}qq.setFromAxisAngle(hoch,p.dreh);let sy=p.s*p.hoch;if(p.lage){if(p.knick===2)qq.premultiply(q2.setFromAxisAngle(achse.set(Math.sin(p.lage),0,-Math.cos(p.lage)).negate(),1.42));else sy*=.2}mm.compose(vp.set(p.x,hoehe(p.x,p.z)-.05+(p.lage&&p.knick===2?.25:0),p.z),qq,vs.set(p.s,sy,p.s));for(const m of lad.ms){m.setMatrixAt(j,mm);if(lad.fertig)m.instanceMatrix.addUpdateRange(j*16,16);m.instanceMatrix.needsUpdate=true}};
  for(const[art,teile]of lager)teile.forEach((l,k)=>{if(!l.length)return;const ms=[new THREE.InstancedMesh(art.krone,art.mat,l.length)];if(art.stamm)ms.push(new THREE.InstancedMesh(art.stamm,RINDE,l.length));const c=new THREE.Color();l.forEach((p,j)=>ms[0].setColorAt(j,c.setRGB(...p.f)));ms.forEach(m=>{m.castShadow=k>0&&art!==GRASB&&art!==GRUEN&&art!==STEINE;m.receiveShadow=k>0;sz.add(m)});const lad={l,ms};l.forEach((p,j)=>{stelle(lad,j);merke(lad,j)});laeden.push(lad);ms.forEach(m=>m.computeBoundingSphere());lad.fertig=true});
- const dorf=new THREE.Group();/* Zufallsfolge wie früher, damit Bäume und Felsen gleich bleiben */for(const h of HAEUSER){zz();zz()}for(const b of BRUECKEN)bruecke(dorf,...b);['ich','feind'].forEach((s,i)=>flugfeld(dorf,FLUGFELD[s],HUETTEN[i],FLUGFELD[s].k<0?1:0));if(HALLE)halle(dorf);if(LAGER)gefangenenlager(dorf);if(STADT){kirche(dorf);amt(dorf)}FELSEN.forEach(felsblock.bind(null,dorf));sz.add(verschmelze(dorf));
+ const dorf=new THREE.Group();/* Zufallsfolge wie früher, damit Bäume und Felsen gleich bleiben */for(const h of HAEUSER){zz();zz()}['ich','feind'].forEach((s,i)=>flugfeld(dorf,FLUGFELD[s],HUETTEN[i],FLUGFELD[s].k<0?1:0));if(HALLE)halle(dorf);if(LAGER)gefangenenlager(dorf);if(STADT){kirche(dorf);amt(dorf)}FELSEN.forEach(felsblock.bind(null,dorf));sz.add(verschmelze(dorf));
+ /* eigene Brücken: Stein in Brückstadt, sonst Holz; fehlt die Datei, stehen die einfachen da */
+ {const feste=[...BRUECKEN];if(feste.length)stelleBruecken(sz,feste,mitDecke).catch(f=>{console.warn('Brücken',f);const alt=new THREE.Group();for(const b of feste)bruecke(alt,...b);sz.add(verschmelze(alt))})}
  /* eigene Häuser; fehlt die Datei, stehen die einfachen da */
- stelleHaeuser(sz,HAEUSER,mitDecke).catch(f=>{console.warn('Häuser',f);const alt=new THREE.Group();for(const h of HAEUSER)haus(alt,...h);sz.add(verschmelze(alt))});
- return{uhr(t){zeit.value=t},
+ let muehlrad=null;stelleHaeuser(sz,HAEUSER,mitDecke,NASS).then(G=>{muehlrad=G.userData.rad||null}).catch(f=>{console.warn('Häuser',f);const alt=new THREE.Group();for(const h of HAEUSER)haus(alt,...h);sz.add(verschmelze(alt))});
+ return{uhr(t){zeit.value=t;if(muehlrad)muehlrad.rotation.z=-(t*.75%6.2832)},
   /* Neue Schlacht: alles steht wieder */
   frisch(){kacheln.clear();for(const lad of laeden)lad.l.forEach((p,j)=>{if(p.weg||p.lage){p.weg=false;p.lage=0;stelle(lad,j)}merke(lad,j)})},
   /* Baugrund freimachen */
