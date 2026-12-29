@@ -16,14 +16,17 @@ function tarnung(f){saatSetzen(f?91:37);const F=f?['#6d757a','#4a535a','#8d9594'
  for(let i=0;i<150;i++){g.strokeStyle=zz()>.4?'rgba(172,166,146,.4)':'rgba(25,20,14,.45)';g.lineWidth=.6+zz();g.beginPath();const x=zz()*n,y=zz()*n;g.moveTo(x,y);g.lineTo(x+(zz()-.5)*46,y+(zz()-.5)*16);g.stroke()}
  for(let i=0;i<110;i++)fleck(g,n,zz()*n,zz()*n,1.5+zz()*3.5,zz()>.5?'rgba(52,38,26,.8)':'rgba(128,122,108,.65)',1.6)})}
 /* Höhenbild in Normalenkarte umrechnen: raues Gussblech mit Dellen */
-function relief(n,staerke,mal){const c=document.createElement('canvas');c.width=c.height=n;const g=c.getContext('2d');g.fillStyle='#808080';g.fillRect(0,0,n,n);mal(g,n);const h=g.getImageData(0,0,n,n).data,o=g.createImageData(n,n),H=(x,y)=>h[(((y+n)%n)*n+(x+n)%n)*4];
- for(let y=0;y<n;y++)for(let x=0;x<n;x++){const a=(H(x-1,y)-H(x+1,y))*staerke/255,b=(H(x,y+1)-H(x,y-1))*staerke/255,l=Math.hypot(a,b,1),i=(y*n+x)*4;o.data[i]=(a/l+1)*127.5;o.data[i+1]=(-b/l+1)*127.5;o.data[i+2]=(1/l+1)*127.5;o.data[i+3]=255}
+const luft=()=>new Promise(r=>setTimeout(r,8));
+async function relief(n,staerke,mal){const c=document.createElement('canvas');c.width=c.height=n;const g=c.getContext('2d',{willReadFrequently:true});g.fillStyle='#808080';g.fillRect(0,0,n,n);await luft();mal(g,n);await luft();const h=g.getImageData(0,0,n,n).data,o=g.createImageData(n,n),H=(x,y)=>h[(((y+n)%n)*n+(x+n)%n)*4];
+ for(let y=0;y<n;y++){if(y%128===127)await luft();for(let x=0;x<n;x++){const a=(H(x-1,y)-H(x+1,y))*staerke/255,b=(H(x,y+1)-H(x,y-1))*staerke/255,l=Math.hypot(a,b,1),i=(y*n+x)*4;o.data[i]=(a/l+1)*127.5;o.data[i+1]=(-b/l+1)*127.5;o.data[i+2]=(1/l+1)*127.5;o.data[i+3]=255}}
  g.putImageData(o,0,0);const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=8;return t}
+/* zwischen den großen Bildern Luft holen, damit der Paradefilm weiterläuft; die Reihenfolge des Zufalls bleibt gleich */
 saatSetzen(5);
-const GUSS=relief(512,2.6,(g,n)=>{for(let i=0;i<9000;i++){const v=zz()*255|0;g.fillStyle=`rgba(${v},${v},${v},.13)`;const s=1+zz()*4;g.fillRect(zz()*n,zz()*n,s,s)}g.filter='blur(5px)';for(let i=0;i<34;i++)fleck(g,n,zz()*n,zz()*n,8+zz()*26,zz()>.5?'rgba(255,255,255,.2)':'rgba(0,0,0,.2)');g.filter='none'});
-const RAU=leinwand(512,(g,n)=>{g.fillStyle='rgb(0,184,40)';g.fillRect(0,0,n,n);g.filter='blur(6px)';for(let i=0;i<60;i++)fleck(g,n,zz()*n,zz()*n,14+zz()*50,zz()>.5?'rgba(0,120,110,.45)':'rgba(0,235,20,.45)');g.filter='none'});RAU.colorSpace=THREE.NoColorSpace;
+const GUSS=await relief(512,2.6,(g,n)=>{for(let i=0;i<9000;i++){const v=zz()*255|0;g.fillStyle=`rgba(${v},${v},${v},.13)`;const s=1+zz()*4;g.fillRect(zz()*n,zz()*n,s,s)}g.filter='blur(5px)';for(let i=0;i<34;i++)fleck(g,n,zz()*n,zz()*n,8+zz()*26,zz()>.5?'rgba(255,255,255,.2)':'rgba(0,0,0,.2)');g.filter='none'});
+await luft();const RAU=leinwand(512,(g,n)=>{g.fillStyle='rgb(0,184,40)';g.fillRect(0,0,n,n);g.filter='blur(6px)';for(let i=0;i<60;i++)fleck(g,n,zz()*n,zz()*n,14+zz()*50,zz()>.5?'rgba(0,120,110,.45)':'rgba(0,235,20,.45)');g.filter='none'});RAU.colorSpace=THREE.NoColorSpace;
 const stoff=(c,r,m,mehr={})=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m,vertexColors:true,...mehr});
-const LACK=[0,1].map(f=>stoff('#ffffff',1,1,{map:tarnung(f),normalMap:GUSS,normalScale:new THREE.Vector2(.55,.55),roughnessMap:RAU,metalnessMap:RAU}));
+await luft();const TARN=[tarnung(0)];await luft();TARN.push(tarnung(1));
+const LACK=[0,1].map(f=>stoff('#ffffff',1,1,{map:TARN[f],normalMap:GUSS,normalScale:new THREE.Vector2(.55,.55),roughnessMap:RAU,metalnessMap:RAU}));
 const STAHL=stoff('#5b5a55',.5,.7,{normalMap:GUSS}),KETTE=stoff('#4f4840',.72,.5,{normalMap:GUSS}),GUMMI=stoff('#24241f',.95,0),DUNKEL=stoff('#121310',.9,.1),ROST=stoff('#5d4230',.95,.25,{normalMap:GUSS}),SCHILD=stoff('#857c69',.7,.3,{normalMap:GUSS,map:leinwand(512,(g,n)=>{g.fillStyle='#d6d0c2';g.fillRect(0,0,n,n);for(let i=0;i<70;i++)fleck(g,n,zz()*n,zz()*n,8+zz()*42,zz()>.6?'rgba(108,66,36,.3)':'rgba(70,66,58,.35)',1.8);for(let i=0;i<260;i++){g.fillStyle=zz()>.5?'rgba(255,250,235,.4)':'rgba(40,30,20,.35)';g.fillRect(zz()*n,zz()*n,1+zz()*2,20+zz()*90)}})}),
  WEISS=stoff('#cfccc0',.55,.1),ROT=stoff('#a5301f',.5,.1),PLANE=stoff('#5b5a42',.95,0),SCHUESSEL=stoff('#54573f',.8,.1,{side:2}),GLAS=stoff('#1c2b30',.12,.6),LICHT=new THREE.MeshStandardMaterial({color:'#fff3d0',emissive:'#ffd58a',emissiveIntensity:1.9}),MESSING=stoff('#9a7c3c',.45,.8);
 const TEAM=[stoff('#94301f',.7,.15,{side:2}),stoff('#2f5796',.7,.15,{side:2})];

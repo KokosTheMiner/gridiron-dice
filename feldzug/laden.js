@@ -7,7 +7,10 @@ const alle=[],reihe=[];let laufend=0,frei=false;
 /* eine Datei als ArrayBuffer */
 export function datei(pfad,stufe){const d={pfad,stufe,da:0,ganz:1e6,fertig:false,ausgepackt:false};alle.push(d);return new Promise((gut,schlecht)=>{reihe.push({d,gut,schlecht});weiter()})}
 export function losladen(){frei=true;weiter()}
-function weiter(){if(!frei)return;reihe.sort((a,b)=>a.d.stufe-b.d.stufe);while(reihe.length&&laufend<6){const s=reihe[0].d.stufe;if(s>1&&alle.some(d=>d.stufe<s&&!d.fertig))return;const a=reihe.shift();laufend++;hol(a.d).then(a.gut,a.schlecht).finally(()=>{a.d.fertig=true;a.d.ganz=a.d.da||0;laufend--;weiter()})}}
+/* Der Paradefilm hat Vorrang: Hat er zu wenig Vorrat, beginnt keine neue Datei. Höchstens 8 Sekunden am Stück, damit das Laden nie hängen bleibt */
+let knappSeit=0,spaeter=0;function filmKnapp(){const v=document.getElementById('paradefilm');if(!v||v.hidden||v.error||v.src.startsWith('blob:')||document.hidden){knappSeit=0;return false}
+ const b=v.buffered,t=v.currentTime;let bis=t;for(let i=0;i<b.length;i++)if(b.start(i)<=t+.1&&b.end(i)>bis)bis=b.end(i);if(bis-t>7||v.duration-bis<.5){knappSeit=0;return false}knappSeit||=performance.now();if(performance.now()-knappSeit>8000){knappSeit=0;return false}return true}
+function weiter(){if(!frei)return;if(reihe.length&&filmKnapp()){spaeter||=setTimeout(()=>{spaeter=0;weiter()},150);return}reihe.sort((a,b)=>a.d.stufe-b.d.stufe);while(reihe.length&&laufend<4){const s=reihe[0].d.stufe;if(s>1&&alle.some(d=>d.stufe<s&&!d.fertig))return;const a=reihe.shift();laufend++;hol(a.d).then(a.gut,a.schlecht).finally(()=>{a.d.fertig=true;a.d.ganz=a.d.da||0;laufend--;weiter()})}}
 async function hol(d){const[ganz,summe]=(await liste)[d.pfad]||[];if(ganz)d.ganz=ganz;const url='modelle/'+d.pfad+'?v='+(summe||0),k=summe&&await kiste;
  if(k)try{const r=await k.match(url);if(r){const b=await r.arrayBuffer();d.da=b.byteLength;return b}}catch{}
  /* kommt länger nichts mehr an, wird neu begonnen */
@@ -23,3 +26,5 @@ let zuletzt=0;const kanal=new MessageChannel(),wartend=[];kanal.port1.onmessage=
 export const pause=(ms=10)=>performance.now()-zuletzt<ms?null:new Promise(f=>{wartend.push(()=>{zuletzt=performance.now();f()});kanal.port2.postMessage(0)});
 /* Auspacken nacheinander, dazwischen Luft holen */
 let kette=Promise.resolve();export const nacheinander=f=>{const p=kette.then(async()=>{await new Promise(r=>setTimeout(r));return f()});kette=p.catch(()=>{});return p};
+/* den Film aufheben, wenn alles andere da ist: beim nächsten Start läuft er ohne Leitung (index.html holt ihn) */
+export async function filmAufheben(){if(HIER)return;const v=document.getElementById('paradefilm'),k=await caches.open('feldzug-film'),url=new URL(v.dataset.film,document.baseURI).href;if(await k.match(url))return;const r=await fetch(url,{priority:'low'});if(r.status!==200)return;const b=await r.blob();for(const a of await k.keys())await k.delete(a);await k.put(url,new Response(b,{headers:{'Content-Type':'video/mp4'}}))}

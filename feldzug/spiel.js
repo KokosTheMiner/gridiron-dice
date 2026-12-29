@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import {iskander,fahrzeugeDa} from './eigene.js';
 import {soldatenDa} from './soldaten.js';
-import {losladen,anteil,aufraeumen,pause} from './laden.js';
+import {losladen,anteil,aufraeumen,filmAufheben,pause} from './laden.js';
 import {MapControls} from 'three/addons/controls/MapControls.js';
 import {HX,HZ,hoehe,stand,ORTE,ORT_R,aufBruecke,WASSER,feldAbst,FLUGFELD,parkplatz,HALLE,hallenAbst} from './karte.js';
 import {knoepfe} from './umzug.js';
@@ -435,7 +435,7 @@ const truppeDa=Promise.all([soldatenDa,fahrzeugeDa]).then(()=>{truppebereit=true
 const karteDa=(async()=>{await truppeDa;const L=await baueLandschaft(sz,f=>landTeil=f);
  /* die Einheiten dieses Gefechts vorab bauen */const muster=new THREE.Group(),schon=new Set();for(const[l,f]of[[LG.trupp||[],false],[LG.kampagne?[...einsatzGegner(LG)]:gegnerFrei(LG),true],[LG.kampagne?einsatzLinie(LG):[],false]])for(const u of l){await pause();try{const v=vorlage(u,f);if(!schon.has(v)){schon.add(v);muster.add(baue(u,f).g)}}catch(e){console.warn('Vorlage',u.art,e)}}
  muster.position.y=-60;sz.add(muster);const teile=[],bilderAlle=new Set();sz.traverse(o=>{if(!o.isMesh||!o.visible)return;teile.push(o);for(const m of[].concat(o.material))for(const k in m)if(m[k]?.isTexture&&m[k].image)bilderAlle.add(m[k])});
- land=L;warmGanz=teile.length+bilderAlle.size;{const da=new Set();for(const o of teile)if([].concat(o.material).some(m=>!da.has(m)&&da.add(m))){await pause();ren.compile(o,cam,sz)}}await gewaermt([...bilderAlle]);await gewaermt(teile);warmTeil=1;sz.remove(muster);kartenbereit=true;aufraeumen().catch(()=>{});
+ land=L;warmGanz=teile.length+bilderAlle.size;{const da=new Set();for(const o of teile)if([].concat(o.material).some(m=>!da.has(m)&&da.add(m))){await pause();ren.compile(o,cam,sz)}}await gewaermt([...bilderAlle]);await gewaermt(teile);warmTeil=1;sz.remove(muster);kartenbereit=true;aufraeumen().catch(()=>{});filmAufheben().catch(()=>{});
  setTimeout(()=>{if(!S.einheiten.length)return;const w=wuerfelStand();ortPlan('ich');wuerfelStand(w)},1500)})();karteDa.catch(e=>{console.error(e);$('ladetext').textContent='Beim Aufbau der Karte ist etwas schiefgegangen. Bitte lade die Seite neu.'});
 const ladeStand=()=>kartenbereit?1:.5*anteil(2)+.3*landTeil+.2*warmTeil;let hoch=0;
 const ladeUhr=setInterval(()=>{const p=hoch=Math.max(hoch,ladeStand()),n=Math.floor(p*100);$('mLade').hidden=p>=1;$('mLade').firstElementChild.textContent=(truppebereit?'Die Karte wird vorbereitet … ':'Die Truppe rückt an … ')+n+' %';$('mLade').lastElementChild.style.transform=`scaleX(${p})`;
