@@ -2,9 +2,10 @@
 import * as THREE from 'three';
 import {JETS} from './jets.js';
 import {zz,leinwand,fleck,netz,M,rohr,verschmelze} from '../hexpanzer/einheiten.js';
+import {LICHT,LICHT_KOPF,LICHT_TEIL} from './licht.js';
 import {stelleHaeuser,stelleBruecken} from './haeuser.js';
 import {DEKO} from './dorf.js';
-import {HX,HZ,hoehe,wolkig,rausch,hash,imWald,feldBei,FELDER,wegAbst,strasseAbst,seeAbst,flussAbst,HAEUSER,WASSER,FLUSS,BRUECKEN,ORTE,FLUGFELD,HUETTEN,flugAbst,HALLE,TURM,BANK,FELSEN,LAGER,STADT,inStadt} from './karte.js';
+import {HX,HZ,hoehe,wolkig,rausch,hash,imWald,feldBei,FELDER,wegAbst,strasseAbst,seeAbst,flussAbst,HAEUSER,WASSER,FLUSS,BRUECKEN,STRASSEN,WEGE,aufBruecke,ORTE,FLUGFELD,HUETTEN,flugAbst,HALLE,TURM,BANK,FELSEN,LAGER,STADT,inStadt} from './karte.js';
 const korn=(grund,toene,n,lang)=>leinwand(1024,(g,w)=>{g.fillStyle=grund;g.fillRect(0,0,w,w);for(let i=0;i<60;i++)fleck(g,w,zz()*w,zz()*w,30+zz()*90,toene[i%toene.length]+'22');for(let i=0;i<n;i++){g.fillStyle=toene[Math.floor(zz()*toene.length)]+'88';g.fillRect(zz()*w,zz()*w,1+zz()*1.6,1+zz()*lang)}});
 const GRAS=korn('#5b6238',['#6f7343','#4a5430','#7d7a4c','#3f4a2a','#686b3c'],60000,7);
 const ERDE=korn('#5c4d38',['#6b5a42','#473a2a','#7a6a50','#3b3225','#665b41'],50000,2.5);
@@ -16,8 +17,8 @@ const zeit={value:0};
 export const RX=2*HX,RZ=2*HZ;const lage=()=>{const t=new THREE.DataTexture(new Uint8Array(RX*RZ),RX,RZ,THREE.RedFormat);t.minFilter=t.magFilter=THREE.LinearFilter;t.unpackAlignment=1;t.needsUpdate=true;return t};
 export const DECKE={uNebel:{value:lage()},uBereich:{value:lage()},uDeck:{value:lage()},uStreu:{value:new THREE.Vector4(0,0,0,0)},uAn:{value:0},uFlug:{value:0},uRing:{value:new THREE.Vector4(0,0,0,0)},uOrte:{value:ORTE.map(o=>new THREE.Vector3(o.x,o.z,0))}};
 DECKE.uBereich.value.image.data.fill(255);DECKE.uNebel.value.image.data.fill(255);
-function decke(s,boden){Object.assign(s.uniforms,DECKE);s.vertexShader=s.vertexShader.replace('#include <fog_pars_vertex>','#include <fog_pars_vertex>\nvarying vec3 vMV;').replace('#include <fog_vertex>','#include <fog_vertex>\nvMV=mvPosition.xyz;');
- s.fragmentShader=s.fragmentShader.replace('#include <fog_pars_fragment>','#include <fog_pars_fragment>\nvarying vec3 vMV;uniform sampler2D uNebel,uBereich,uDeck;uniform vec4 uStreu;uniform float uAn,uFlug;uniform vec4 uRing;uniform vec3 uOrte[3];').replace('#include <fog_fragment>',`
+function decke(s,boden){Object.assign(s.uniforms,DECKE,LICHT);s.vertexShader=s.vertexShader.replace('#include <fog_pars_vertex>','#include <fog_pars_vertex>\nvarying vec3 vMV;').replace('#include <fog_vertex>','#include <fog_vertex>\nvMV=mvPosition.xyz;');
+ s.fragmentShader=s.fragmentShader.replace('#include <fog_pars_fragment>','#include <fog_pars_fragment>\nvarying vec3 vMV;uniform sampler2D uNebel,uBereich,uDeck;uniform vec4 uStreu;uniform float uAn,uFlug;uniform vec4 uRing;uniform vec3 uOrte[3];'+LICHT_KOPF).replace('#include <lights_fragment_end>',LICHT_TEIL).replace('#include <fog_fragment>',`
  {vec2 w=(cameraPosition+transpose(mat3(viewMatrix))*vMV).xz,uv=(w+vec2(${HX}.,${HZ}.))/vec2(${RX}.,${RZ}.);vec3 o=gl_FragColor.rgb;
  float n=texture2D(uNebel,uv).r;if(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.)n=1.;o=mix(o,vec3(dot(o,vec3(.3,.55,.15)))*vec3(.5,.55,.6)+vec3(.012,.02,.03),n*.8);
  if(uAn>0.){float d=texture2D(uBereich,uv).r*1.25;float drin=step(d,1.);o=mix(o,vec3(1.,.87,.5),drin*uAn*${boden?'(.34-.16*d)':'.24'});float fl=texture2D(uDeck,uv).r;/* Flugzeuge: rot kein Rückweg, orange nächste Runde umkehren */if(uFlug>.5){o=mix(o,vec3(1.,.5,.08),drin*step(fl,.737)*step(.502,fl)*.42);o=mix(o,vec3(.95,.1,.06),drin*step(fl,.502)*.5);}else o=mix(o,vec3(.2,.78,.42),drin*uAn*fl*${boden?'.34':'.26'});
@@ -41,7 +42,7 @@ BODEN.onBeforeCompile=s=>{decke(s,true);Object.assign(s.uniforms,{uSplat:{value:
  float w=f.r*3.14159;float u=dot(P,vec2(cos(w),sin(w)));float fu=sin(u*6.2832/1.25)*(1.-smoothstep(.18,.5,fwidth(u)));
  vec3 korn=f.g<.4?vec3(.27,.22,.115):f.g<.75?vec3(.115,.15,.055):vec3(.115,.088,.055);korn*=(.55+.45*el)*(1.+.2*fu)*(.8+.4*s.a);
  vec3 c=mix(gras,erde*vec3(.72,.8,.55),smoothstep(.15,.75,s.g)*.85);c=mix(c,korn,smoothstep(.35,.62,s.r));
- vec3 str=mix(erde*vec3(1.25,1.2,1.1),vec3(dot(erde,vec3(.4)))*vec3(1.75,1.7,1.6)+.035,smoothstep(.3,.7,f.b));c=mix(c,str,smoothstep(.25,.8,s.b)*.92);
+ vec3 str=mix(erde*vec3(1.25,1.2,1.1),vec3(dot(erde,vec3(.4)))*vec3(1.6,1.45,1.22)+.02,smoothstep(.3,.7,f.b));c=mix(c,str,smoothstep(.25,.8,s.b)*.92);
  c=mix(c,erde*vec3(.75,.7,.58),smoothstep(-.6,-1.,vW.y)*step(abs(P.x),${BANK}.));
  diffuseColor.rgb=c;`)};
 /* ---- Pflanzen ---- */
@@ -144,12 +145,32 @@ float well(vec2 l){return wr(vec2(l.x*.55-uZeit*1.05,l.y*1.5))+.6*wr(vec2(l.x*1.
  float h0=well(vL.xy);vec2 hg=vec2(well(vL.xy+vec2(.12,0.))-h0,well(vL.xy+vec2(0.,.12))-h0)/.12*.085;n2=n2*.6-vZ*hg.x-vec2(-vZ.y,vZ.x)*hg.y;
  normal=normalize(normal+(viewMatrix*vec4(n2.x,0.,n2.y,0.)).xyz);`)};
 
+/* ---- Straßen und Feldwege: Bänder mit Bildern vom Spielbesitzer (Pflaster in Bögen, Fahrspuren), folgen dem Verlauf aus karte.js. Nur Aussehen, die Regeln rechnen weiter mit den Abständen. ---- */
+function bandStoff(datei,weg){const t=new THREE.TextureLoader().load(datei);t.colorSpace=THREE.SRGBColorSpace;t.wrapT=THREE.RepeatWrapping;t.anisotropy=16;
+ const m=new THREE.MeshStandardMaterial({map:t,color:weg?new THREE.Color(.95,.9,.82):new THREE.Color(1.22,1.24,1.26),roughness:weg?1:.86,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
+ m.onBeforeCompile=s=>{decke(s,true);s.vertexShader=s.vertexShader.replace('#include <common>','#include <common>\nattribute float quer;varying float vQ;varying vec3 vW;').replace('#include <project_vertex>','#include <project_vertex>\nvQ=quer;vW=(modelMatrix*vec4(transformed,1.)).xyz;');
+  s.fragmentShader=s.fragmentShader.replace('#include <common>','#include <common>\nvarying float vQ;varying vec3 vW;uniform sampler2D uErde;').replace('#include <map_fragment>',`#include <map_fragment>
+ float grob=dot(texture2D(uErde,vW.xz/17.).rgb,vec3(.33))*11.;float q=abs(vQ);diffuseColor.rgb*=.82+.18*grob;
+ ${weg?`float gruen=smoothstep(.0,.045,diffuseColor.g-diffuseColor.r*.97);/* Gras im Bild: dort schaut die Wiese des Spiels durch */diffuseColor.a*=(1.-gruen*mix(.7,1.,smoothstep(.45,.7,q)))*(1.-smoothstep(.72,1.,q+(grob-1.)*.25));`:`diffuseColor.rgb*=mix(.82,1.,smoothstep(0.,.25,abs(q-.42)));diffuseColor.a*=1.-smoothstep(.985,1.,q);`}`);s.uniforms.uErde={value:ERDE}};
+ m.customProgramCacheKey=()=>'band'+weg;return m}
+function strassen(sz){const G=new THREE.Group();G.name='strassen';const laenge=l=>l.reduce((s,p,i)=>i?s+Math.hypot(p[0]-l[i-1][0],p[1]-l[i-1][1]):0,0),QT=[-1,-.6,-.2,.2,.6,1];
+ [[WEGE,2,8.6,'bilder/feldweg.jpg',true],[STRASSEN,2.4,7.55,'bilder/pflaster.jpg',false]].forEach(([liste,halb,kachel,datei,weg],nr)=>{const pp=[],uv=[],qu=[],ix=[];
+  for(const l of[...liste].sort((a,b)=>laenge(a)-laenge(b))){/* gleichmäßige Schritte von etwa 1 m */const q=[];l.forEach((p,i)=>{if(!i){q.push(p);return}const a=l[i-1],n=Math.max(1,Math.round(Math.hypot(p[0]-a[0],p[1]-a[1])));for(let k=1;k<=n;k++)q.push([a[0]+(p[0]-a[0])*k/n,a[1]+(p[1]-a[1])*k/n])});
+   const andere=liste.filter(o=>o!==l),nah=(x,z)=>{let b=9;for(const o of andere)for(let i=1;i<o.length;i++){const[a,c]=o[i-1],[d,e]=o[i],u=d-a,v=e-c,t=Math.min(1,Math.max(0,((x-a)*u+(z-c)*v)/(u*u+v*v||1)));b=Math.min(b,Math.hypot(x-a-u*t,z-c-v*t))}return b};
+   let weit=0,vor=false;q.forEach(([x,z],i)=>{const a=q[Math.max(0,i-3)],b=q[Math.min(q.length-1,i+3)],L=Math.hypot(b[0]-a[0],b[1]-a[1])||1,nx=-(b[1]-a[1])/L,nz=(b[0]-a[0])/L;if(i)weit+=Math.hypot(x-q[i-1][0],z-q[i-1][1]);
+    if(aufBruecke(x,z)!==null||flugAbst(x,z)<.5){vor=false;return}/* an Kreuzungen läuft der Randstein aus */const rand=weg?1:.88+.12*Math.min(1,Math.max(0,(nah(x,z)-2.2)/2.5)),k=pp.length/3;
+    for(const s of QT){const X=x+nx*halb*s,Z=z+nz*halb*s;pp.push(X,hoehe(X,Z)+.035,Z);uv.push(.5+.5*s*rand,weit/kachel);qu.push(s)}
+    if(vor)for(let j=0;j<5;j++){const o=k-6+j,n=k+j;ix.push(o,o+1,n,o+1,n+1,n)}vor=true})}
+  if(!ix.length)return;const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pp,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setAttribute('quer',new THREE.Float32BufferAttribute(qu,1));g.setIndex(ix);g.computeVertexNormals();
+  const n=g.attributes.normal;if(n.getY(8)<0){for(let i=0;i<ix.length;i+=3)[ix[i],ix[i+1]]=[ix[i+1],ix[i]];g.setIndex(ix);g.computeVertexNormals()}
+  const m=new THREE.Mesh(g,bandStoff(datei,weg));m.receiveShadow=true;m.renderOrder=-10+nr;G.add(m)});sz.add(G)}
+
 /* ---- Zusammenbau ---- */
 export function baueLandschaft(sz){
  /* Gitter innen fein, außen grob */
  const g=new THREE.PlaneGeometry(2,2,330,250).rotateX(-Math.PI/2),p=g.attributes.position,dehne=(s,i,a)=>{const b=Math.abs(s);return Math.sign(s)*(b<.72?b/.72*i:i+((b-.72)/.28)**2*(a-i))};
  for(let i=0;i<p.count;i++){const x=dehne(p.getX(i),HX+12,390),z=dehne(p.getZ(i),HZ+12,330);p.setXYZ(i,x,hoehe(x,z),z)}g.computeVertexNormals();
- const boden=new THREE.Mesh(g,BODEN);boden.receiveShadow=true;boden.frustumCulled=false;sz.add(boden);
+ const boden=new THREE.Mesh(g,BODEN);boden.receiveShadow=true;boden.frustumCulled=false;sz.add(boden);strassen(sz);
  {const pp=[],ix=[],lf=[],zu=[];let weit=0;FLUSS.forEach(([x,z],i)=>{if(i)weit+=Math.hypot(x-FLUSS[i-1][0],z-FLUSS[i-1][1]);const a=FLUSS[Math.max(0,i-1)],b=FLUSS[Math.min(FLUSS.length-1,i+1)],l=Math.hypot(b[0]-a[0],b[1]-a[1]),nx=-(b[1]-a[1])/l*8.5,nz=(b[0]-a[0])/l*8.5;pp.push(x+nx,WASSER,z+nz,x-nx,WASSER,z-nz);lf.push(-weit,8.5,0,-weit,-8.5,0);zu.push(-nz/8.5,nx/8.5,-nz/8.5,nx/8.5);if(i){const k=i*2;ix.push(k-2,k,k-1,k,k+1,k-1)}});const w=new THREE.BufferGeometry();w.setAttribute('position',new THREE.Float32BufferAttribute(pp,3));w.setAttribute('normal',new THREE.Float32BufferAttribute(pp.map((_,i)=>i%3===1?1:0),3));w.setAttribute('lauf',new THREE.Float32BufferAttribute(lf,3));w.setAttribute('zug',new THREE.Float32BufferAttribute(zu,2));w.setIndex(ix);const m=new THREE.Mesh(w,NASS);m.frustumCulled=false;m.receiveShadow=true;sz.add(m)}
  const aussenWald=(x,z)=>wolkig(x/38+3.1,z/38+1)>.52&&wegAbst(x,z)>6&&flussAbst(x,z)>12,innen=(x,z)=>Math.abs(x)<HX&&Math.abs(z)<HZ,wald=(x,z)=>innen(x,z)?imWald(x,z):aussenWald(x,z);
  /* Bodenkarte */

@@ -8,6 +8,7 @@ import {knoepfe} from './umzug.js';
 import {KARTE,MODUS,TESTLAUF,PROBE,EINSATZ,GLEICH,ort as ablageOrt,roh,merke,karteFuer,kartenwechsel} from './ablage.js';
 import {neueLage} from './lage.js';
 import {baueLandschaft,himmel,DECKE} from './gelaende.js';
+import {lampenAn,lichtBild,lichtStaerke} from './licht.js';
 import {neueEffekte} from './effekte.js';
 import {neuerKlang,wucht} from './ton.js';
 import {neueMusik} from './musik.js';
@@ -42,7 +43,7 @@ saatSetzen(99);const land=baueLandschaft(sz),fx=neueEffekte(sz,cam),ohrPunkt=new
 const bilder=new Map(),wracks=[];
 const RING=Object.fromEntries([['ich','#e0563a'],['feind','#6fa2e6'],['wahl','#ffe9a0'],['ziel','#ff5a3c']].map(([k,c])=>[k,new THREE.MeshBasicMaterial({color:c,transparent:true,opacity:k==='ich'||k==='feind'?.55:.95,depthWrite:false,toneMapped:false,polygonOffset:true,polygonOffsetFactor:-6,polygonOffsetUnits:-6})])),ringGeo=new THREE.RingGeometry(.93,1,56).rotateX(-Math.PI/2);
 const hochBei=u=>bilder.get(u)?.hoch||0,stabGeo=new THREE.CylinderGeometry(.05,.05,1,6).translate(0,.5,0),STAB={ich:new THREE.MeshBasicMaterial({color:'#ff8a6a',transparent:true,opacity:.5,depthWrite:false}),feind:new THREE.MeshBasicMaterial({color:'#8fb8f5',transparent:true,opacity:.5,depthWrite:false})};
-function umbau(u){const b=bilder.get(u);if(b.g)b.gruppe.remove(b.g);if(schnell){b.g=new THREE.Group();b.v={rohre:[]};b.gruppe.add(b.g);return}Object.assign(b,baue(u,u.seite==='feind'));b.gruppe.add(b.g);b.ring.scale.setScalar(radius(u)+1)}
+function umbau(u){const b=bilder.get(u);if(b.g)b.gruppe.remove(b.g);if(schnell){b.g=new THREE.Group();b.v={rohre:[]};b.gruppe.add(b.g);return}Object.assign(b,baue(u,u.seite==='feind'));b.gruppe.add(b.g);lampenAn(u,b,luft(u));b.ring.scale.setScalar(radius(u)+1)}
 function neuesBild(u){if(u.turm===u.w)u.turm+=ruhe(u);const b={gruppe:new THREE.Group(),neig:new THREE.Quaternion(),spur:[u.x,u.z],da:u.seite==='ich'?1:0};b.ring=new THREE.Mesh(ringGeo,RING[u.seite]);b.hoch=u.oben?HOCH:0;b.bank=0;b.nick=0;b.sturzH=null;if(luft(u)){b.stab=new THREE.Mesh(stabGeo,STAB[u.seite]);sz.add(b.stab)}b.marke=document.createElement('div');b.marke.className='marke '+u.seite;box.append(b.marke);sz.add(b.gruppe,b.ring);bilder.set(u,b);umbau(u);stelle(u,1);beschrifte(u)}
 function bildWeg(u){const b=bilder.get(u);sz.remove(b.gruppe,b.ring);if(b.stab)sz.remove(b.stab);b.marke.remove();bilder.delete(u)}
 const O=new THREE.Vector3(0,1,0),XA=new THREE.Vector3(1,0,0),nY=new THREE.Vector3(),q1=new THREE.Quaternion(),q2=new THREE.Quaternion();
@@ -324,7 +325,7 @@ function ort2(el,p,h){const v=vv.set(p.x,stand(p.x,p.z)+h+hochBei(p),p.z).projec
 /* ================= Schleife ================= */
 let uhr=0;/* Licht, Dunst und Regen gehen weich ineinander über */
 const guss=regen(),wk={r:0,n:0,s:0},SONNIG=new THREE.Color('#b9c0b8'),TRUEB=new THREE.Color('#87919a'),MILCH=new THREE.Color('#c3c9c8');sz.add(guss.m);
-function wetterBild(dt){const k=Math.min(1,dt*1.5);wk.r+=((S.wetter==='regen'||S.wetter==='starkregen')-wk.r)*k;wk.s+=((S.wetter==='starkregen')-wk.s)*k;wk.n+=((S.wetter==='nebel')-wk.n)*k;sonne.intensity=3.1*(1-.62*wk.r-.14*wk.s-.45*wk.n);sz.environmentIntensity=.75-.12*wk.r-.13*wk.s+.08*wk.n;const d=cam.position.distanceTo(ctl.target);sz.fog.near=140-60*wk.r-(140-d*.55)*wk.n;sz.fog.far=430-150*wk.r-70*wk.s-(430-d*3.1)*wk.n;sz.fog.color.copy(SONNIG).lerp(TRUEB,wk.r).lerp(MILCH,wk.n);guss.bild(wk.r,uhr,ctl.target,wk.s)}
+function wetterBild(dt){const k=Math.min(1,dt*1.5);wk.r+=((S.wetter==='regen'||S.wetter==='starkregen')-wk.r)*k;wk.s+=((S.wetter==='starkregen')-wk.s)*k;wk.n+=((S.wetter==='nebel')-wk.n)*k;sonne.intensity=3.1*(1-.62*wk.r-.14*wk.s-.45*wk.n);sz.environmentIntensity=.75-.12*wk.r-.13*wk.s+.08*wk.n;const d=cam.position.distanceTo(ctl.target);sz.fog.near=140-60*wk.r-(140-d*.55)*wk.n;sz.fog.far=430-150*wk.r-70*wk.s-(430-d*3.1)*wk.n;sz.fog.color.copy(SONNIG).lerp(TRUEB,wk.r).lerp(MILCH,wk.n);guss.bild(wk.r,uhr,ctl.target,wk.s);lichtBild(lichtStaerke(wk.r,wk.s,wk.n),Math.min(1,.45*wk.r+.35*wk.s+wk.n),bilder,ctl.target)}
 
 /* Musik nach Ort; im Gefecht grollt ab und zu ferner Geschützdonner */
 const musik=neueMusik({knopf:$('musik')});let fernUhr=14;
