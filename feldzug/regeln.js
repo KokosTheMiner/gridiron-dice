@@ -4,7 +4,7 @@ import {HX,HZ,flussAbst,strasseAbst,pfadAbst,imWald,feldBei,HAEUSER,ORTE,ORT_R,a
 export const NX=2*HX,NZ=2*HZ,N=NX*NZ,mx=i=>i%NX+.5-HX,mz=i=>(i/NX|0)+.5-HZ,zelle=(x,z)=>Math.min(NZ-1,Math.max(0,Math.floor(z+HZ)))*NX+Math.min(NX-1,Math.max(0,Math.floor(x+HX)));
 /* ---- Untergrund: 0 Wiese, 1 Feld, 2 Wald, 3 Straße, 4 Feldweg, 5 Wasser, 6 Haus ---- */
 export const LAND=new Uint8Array(N),LANDNAME=['Wiese','Feld','Wald','Straße','Feldweg','Fluss','Haus','Flugfeld','Fels'];
-const hausAbst=(x,z)=>{let b=99;for(const h of HAEUSER)b=Math.min(b,Math.hypot(x-h[0],z-h[1]));for(const h of HUETTEN)b=Math.min(b,Math.hypot(x-h[0],z-h[1]));return b};
+const HP=new Float64Array([...HAEUSER,...HUETTEN].flatMap(h=>[h[0],h[1]])),hausAbst=(x,z)=>{let b=9801;for(let i=0;i<HP.length;i+=2){const u=x-HP[i],v=z-HP[i+1],d=u*u+v*v;if(d<b)b=d}return Math.sqrt(b)};
 function landBei(i){const x=mx(i),z=mz(i);LAND[i]=aufBruecke(x,z,.4)!==null?3:flussAbst(x,z)<6?5:felsAbst(x,z)<2.6?8:hausAbst(x,z)<2.4?6:flugAbst(x,z)<0?7:strasseAbst(x,z)<2.6?3:pfadAbst(x,z)<2.2?4:imWald(x,z)?2:feldBei(x,z)?1:0}
 /* Wegkosten je Meter; Räder profitieren am meisten von Straßen */
 const KOSTEN={rad:[1.15,1.5,3.4,.5,.68],kette:[1,1.12,2.1,.8,.88],fuss:[1,1.08,1.35,.9,.92]};
@@ -24,7 +24,7 @@ export function wetterBei(nr,runde,plan){const w=wetterRoh(nr,runde,plan);if(w.a
 function wetterRoh(nr,runde,plan){if(plan){let r=runde;for(let i=0;;i++){const[art,d]=plan[i%plan.length];if(r<=d)return{art,dauer:d,noch:d-r+1,dann:plan[(i+1)%plan.length][0]};r-=d}}const F=['sonne','regen','sonne','nebel'];let r=runde;for(let i=0;;i++){const d=3+(nr*7+i*5)%3;if(r<=d)return{art:F[(i+nr-1)%4],dauer:d,noch:d-r+1,dann:F[(i+nr)%4]};r-=d}}
 /* Platz für Fahrzeuge und für Leute zu Fuß: 1 frei, 0 gesperrt */
 const PLATZ={},FURT={},MASSE=[['breit',2.6],['weit',1.9],['eng',.7]];for(const[k]of MASSE){PLATZ[k]=new Uint8Array(N);FURT[k]=new Uint8Array(N)}
-function platzBei(i){const x=mx(i),z=mz(i);for(const[k,r]of MASSE){const p=PLATZ[k][i]=Math.abs(x)>HX-2||Math.abs(z)>HZ-2?0:aufBruecke(x,z,r)!==null?1:flussAbst(x,z)>6+r&&hausAbst(x,z)>2.5+r?1:0;/* Furten: Wasser und Ufer frei */FURT[k][i]=p||(aufBruecke(x,z,-r)===null&&Math.abs(x)<HX-2&&Math.abs(z)<HZ-2&&flussAbst(x,z)<7+r&&hausAbst(x,z)>2.5+r?1:0)}}
+function platzBei(i){const x=mx(i),z=mz(i),haus=hausAbst(x,z);for(const[k,r]of MASSE){const p=PLATZ[k][i]=Math.abs(x)>HX-2||Math.abs(z)>HZ-2?0:aufBruecke(x,z,r)!==null?1:flussAbst(x,z)>6+r&&haus>2.5+r?1:0;/* Furten: Wasser und Ufer frei */FURT[k][i]=p||(aufBruecke(x,z,-r)===null&&Math.abs(x)<HX-2&&Math.abs(z)<HZ-2&&flussAbst(x,z)<7+r&&haus>2.5+r?1:0)}}
 for(let i=0;i<N;i++){landBei(i);platzBei(i)}
 /* ---- Einheiten ---- */
 /* weg: Reichweite je Zug auf Wiese; sicht; von/bis: Schussweite; r: Platzbedarf */

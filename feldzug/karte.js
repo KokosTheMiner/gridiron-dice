@@ -21,10 +21,13 @@ const W3={strassen:[[[-230,10],[-125,9],[-90,10],[-60,14],[-35,12],[-10,8],[12,6
 const W4={strassen:[[[-230,8],[-125,6],[-80,4],[-42,2],[0,2],[40,1],[78,-1],[125,-4],[230,-8]],[[-42,-36],[0,-37],[40,-36],[78,-37]],[[-42,38],[0,39],[40,38],[74,40]],...[-42,0,40,78].map(x=>[[x,x===78?-37:-36.5],[x,-18],[x,x>39?0:2],...(x===78?[]:[[x,20],[x,38.5]])])],wege:[[[0,-37],[5,-80],[0,-210]],[[40,38],[36,80],[44,210]],[[-42,-36],[-62,-20],[-80,4],[-66,26],[-42,38]],[[78,-37],[104,-38],[125,-30],[230,-34]]]};
 export const STRASSEN=F4?W4.strassen.map(w=>linie(w)):F3?W3.strassen.map(w=>linie(w)):F2?W2.strassen.map(w=>linie(w)):[linie([...HAUPT,...gegen(HAUPT).reverse().slice(1)]),linie(DORFW.slice(0,5)),linie(gegen(DORFW.slice(0,5)))];
 export const WEGE=F4?W4.wege.map(w=>linie(w)):F3?W3.wege.map(w=>linie(w)):F2?W2.wege.map(w=>linie(w)):[linie(DORFW.slice(4)),linie(gegen(DORFW.slice(4))),...[SUED,NORD].flatMap(w=>[linie(w),linie(gegen(w))])];
-const strecke=(l,x,z)=>{let b=1e9;for(const w of l)for(let i=1;i<w.length;i++){const[a,c]=w[i-1],[d,e]=w[i],p=d-a,q=e-c,t=Math.min(1,Math.max(0,((x-a)*p+(z-c)*q)/(p*p+q*q||1))),h=(x-a-p*t)**2+(z-c-q*t)**2;if(h<b)b=h}return Math.sqrt(b)};
+/* Abstand zu Linien. Beginnt mit dem Stück, das zuletzt am nächsten war, und überspringt alles, was sicher weiter weg ist: gleiches Ergebnis, viel schneller */
+const strecke=l=>{const s=[];for(const w of l)for(let i=1;i<w.length;i++){const[a,c]=w[i-1],[d,e]=w[i],p=d-a,q=e-c;s.push(a,c,p,q,p*p+q*q||1,Math.min(a,d),Math.max(a,d),Math.min(c,e),Math.max(c,e))}
+ const S=new Float64Array(s),n=S.length;let nah=0;const h=(o,x,z)=>{const a=S[o],c=S[o+1],p=S[o+2],q=S[o+3],t=Math.min(1,Math.max(0,((x-a)*p+(z-c)*q)/S[o+4])),u=x-a-p*t,v=z-c-q*t;return u*u+v*v};
+ return(x,z)=>{let b=h(nah,x,z);for(let o=0;o<n;o+=9){const u=x<S[o+5]?S[o+5]-x:x>S[o+6]?x-S[o+6]:0,v=z<S[o+7]?S[o+7]-z:z>S[o+8]?z-S[o+8]:0;if(u*u+v*v>b+1e-6)continue;const e=h(o,x,z);if(e<b){b=e;nah=o}}return Math.sqrt(b)}};
 /* Abstände einmal im Raster ausrechnen, danach nur noch nachsehen */
 const AX=236,AZ=236,feld=f=>{const w=2*AX+1,h=2*AZ+1,d=new Float32Array(w*h);for(let j=0;j<h;j++)for(let i=0;i<w;i++)d[j*w+i]=f(i-AX,j-AZ);return(x,z)=>{const a=Math.min(w-1.01,Math.max(0,x+AX)),b=Math.min(h-1.01,Math.max(0,z+AZ)),i=a|0,j=b|0,u=a-i,v=b-j,k=j*w+i;return(d[k]*(1-u)+d[k+1]*u)*(1-v)+(d[k+w]*(1-u)+d[k+w+1]*u)*v}};
-export const flussAbst=feld((x,z)=>strecke([FLUSS],x,z)),strasseAbst=feld((x,z)=>strecke(STRASSEN,x,z)),pfadAbst=feld((x,z)=>strecke(WEGE,x,z)),wegAbst=(x,z)=>Math.min(strasseAbst(x,z),pfadAbst(x,z)),seeAbst=(x,z)=>flussAbst(x,z)/FB;
+export const flussAbst=feld(strecke([FLUSS])),strasseAbst=feld(strecke(STRASSEN)),pfadAbst=feld(strecke(WEGE)),wegAbst=(x,z)=>Math.min(strasseAbst(x,z),pfadAbst(x,z)),seeAbst=(x,z)=>flussAbst(x,z)/FB;
 export const WASSER=-1.15;
 /* Brücken: x, z, Richtung der Fahrbahn, halbe Länge, halbe Breite */
 /* Felsrücken teilen das Waldgebirge, drei Durchgänge bleiben frei */
