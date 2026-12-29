@@ -27,4 +27,7 @@ export const pause=(ms=10)=>performance.now()-zuletzt<ms?null:new Promise(f=>{wa
 /* Auspacken nacheinander, dazwischen Luft holen */
 let kette=Promise.resolve();export const nacheinander=f=>{const p=kette.then(async()=>{await new Promise(r=>setTimeout(r));return f()});kette=p.catch(()=>{});return p};
 /* den Film aufheben, wenn alles andere da ist: beim nächsten Start läuft er ohne Leitung (index.html holt ihn) */
-export async function filmAufheben(){if(HIER)return;const v=document.getElementById('paradefilm'),k=await caches.open('feldzug-film'),url=new URL(v.dataset.film,document.baseURI).href;if(await k.match(url))return;const r=await fetch(url,{priority:'low'});if(r.status!==200)return;const b=await r.blob();for(const a of await k.keys())await k.delete(a);await k.put(url,new Response(b,{headers:{'Content-Type':'video/mp4'}}))}
+export async function filmAufheben(){if(HIER)return;const v=document.getElementById('paradefilm'),k=await caches.open('feldzug-film'),url=new URL(v.dataset.film,document.baseURI).href;if(await k.match(url))return;
+ /* hat der Browser schon einen Teil, kann er 206 melden, obwohl alles da ist: es zählt die Größe */
+ let b=null;for(const cache of['default','reload']){const r=await fetch(url,{priority:'low',cache}),ganz=+(r.headers.get('content-range')?.split('/')[1]||r.headers.get('content-length'));if(!r.ok)return;const c=await r.blob();if(c.size>1e6&&c.size===ganz){b=c;break}}if(!b)return;
+ for(const a of await k.keys())await k.delete(a);await k.put(url,new Response(b,{headers:{'Content-Type':'video/mp4'}}))}
