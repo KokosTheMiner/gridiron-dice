@@ -150,8 +150,7 @@ export const PLAENE={1:{
   ['Wetter','Zwei Runden Nebel, drei Runden Sonne, dann Regen. Im Nebel seht ihr den Gegner erst spät.']]},
 8:{
  film:{datei:'hq-nacht',funk:['Hier Agent Mühlbach. Mitternacht, und unter der Laterne steht General Voodoo.','Er raucht, und aus dem Rauch kommen Soldaten. Ich habe zweimal nachgezählt.','Das ist der letzte Einsatz. Bringt es zu Ende!']},
- /* bis der neue Siegesfilm bei Nacht da ist, läuft der alte ohne Voodoo */
- siegfilm:{datei:'hq-frei',titel:'Der Feldzug ist gewonnen',funk:['Hier Stab. Das Hauptquartier ist gefallen, der Feldzug ist gewonnen!','Von General Voodoo fehlt jede Spur. Wir haben nur seinen Zigarrenrauch gefunden.','Ich fürchte, den sehen wir wieder. Danke, euch allen!'],danach:WINTER},
+ siegfilm:{datei:'hq-voodoo-weg',oben:true,titel:'Der Feldzug ist gewonnen',funk:['Hier Stab. Das Hauptquartier ist gefallen, der Feldzug ist gewonnen!','Von General Voodoo fehlt jede Spur. Nur seine Zigarre liegt noch da, und die glimmt.','Ich fürchte, den sehen wir wieder. Danke, euch allen!'],danach:WINTER},
  orte:[['Marktplatz',0,2],['Kirchviertel',40,-36],['Hauptquartier',78,-1]],
  kreise:{
   krall:{x:41,z:-36,r:16,name:'★ General Krall',k:['infanterie','general','panzerjaeger'],label:[2,-19]},

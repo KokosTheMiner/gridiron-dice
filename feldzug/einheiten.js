@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 let jetztRang=0;
-export const saatSetzen=n=>{saat=n};
+export const saatSetzen=n=>{saat=n},saatStand=()=>saat;
 /* ---------- Texturen ---------- */
 let saat=7;const zz=()=>(saat=(saat*16807)%2147483647)/2147483647;
 function leinwand(n,f){const c=document.createElement('canvas');c.width=c.height=n;f(c.getContext('2d'),n);const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=8;return t}

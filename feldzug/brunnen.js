@@ -6,7 +6,7 @@ import {hoehe} from './karte.js';
 import {festesLicht,laternenGlas,leuchtPunkte} from './licht.js';
 import {DEKO} from './dorf.js';
 export const brunnenUhr={value:0};
-export const brunnenDatei=DEKO.some(d=>d[0]==='dorfbrunnen')?hole('haus/brunnen'):null;brunnenDatei?.catch(()=>{});
+export const holeBrunnen=()=>DEKO.some(d=>d[0]==='dorfbrunnen')?hole('haus/brunnen',2):null;
 const J='.885',LAMPE=3.98;
 /* Ringe laufen von den vier Auftreffstellen weg, dazu schaukelt das Becken; g ist das Gefälle für den Glanz */
 const WELLEN=`uniform float uUhr;

@@ -2,17 +2,17 @@
    Platz, Drehung und Sperrfläche kommen unverändert aus karte.js. */
 import * as THREE from 'three';
 import {hole} from './auspacken.js';
+import {pause} from './laden.js';
 import {hoehe,hash,wegAbst,BRUECKEN,FLUGFELD} from './karte.js';
 import {fenster,festesLicht,laternenGlas,leuchtPunkte} from './licht.js';
-import {brunnenDatei,stelleBrunnen} from './brunnen.js';
+import {holeBrunnen,stelleBrunnen} from './brunnen.js';
 import {ALPEN,HAUSART,DEKO,LATERNEN,WAND} from './dorf.js';
 /* Drehung: von den vier Seiten schaut die Haustür (+x) zum nächsten Weg */
 function richtung(x,z,dreh){let b=1e9,w=dreh;for(let k=0;k<4;k++){const a=dreh+k*Math.PI/2,d=wegAbst(x+Math.cos(a)*5,z-Math.sin(a)*5);if(d<b-.05){b=d;w=a}}return w}
-/* schon beim Laden der Seite holen, damit alles beim Spielstart steht: eine Datei je Modell */
-const FELDART=s=>FLUGFELD[s].gross?'flugfeld_grosser_hangar':'flugfeld_hangar',dateien=new Map();
-for(const art of[...HAUSART,...DEKO.map(d=>d[0]).filter(a=>a!=='dorfbrunnen'),FELDART('ich'),FELDART('feind')]){const n=ALPEN[art]?.datei||art;if(!dateien.has(n)){const p=hole('haus/'+n);p.catch(()=>{});dateien.set(n,p)}}
+/* eine Datei je Modell */
+const FELDART=s=>FLUGFELD[s].gross?'flugfeld_grosser_hangar':'flugfeld_hangar',dateien=new Map();let brueckenDatei=null,brunnenDatei=null,laternenDatei=null;const still=p=>{p?.catch(()=>{});return p};
+export function holeHaeuser(){brueckenDatei=still(BRUECKEN.length?hole('haus/bruecken',2):null);brunnenDatei=still(holeBrunnen());laternenDatei=still(hole('haus/laternen',2));for(const art of[...HAUSART,...DEKO.map(d=>d[0]).filter(a=>a!=='dorfbrunnen'),FELDART('ich'),FELDART('feind')]){const n=ALPEN[art]?.datei||art;if(!dateien.has(n)){dateien.set(n,still(hole('haus/'+n,2)))}}}
 /* Brücken vom Spielbesitzer, schon auf 21 x 7,8 m und die Wölbung aus karte.js (aufBruecke) gebracht */
-const brueckenDatei=BRUECKEN.length?hole('haus/bruecken',2):null;brueckenDatei?.catch(()=>{});
 /* Laternen auf den Brücken: Abstand längs von der Mitte und Höhe über der Fahrbahn */
 const BRUECKENLICHT={steinbruecke:[[3.31,9.95],2.72],holzbruecke:[[3.49,10.24],3.17]};
 export async function stelleBruecken(sz,liste,stoff){const glb=await brueckenDatei,G=new THREE.Group();G.name='bruecken';const punkte=[];for(const[x,z,w]of liste){const art=x===0&&z===0?'steinbruecke':'holzbruecke',o=glb.scene.children.find(c=>c.name===art);if(!o)throw new Error('Brücke fehlt: '+art);
@@ -28,16 +28,15 @@ export async function stelleHaeuser(sz,plaetze,stoff,nass){const brunnen=await b
  const flut=[];for(const[x,z,w]of je.get('flutlichtmast')||[]){const y=hoehe(x,z)+20.3*ALPEN.flutlichtmast.gr;for(const q of[-1,0,1])flut.push(x+Math.cos(w)*.7+Math.sin(w)*q,y,z-Math.sin(w)*.7+Math.cos(w)*q,1.5);festesLicht(x+Math.cos(w)*11,z-Math.sin(w)*11,17,.85)}if(flut.length)G.add(leuchtPunkte(flut));
  for(const s of['ich','feind']){const f=FLUGFELD[s];festesLicht(f.x+(f.gross?0:11.6*f.k),f.z-11*f.k,f.gross?16:8,.6)}
  const M=new THREE.Matrix4(),Q=new THREE.Quaternion(),O=new THREE.Vector3(),S=new THREE.Vector3(),Y=new THREE.Vector3(0,1,0);
- await Promise.all([...je].map(async([art,l])=>{let glb;try{glb=await dateien.get(ALPEN[art]?.datei||art)}catch(f){console.warn('Haus',art,f);return}const o=glb.scene.children.find(c=>c.name===art);if(!o){console.warn('Haus fehlt',art);return}const r=new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3()).x*.4;
+ await Promise.all([...je].map(async([art,l])=>{let glb;try{glb=await dateien.get(ALPEN[art]?.datei||art)}catch(f){console.warn('Haus',art,f);return}const o=glb.scene.children.find(c=>c.name===art);if(!o){console.warn('Haus fehlt',art);return}await pause();const r=new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3()).x*.4;
   o.traverse(m=>{if(!m.isMesh)return;const s=m.material.name,glas=/(Fensterglas|Hallenfenster)$/.test(s),n=stoff(new THREE.MeshStandardMaterial({map:m.material.map,color:m.material.color,roughness:glas?.35:.92,side:m.material.side,transparent:m.material.transparent,opacity:m.material.opacity}));if(n.map)n.map.anisotropy=16;if(s.endsWith('_Licht'))laternenGlas(n);else fenster(n,art,glas,m.geometry);
    const I=new THREE.InstancedMesh(m.geometry,n,l.length);l.forEach(([x,z,w,k,kz=1,fest],j)=>{/* am Hang etwas tiefer setzen, damit keine Ecke schwebt */const h=hoehe(x,z),t=Math.min(h,...[0,1,2,3].map(q=>hoehe(x+Math.cos(q*1.571+w)*r*k,z+Math.sin(q*1.571+w)*r*k)));I.setMatrixAt(j,M.compose(O.set(x,fest??(h+t)/2+.02,z),Q.setFromAxisAngle(Y,w),S.set(k,k,k*kz)))});
    I.castShadow=I.receiveShadow=true;I.computeBoundingSphere();G.add(I);
    if(art==='wassermuehle')muehle(glb,I,n,nass,G)})}));
  /* Lichtschein vor den Häusern */
  plaetze.forEach(([x,z],i)=>{if(!['alter_holzstadel','alter_kornspeicher'].includes(HAUSART[i]))festesLicht(x,z,7.5,.62)});for(const[art,x,z,,r]of DEKO)if(['palais','kleine_kirche','jugendstilvilla','jagdschloss','bauerngehoeft','flugfeldtower','lagerwachturm','lagerbaracke1','lagerbaracke2'].includes(art))festesLicht(x,z,r+6,.7);for(const[art,x,z]of DEKO)if(art==='wassermuehle')festesLicht(x,z,8,.6);
- stelleLaternen(G,je,stoff).catch(f=>console.warn('Laternen',f));sz.add(G);return G}
+ await stelleLaternen(G,je,stoff).catch(f=>console.warn('Laternen',f));sz.add(G);return G}
 /* Laternen an Straßen und Hauswänden, je Bauart ein Aufruf */
-const laternenDatei=hole('haus/laternen');laternenDatei.catch(()=>{});
 async function stelleLaternen(G,je,stoff){const glb=await laternenDatei,plan={laterne1:[],laterne3:[],wandlaterne:[]},punkte=[],Y=new THREE.Vector3(0,1,0),mat=(x,y,z,w,k)=>new THREE.Matrix4().compose(new THREE.Vector3(x,y,z),new THREE.Quaternion().setFromAxisAngle(Y,w),new THREE.Vector3(k,k,k));
  const KOPF={laterne1:[[0,3.71,0]],laterne3:[[0,3.61,0],[0,3.52,-.83],[0,3.52,.83]],wandlaterne:[[0,1.13,-.91]]},v=new THREE.Vector3(),setz=(art,M,gross,r,k)=>{plan[art].push(M);KOPF[art].forEach((p,i)=>{v.set(...p).applyMatrix4(M);punkte.push(v.x,v.y,v.z,gross);if(!i)festesLicht(v.x,v.z,r,k)})};
  for(const[art,x,z,w]of LATERNEN)setz(art,mat(x,hoehe(x,z)-.03,z,w,.66),art==='laterne3'?.8:1,art==='laterne3'?9.5:8,art==='laterne3'?1:.85);

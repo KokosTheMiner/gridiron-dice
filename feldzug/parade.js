@@ -1,4 +1,5 @@
-/* Hauptmenü: Militärparade. Hinten ein Bild vom Paradeplatz, auf der Tribüne salutieren die Generäle, vorne fährt die eigene Truppe in 3D vorbei. */
+/* Vorlage für den Paradefilm im Hauptmenü (filme/parade.mp4), im Spiel selbst nicht geladen. Neu aufnehmen: feldzug-rohfilme/paradefilm.js.
+   Militärparade: Hinten ein Bild vom Paradeplatz, auf der Tribüne salutieren die Generäle, vorne fährt die eigene Truppe in 3D vorbei. */
 import * as THREE from 'three';
 import {baue,bauart} from './modelle.js';
 import {leereMannschaft} from './truppe.js';
@@ -23,7 +24,8 @@ const GRUPPEN=[{y:309.5,h:39,ton:'#ecc9ae',wer:[['billanzia',507,.97,-.8,0],['me
 const BREIT={stahl:2};
 /* sitzt im Rollstuhl: so viel vom Bild verschwindet hinter der Brüstung */
 const TIEFER={methusalem:.24};
-export function neueParade({ren,env,name}){
+export function neueParade({ren,env,name,schleife=0}){
+ /* schleife: Länge in Sekunden, nach der alles wieder gleich aussieht */const takt=w=>schleife?Math.round(w*schleife/6.283185307179586)*6.283185307179586/schleife:w;let flug=0;
  const P={offen:false,auf,zu,bild};let hg=null,ortho,sz,cam,zug=[],liste=[],naechste=0,jets=[],jetListe=[],jetUhr=6,staub=[],figuren=[],uhr=0,schild='';
  const lade=n=>{const t=new THREE.TextureLoader().load(new URL('./bilder/'+n+'?v=3',import.meta.url).href);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t};
  function bauen(){hg=new THREE.Scene();ortho=new THREE.OrthographicCamera(0,1,0,-1,-10,10);
@@ -34,7 +36,7 @@ export function neueParade({ren,env,name}){
    m.scale.set(r.h*gr*br*312/384,h,1);m.position.set(x,-r.y+h/2,0);m.rotation.z=neig*Math.PI/180;m.renderOrder=i*2+1-hinten;hg.add(m);figuren.push({m,x,y:m.position.y,t:k*2.3+i,w:neig*Math.PI/180,f:.7+(k*37%11)*.07})}));
   sz=new THREE.Scene();sz.environment=env;sz.environmentIntensity=.42;cam=new THREE.PerspectiveCamera();cam.position.set(0,HOCH,0);
   const boden=new THREE.Mesh(new THREE.PlaneGeometry(260,260),new THREE.ShadowMaterial({opacity:.55}));boden.rotation.x=-Math.PI/2;boden.receiveShadow=true;sz.add(boden);
-  const sonne=new THREE.DirectionalLight('#ffa566',3.2);sonne.position.set(-16,24,8);sonne.target.position.set(-2,0,-16);sonne.castShadow=true;sonne.shadow.mapSize.set(2048,2048);Object.assign(sonne.shadow.camera,{left:-34,right:34,top:26,bottom:-26,near:1,far:110});sonne.shadow.bias=-.0006;sonne.shadow.normalBias=.04;sz.add(sonne,sonne.target);
+  const sonne=new THREE.DirectionalLight('#ffa566',3.2);sonne.position.set(-16,24,8);sonne.target.position.set(-2,0,-16);sonne.castShadow=true;sonne.shadow.mapSize.setScalar(schleife?4096:2048);Object.assign(sonne.shadow.camera,{left:-34,right:34,top:26,bottom:-26,near:1,far:110});sonne.shadow.bias=-.0006;sonne.shadow.normalBias=.04;sz.add(sonne,sonne.target);
   const front=new THREE.DirectionalLight('#ffdcbc',1.6);front.position.set(12,9,16);front.target.position.set(0,0,-20);sz.add(front,front.target,new THREE.HemisphereLight('#c9735a','#4a3630',.7));
   const c=Object.assign(document.createElement('canvas'),{width:64,height:64}),g=c.getContext('2d'),v=g.createRadialGradient(32,32,2,32,32,31);v.addColorStop(0,'rgba(255,255,255,.55)');v.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=v;g.fillRect(0,0,64,64);const t=new THREE.CanvasTexture(c);
   for(let i=0;i<46;i++){const s=new THREE.Sprite(new THREE.SpriteMaterial({map:t,color:'#9a7763',transparent:true,opacity:0,depthWrite:false}));s.visible=false;sz.add(s);staub.push({s,t:1,v:new THREE.Vector3()})}}
@@ -57,13 +59,13 @@ export function neueParade({ren,env,name}){
   const gr=ren.getSize(new THREE.Vector2()),a=gr.x/gr.y,h=Math.min(SICHT/a,UNTEN),w=h*a,x1=BB,x0=x1-w,y1=UNTEN,y0=y1-h;
   Object.assign(ortho,{left:x0,right:x1,top:-y0,bottom:-y1});ortho.updateProjectionMatrix();
   const n=.5;cam.projectionMatrix.makePerspective((x0-MITTE)/F*n,(x1-MITTE)/F*n,(HORIZONT-y0)/F*n,(HORIZONT-y1)/F*n,n,300,cam.coordinateSystem);cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
-  for(const f of figuren){f.m.position.y=f.y+Math.sin(uhr*1.5*f.f+f.t)*.22-.6;f.m.position.x=f.x+Math.sin(uhr*.6*f.f+f.t*2)*.35;f.m.rotation.z=f.w+Math.sin(uhr*.5*f.f+f.t)*.006}
+  for(const f of figuren){f.m.position.y=f.y+Math.sin(uhr*takt(1.5*f.f)+f.t)*.22-.6;f.m.position.x=f.x+Math.sin(uhr*takt(.6*f.f)+f.t*2)*.35;f.m.rotation.z=f.w+Math.sin(uhr*takt(.5*f.f)+f.t)*.006}
   /* höchstens ein neues Fahrzeug je Bild, damit nichts ruckelt */
   let neu=true,vorn=null;for(const e of zug){e.s-=TEMPO*dt;if(!e.b&&neu){neu=false;e.u=liste[naechste++%liste.length];e.b=stelle(e.u);e.b.g.rotation.y=-Math.atan2(-weg.z,-weg.x)}
-   if(!e.b)continue;const g=e.b.g;g.position.copy(NAH).addScaledVector(weg,e.s);g.position.y=Math.sin(uhr*9+e.s*2)*.012;g.rotation.z=Math.sin(uhr*5+e.s)*.0035;if(e.s<46&&Math.random()<dt*2.6)wolke(g.position.clone().addScaledVector(weg,1.8));if(e.s>-2&&e.s<9&&(!vorn||e.s<vorn.s))vorn=e}
+   if(!e.b)continue;const g=e.b.g;g.position.copy(NAH).addScaledVector(weg,e.s);g.position.y=Math.sin(uhr*takt(9)+e.s*2)*.012;g.rotation.z=Math.sin(uhr*takt(5)+e.s)*.0035;if(e.s<46&&Math.random()<dt*2.6)wolke(g.position.clone().addScaledVector(weg,1.8));if(e.s>-2&&e.s<9&&(!vorn||e.s<vorn.s))vorn=e}
   if(zug.length&&zug[0].s<-11){raus(zug.shift());zug.push({s:zug.at(-1).s+ABSTAND,b:null,u:null})}
   if(vorn){const u=vorn.u,t=name(u)+(u.general?', geführt von '+u.general.name:'');if(t!==schild){schild=t;document.getElementById('mParade').textContent=t}}
-  jetUhr-=dt;if(jetUhr<0&&!jets.length){jetUhr=22;for(let i=0;i<3;i++){const b=stelle(jetListe[i%jetListe.length]);b.g.position.set(-62-(i?8:0),17+(i===1?1.2:0),-75+(i===1?-7:i===2?6:0));if(b.rad)b.rad.visible=false;jets.push({b})}}
+  jetUhr-=dt;if(jetUhr<0&&!jets.length){jetUhr=schleife?jetUhr+schleife/3:22;flug++;for(let i=0;i<3;i++){const b=stelle(jetListe[(schleife&&i<1?flug:i)%jetListe.length]);b.g.position.set(-62-(i?8:0),17+(i===1?1.2:0),-75+(i===1?-7:i===2?6:0));if(b.rad)b.rad.visible=false;jets.push({b})}}
   for(const j of jets){j.b.g.position.x+=dt*34;}if(jets.length&&jets.every(j=>j.b.g.position.x>70)){jets.forEach(raus);jets=[]}
   for(const f of staub){if(f.t>=1)continue;f.t+=dt/2.4;if(f.t>=1){f.s.visible=false;continue}f.s.position.addScaledVector(f.v,dt);f.s.scale.setScalar(1.2+f.t*3.4);f.s.material.opacity=.3*(1-f.t)*Math.min(1,f.t*6)}
   ren.autoClear=false;ren.clear();ren.render(hg,ortho);ren.clearDepth();ren.render(sz,cam);ren.autoClear=true}

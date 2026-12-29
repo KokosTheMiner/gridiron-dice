@@ -1,0 +1,2 @@
+/* Zeitplan zum Paradefilm: ab Sekunde, was gerade vorbeifährt. Entsteht mit feldzug-rohfilme/paradefilm.js */
+export const ANSAGEN=[[0,'Lastwagen mit Truppen'],[.72,'Aufklärer'],[6,'Leichter Panzer'],[11.3,'Artillerie'],[16.58,'Pioniere'],[21.86,'Lastwagen mit Truppen'],[27.15,'Schwerer Panzer'],[32.43,'Flak'],[37.73,'Sturmpanzer'],[43.01,'Panzerjäger'],[48.29,'Mittlerer Panzer'],[53.58,'Lastwagen mit Truppen']];
