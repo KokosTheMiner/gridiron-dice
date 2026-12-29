@@ -31,7 +31,7 @@ export function neueLage({menue,depot,plan,frisch,sichern,ren,env,klang}){const 
  function zu(){if(L.offen)buero?.zu();L.offen=false;w.hidden=true;document.body.classList.remove('imlager')}
  function ortBei(e){const p=buero.punkt(e);return p&&zurWahl(st).find(n=>n!==st.nr&&Math.hypot(EINSAETZE[n-1].lage[0]-p.x,EINSAETZE[n-1].lage[1]-p.y)<30)}
  function waehle(n){waehleEinsatz(st,n);sichern(st);male()}
- function neueFrage(){return confirm('Kampagne wirklich neu beginnen? Truppe, Geld, Prestige und Belohnungen gehen verloren.')}
+ function neueFrage(){return confirm('Kampagne wirklich neu beginnen? Dein jetziger Stand bleibt unter „Spielstände“ als anderer Weg erhalten.')}
 /* Schwierigkeit: vor dem ersten Sieg frei wählbar, danach nur noch leichter */
  const anteil=(f,n)=>f===1?'':(f>1?'25 % mehr ':'25 % weniger ')+n;
  function schwierig(){const n=stufeVon(st),fest=stufeFest(st),[,g,p]=SCHWER[n],t=[anteil(g,'Geld'),anteil(p,'Prestige')].filter(Boolean).join(' und ');return`<dt><label for="lStufe">Schwierigkeit</label></dt><dd><select id="lStufe" ${fest&&!n?'disabled':''}>${SCHWER.map((s,i)=>fest&&i>n?'':`<option value="${i}" ${i===n?'selected':''}>${s[0]}</option>`).join('')}</select> <small>${t?t+' je Sieg.':'Geld und Prestige wie vorgesehen.'} ${fest?n?'Du kannst es nur noch leichter stellen.':'':'Nach dem ersten Sieg geht es nur noch leichter.'}</small></dd>`}
