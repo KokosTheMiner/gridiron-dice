@@ -7,6 +7,7 @@ import {holeHaeuser,stelleHaeuser,stelleBruecken} from './haeuser.js';
 import {pause} from './laden.js';
 import {DEKO} from './dorf.js';
 import {brunnenUhr} from './brunnen.js';
+import {holeBaeume,baumArten,nahTausch} from './baeume.js';
 import {RASEN,KIES,SOCKEL,WIESE,neueWiese,wuchs,baueSockel} from './bewuchs.js';
 import {HX,HZ,hoehe,wolkig,rausch,hash,imWald,feldBei,FELDER,wegAbst,strasseAbst,seeAbst,flussAbst,HAEUSER,WASSER,FLUSS,BRUECKEN,STRASSEN,WEGE,aufBruecke,ORTE,platzAbst,HUETTEN,BAUTEN,HALLE,BANK,FELSEN,LAGER,STADT,inStadt} from './karte.js';
 const korn=(grund,toene,n,lang)=>leinwand(1024,(g,w)=>{g.fillStyle=grund;g.fillRect(0,0,w,w);for(let i=0;i<60;i++)fleck(g,w,zz()*w,zz()*w,30+zz()*90,toene[i%toene.length]+'22');for(let i=0;i<n;i++){g.fillStyle=toene[Math.floor(zz()*toene.length)]+'88';g.fillRect(zz()*w,zz()*w,1+zz()*1.6,1+zz()*lang)}});
@@ -71,7 +72,7 @@ function nadelkrone(hoch,breit){const l=[];const st=11;for(let s=0;s<st;s++){con
  for(let i=0;i<3;i++){const a=i*1.05;l.push({e:[[-.16,.78],[.16,.78],[.1,1.04],[-.1,1.04]].map(([q,y])=>[Math.cos(a)*q*breit,hoch*y,Math.sin(a)*q*breit]),n:[0,1,0],h:.95})}return karten(l)}
 const buschel=(b,h,n)=>karten(Array.from({length:n},(_,i)=>{const a=i/n*Math.PI,x=Math.cos(a)*b/2,z=Math.sin(a)*b/2;return{e:[[-x,-.04,-z],[x,-.04,z],[x,h,z],[-x,h,-z]],n:[0,1,0],h:1}}));
 const ARTEN=[];for(let i=0;i<3;i++)ARTEN.push({krone:laubkrone(3+i*.25,1.15+i*.12),stamm:new THREE.CylinderGeometry(.07,.13,2,6).translate(0,1,0),mat:MLAUB});for(let i=0;i<2;i++)ARTEN.push({krone:nadelkrone(3.6+i*.5,1.0+i*.1),stamm:new THREE.CylinderGeometry(.04,.11,2.8,6).translate(0,1.4,0),mat:MNADEL});
-const BUSCH={krone:laubkrone(1.1,.62),mat:MLAUB};
+const BUSCH={krone:laubkrone(1.1,.62),mat:MLAUB};/* Höhe der gemalten Bäume, daran richten sich die eigenen */ARTEN.forEach(a=>{a.krone.computeBoundingBox();a.gross=a.krone.boundingBox.max.y});
 const WEIZEN={krone:buschel(.85,.6,2),mat:MKORN},GRUEN={krone:buschel(.7,.36,2),mat:MRUEBE},GRASB={krone:buschel(.6,.34,2),mat:MGRAS};neueWiese(pflanze);
 const STEINE={krone:(()=>{const g=new THREE.IcosahedronGeometry(.3,1),p=g.attributes.position;for(let i=0;i<p.count;i++){const s=.8+.4*rausch(p.getX(i)*6+9,p.getY(i)*6+p.getZ(i)*5+9);p.setXYZ(i,p.getX(i)*s*1.3,p.getY(i)*s*.7,p.getZ(i)*s)}g.computeVertexNormals();return g})(),mat:FELS};
 
@@ -142,7 +143,7 @@ function strassen(sz){const G=new THREE.Group();G.name='strassen';const laenge=l
 
 /* ---- Zusammenbau ---- */
 /* rechnet in kleinen Stücken, damit Menü und Depot daneben flüssig bleiben. Der Zufall (zz) gehört dabei nur der Landschaft: Bäume stehen immer gleich. fortschritt(0 bis 1) */
-export async function baueLandschaft(sz,fortschritt=()=>{}){holeHaeuser();let saat=99;const luft=async f=>{const p=pause();if(!p)return;saat=saatStand();fortschritt(f);await p;saatSetzen(saat)};await pause(0);saatSetzen(99);
+export async function baueLandschaft(sz,fortschritt=()=>{}){holeHaeuser();holeBaeume();let saat=99;const luft=async f=>{const p=pause();if(!p)return;saat=saatStand();fortschritt(f);await p;saatSetzen(saat)};await pause(0);saatSetzen(99);
  /* Gitter innen fein, außen grob */
  const g=new THREE.PlaneGeometry(2,2,330,250).rotateX(-Math.PI/2),p=g.attributes.position,dehne=(s,i,a)=>{const b=Math.abs(s);return Math.sign(s)*(b<.72?b/.72*i:i+((b-.72)/.28)**2*(a-i))};
  for(let i=0;i<p.count;i++){if(i%800===0)await luft(.12*i/p.count);const x=dehne(p.getX(i),HX+12,390),z=dehne(p.getZ(i),HZ+12,330);p.setXYZ(i,x,hoehe(x,z),z)}g.computeVertexNormals();await luft(.13);
@@ -169,16 +170,21 @@ export async function baueLandschaft(sz,fortschritt=()=>{}){holeHaeuser();let sa
   /* in der Stadt wächst es zwischen den Häusern dichter */if(STADT)for(let i=0;i<n2;i++){if(i%200===0)await luft(.88);const x=-52+z2()*150,z=(z2()*2-1)*49,k=z2(),r=z2(),f=[.8+z2()*.34,.86+z2()*.26,.74+z2()*.3];if(rausch(x*.3+5,z*.3)>.3&&wegAbst(x,z)>2.8+rausch(x*.25+9,z*.25)*2.6&&!feldBei(x,z)&&!imWald(x,z))setze(wuchs(x,z),x,z,.6+k*.6,0,.7+r*.45,f,r*6.283)}}
  /* Schilf und Büsche am Ufer */
  for(let i=0;i<5200*BANK/75;i++){if(i%300===0)await luft(.88);const x=(zz()*2-1)*BANK*.64,z=(zz()*2-1)*(HZ+40),f=flussAbst(x,z);if(f<6||f>9.6||wegAbst(x,z)<5||rausch(x*.18+4,z*.18)<.42)continue;if(zz()<.035)setze(BUSCH,x,z,1+zz(),1);else setze(GRASB,x,z,1.5+zz()*1.1,1,1.7+zz()*.9,[.9,.95,.62])}
+ /* eigene Bäume: auf der Karte alle Nadelbäume als Tannen, im Wald Eichen und Pappeln (am Fluss mehr Pappeln), frei stehend Kirschbäume bei den Häusern, Säulenpappeln an den Wegen, sonst breite Eichen. Platz bleibt, die Höhe richtet sich nach dem gemalten Baum */
+ {const B=await baumArten(pflanze),HOCH={tanne:1.05,kirsche:.95,eiche_wald:1.12,pappel_wald:1.28,eiche_frei:1.1,pappel_saeule:1.55};
+  const wahl=p=>{const h=hash(p.x*2.3+5,p.z*3.1),haus=inStadt(p.x,p.z)||HAEUSER.some(q=>Math.hypot(p.x-q[0],p.z-q[1])<24);if(imWald(p.x,p.z))return h<(flussAbst(p.x,p.z)<26?.65:wolkig(p.x/17+7,p.z/17)>.55?.5:.2)?'pappel_wald':'eiche_wald';return haus?(h<.6?'kirsche':'eiche_frei'):wegAbst(p.x,p.z)<10&&h<.7?'pappel_saeule':'eiche_frei'};
+  ARTEN.forEach((a,i)=>{const alt=lager.get(a);if(!alt)return;for(let k=1;k<13;k++)alt[k]=alt[k].filter(p=>{const n=i>2?'tanne':wahl(p),z=B[n];if(!z)return true;if(!lager.has(z))lager.set(z,Array.from({length:13},()=>[]));p.s*=a.gross*HOCH[n];lager.get(z)[k].push(p);return false})});await luft(.9)}
  const mm=new THREE.Matrix4(),qq=new THREE.Quaternion(),q2=new THREE.Quaternion(),hoch=new THREE.Vector3(0,1,0),vp=new THREE.Vector3(),vs=new THREE.Vector3(),achse=new THREE.Vector3(),RG=4,kacheln=new Map(),laeden=[];const merke=(lad,j)=>{const p=lad.l[j],s=Math.floor(p.x/RG)+','+Math.floor(p.z/RG);if(!kacheln.has(s))kacheln.set(s,[]);kacheln.get(s).push([lad,j])};
- const stelle=(lad,j)=>{const p=lad.l[j];if(p.weg){mm.makeScale(0,0,0).setPosition(p.x,-9,p.z);for(const m of lad.ms){m.setMatrixAt(j,mm);m.instanceMatrix.addUpdateRange(j*16,16);m.instanceMatrix.needsUpdate=true}return}qq.setFromAxisAngle(hoch,p.dreh);let sy=p.s*p.hoch;if(p.lage){if(p.knick===2)qq.premultiply(q2.setFromAxisAngle(achse.set(Math.sin(p.lage),0,-Math.cos(p.lage)).negate(),1.42));else sy*=.2}mm.compose(vp.set(p.x,hoehe(p.x,p.z)-.05+(p.lage&&p.knick===2?.25:0),p.z),qq,vs.set(p.s,sy,p.s));for(const m of lad.ms){m.setMatrixAt(j,mm);if(lad.fertig)m.instanceMatrix.addUpdateRange(j*16,16);m.instanceMatrix.needsUpdate=true}};
- for(const[art,teile]of lager)for(let k=0;k<teile.length;k++){const l=teile[k];if(!l.length)continue;await luft(.92);const ms=[new THREE.InstancedMesh(art.krone,art.mat,l.length)];if(art.stamm)ms.push(new THREE.InstancedMesh(art.stamm,RINDE,l.length));const c=new THREE.Color();l.forEach((p,j)=>ms[0].setColorAt(j,c.setRGB(...p.f)));ms.forEach(m=>{m.castShadow=k>0&&art!==GRASB&&!art.flach&&art!==GRUEN&&art!==STEINE;m.receiveShadow=k>0;sz.add(m)});const lad={l,ms};l.forEach((p,j)=>{stelle(lad,j);merke(lad,j)});laeden.push(lad);ms.forEach(m=>m.computeBoundingSphere());lad.fertig=true}
+ const stelle=(lad,j)=>{const p=lad.l[j];if(p.weg){mm.makeScale(0,0,0).setPosition(p.x,-9,p.z);if(p.nah>=0){lad.fein.setMatrixAt(p.nah,mm);lad.fein.instanceMatrix.needsUpdate=true}for(const m of lad.ms){m.setMatrixAt(j,mm);m.instanceMatrix.addUpdateRange(j*16,16);m.instanceMatrix.needsUpdate=true}return}qq.setFromAxisAngle(hoch,p.dreh);let sy=p.s*p.hoch;if(p.lage){if(p.knick===2)qq.premultiply(q2.setFromAxisAngle(achse.set(Math.sin(p.lage),0,-Math.cos(p.lage)).negate(),1.42));else sy*=.2}mm.compose(vp.set(p.x,hoehe(p.x,p.z)-.05+(p.lage&&p.knick===2?.25:0),p.z),qq,vs.set(p.s,sy,p.s));/* gerade als feiner Baum gezeichnet: der leichte verschwindet */if(p.nah>=0){lad.fein.setMatrixAt(p.nah,mm);lad.fein.instanceMatrix.needsUpdate=true;mm.makeScale(0,0,0).setPosition(p.x,-9,p.z)}for(const m of lad.ms){m.setMatrixAt(j,mm);if(lad.fertig)m.instanceMatrix.addUpdateRange(j*16,16);m.instanceMatrix.needsUpdate=true}};
+ for(const[art,teile]of lager)for(let k=0;k<teile.length;k++){const l=teile[k];if(!l.length)continue;await luft(.92);const ms=[new THREE.InstancedMesh(art.krone,art.mat,l.length)];if(art.stamm)ms.push(new THREE.InstancedMesh(art.stamm,RINDE,l.length));const c=new THREE.Color();l.forEach((p,j)=>ms[0].setColorAt(j,c.setRGB(...p.f)));ms.forEach(m=>{m.castShadow=k>0&&art!==GRASB&&!art.flach&&art!==GRUEN&&art!==STEINE;m.receiveShadow=k>0;sz.add(m)});const lad={l,ms,baum:art.name&&art};l.forEach((p,j)=>{stelle(lad,j);merke(lad,j)});laeden.push(lad);ms.forEach(m=>m.computeBoundingSphere());lad.fertig=true}
+ const tausch=nahTausch(sz,laeden,stelle);
  const dorf=new THREE.Group();/* Zufallsfolge wie früher, damit Bäume und Felsen gleich bleiben */for(const h of HAEUSER){zz();zz()}if(HALLE)hallenjet(dorf);if(LAGER)lagerzaun(dorf);if(STADT?.hq)hqSchmuck(dorf);/* wo Burgruine und Aussichtsturm stehen, liegen keine Blöcke */FELSEN.forEach((f,i)=>{if(!BAUTEN.some(([,x,z,,,a,b])=>Math.hypot(x-f[0],z-f[1])<Math.max(a,b)+1.8))felsblock(dorf,f,i)});sz.add(verschmelze(dorf));fortschritt(1);
  /* eigene Brücken: Stein in Brückstadt, sonst Holz; fehlt die Datei, stehen die einfachen da */
  {const feste=[...BRUECKEN];if(feste.length)await stelleBruecken(sz,feste,mitDecke).catch(f=>{console.warn('Brücken',f);const alt=new THREE.Group();for(const b of feste)bruecke(alt,...b);sz.add(verschmelze(alt))})}
  /* eigene Gebäude */
  let muehlrad=null;await stelleHaeuser(sz,HAEUSER,mitDecke,NASS).then(G=>{muehlrad=G.userData.rad||null}).catch(f=>console.warn('Häuser',f));
  /* Übergang vom Haus zum Boden */await baueSockel(sz,{busch:BUSCH,stein:STEINE}).catch(f=>console.warn('Sockel',f));
- return{uhr(t){zeit.value=brunnenUhr.value=t;if(muehlrad)muehlrad.rotation.z=-(t*.75%6.2832)},
+ return{baeume:tausch,uhr(t){zeit.value=brunnenUhr.value=t;if(muehlrad)muehlrad.rotation.z=-(t*.75%6.2832)},
   /* Neue Schlacht: alles steht wieder */
   frisch(){kacheln.clear();for(const lad of laeden)lad.l.forEach((p,j)=>{if(p.weg||p.lage){p.weg=false;p.lage=0;stelle(lad,j)}merke(lad,j)})},
   /* Baugrund freimachen */
