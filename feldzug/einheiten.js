@@ -152,7 +152,7 @@ function kisten(e,x,y,z){netz(e,kiste(.6,.26,.34),HOLZ,x,y+.13,z,0,.2);netz(e,ki
 let merkliste=null;
 export function plaetzeAlt(bauen){merkliste=[];try{const g=bauen(),t=g.userData.turm;g.updateMatrixWorld(true);return{g,plaetze:merkliste.map(({o,waffe,hoch})=>{let an=g;for(let p=o;p;p=p.parent)if(p===t)an=t;const M=an.matrixWorld.clone().invert().multiply(o.matrixWorld);if(hoch)M.multiply(new THREE.Matrix4().makeTranslation(0,hoch,0));return{an,M,waffe}})}}finally{merkliste=null}}
 function soldat(e,x,y,z,o={}){const g=new THREE.Group();g.position.set(x,y,z);g.rotation.y=o.dreh||0;g.scale.setScalar(o.gr||1);e.add(g);
- if(merkliste){const w=o.waffe,rohr=w==='faust'||w==='rohr',sitz=!w&&o.kniet&&e.parent;merkliste.push({o:g,waffe:rohr?'rohr':sitz?'sitz':w==='mg'||w==='smg'||w&&o.kniet?'mg':!w&&o.kniet?'granate':'gewehr',hoch:sitz&&y<.5?.2:0});if(w){const O=new THREE.Object3D();O.position.set(0,o.kniet?.95:1.37,.04);g.add(O);g.userData.muend={obj:O,x:1.1}}return g}
+ if(merkliste){const w=o.waffe,rohr=w==='faust'||w==='rohr',sitz=!w&&o.kniet&&e.parent;merkliste.push({o:g,waffe:rohr?'rohr':sitz?'sitz':w==='mg'||w==='smg'||w&&o.kniet?'mg':!w&&o.kniet?'granate':'gewehr',hoch:sitz&&y<.5?.2:0});if(w){const O=new THREE.Object3D();O.position.set(0,w==='mg'||w==='smg'||w&&o.kniet&&!rohr?.4:1.37,.04);g.add(O);g.userData.muend={obj:O,x:1.1}}return g}
  const s=STOFF[o.rang||0],dy=o.kniet?-.4:0,schutz=o.schutz||0,L=LACK[o.rang||0];
  const beine=o.kniet?[[[0,.52,.1],[.36,.5,.13],[.32,.12,.14]],[[0,.52,-.1],[-.02,.1,-.14],[-.4,.1,-.15]]]:[[[.0,.92,.09],[.17,.5,.13],[.12,.12,.15]],[[-.03,.92,-.09],[-.03,.5,-.13],[-.2,.12,-.16]]];
  for(const[a,b,c]of beine){strebe(g,a,b,.078,s,true);strebe(g,b,c,.06,s,true);netz(g,kiste(.28,.11,.12),LEDER,c[0]+.06,.055,c[2])}
