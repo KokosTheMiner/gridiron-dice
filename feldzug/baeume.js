@@ -1,12 +1,12 @@
-/* Eigene Bäume (vom Spielbesitzer): Tanne, Kirschbaum, Eiche und Pappel. Überall stehen die leichten Fassungen; die der Kamera nächsten werden gegen die feinen getauscht.
+/* Eigene Bäume (vom Spielbesitzer): Tanne, Kirschbaum, Eiche, Pappel und Kastanie, dazu die Büsche Hasel und Holunder. Überall stehen die leichten Fassungen; die der Kamera nächsten werden gegen die feinen getauscht.
    Andere Jahreszeiten (_bluete nur Kirsche, _herbst, _winter) gibt es auch, siehe ZEIT. */
 import * as THREE from 'three';
 import {hole} from './auspacken.js';
 const ZEIT='_sommer',WEIT=52,still=p=>{p.catch(()=>{});return p};
 /* höchstens so viele feine Bäume auf einmal */
-const ANZAHL={tanne:22,kirsche:8,eiche_wald:16,pappel_wald:12,eiche_frei:8,pappel_saeule:8};
+const ANZAHL={tanne:22,kirsche:8,eiche_wald:16,pappel_wald:12,eiche_frei:8,pappel_saeule:8,kastanie:6,hasel:10,holunder:10,holunder_bluete:4};/* diese Dateien haben keine Jahreszeit im Namen */const FEST=['tanne','kastanie','holunder_bluete'];
 let dateien=null;
-export function holeBaeume(){if(dateien)return;const fein=window.grafik!=='leicht';dateien={};for(const n in ANZAHL){const d=n==='tanne'?n:n+ZEIT;dateien[n]=[still(hole('baum/'+d+'_leicht',2)),fein?still(hole('baum/'+d,2)):null]}}
+export function holeBaeume(){if(dateien)return;const fein=window.grafik!=='leicht';dateien={};for(const n in ANZAHL){const d=FEST.includes(n)?n:n+ZEIT;dateien[n]=[still(hole('baum/'+d+'_leicht',2)),fein?still(hole('baum/'+d,2)):null]}}
 /* pflanze(bild, wind): Werkstoff aus gelaende.js. Ergebnis je Baum {krone, mat, fein}, auf 1 m Höhe gebracht; fehlt eine Datei, bleibt der alte Baum */
 export async function baumArten(pflanze){const A={};await Promise.all(Object.entries(dateien).map(async([n,[l,f]])=>{try{const teil=async p=>{const glb=await p;let m;glb.scene.traverse(o=>{if(o.isMesh)m=o});const g=m.geometry,b=new THREE.Box3().setFromBufferAttribute(g.attributes.position),k=1/b.max.y;g.scale(k,k,k);const a=pflanze(m.material.map,.012);a.alphaTest=.42;a.side=m.material.side;a.map.anisotropy=8;return{krone:g,mat:a}};A[n]={name:n,...await teil(l),fein:f?await teil(f):null}}catch(f){console.warn('Baum',n,f)}}));return A}
 /* Tausch nach Entfernung. laeden: [{l, ms, baum}], stelle(lad, j) setzt einen Baum neu und fragt dabei p.nah */
