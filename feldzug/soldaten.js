@@ -1,6 +1,5 @@
-/* Realistische Soldaten (GLB): Schütze, kniender MG-Schütze, Panzerfaust, Sitzender für die Ladefläche. Kleine Fassung fürs Gefecht, große fürs Depot.
-   Jedes Modell ist 1 hoch; der kniende wird kleiner gestellt, damit die Köpfe gleich groß sind. Fehlen die Dateien, bleiben die gebauten Figuren.
-   MG, Fliegerfaust, Kommandant und Mörser kommen aus der Menschen-Werkstatt (werkzeug/mensch_soldaten.py): Maße in Metern, mehrere Farbbilder je Modell. */
+/* Realistische Soldaten (GLB), alle aus der Menschen-Werkstatt (werkzeug/mensch_soldaten.py): Maße in Metern, Boden y = 0, mehrere Farbbilder je Modell möglich.
+   Kleine Fassung fürs Gefecht, große fürs Depot. Fehlen die Dateien, bleiben die gebauten Figuren. */
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
@@ -8,8 +7,8 @@ import {plaetzeAlt} from './einheiten.js';
 import {graublau} from './eigene.js';
 import {datei as laden,ausgepackt,nacheinander,vorziehen} from './laden.js';
 import {leereInfanterie,leereMannschaft,leererTruppenlaster} from './truppe.js';
-const MASS={gewehr:['soldat',1.86],mg:['mg',1.06],rohr:['rohr',1.06],sitz:['sitz',1.62],offizier:['offizier',1.06],granate:['granate',1.06],moerser:['moerser',1.06],pionier:['pionier',1.4],richter:['richter',1.36]},DREH=[0,.35,-.3,.15,-.2,.25,-.1,.3],GROSS=[1,1.027,.98,1.01],MENSCH=['mg','rohr','offizier','granate','moerser'];
-async function lade(klein){const s={};await Promise.allSettled(Object.entries(MASS).map(async([w,[datei]])=>{const n=`${datei}${klein?'_klein':''}.glb`,b=await laden(n,klein?0:3),d=await(klein?new GLTFLoader().parseAsync(b,''):nacheinander(()=>new GLTFLoader().parseAsync(b,''))).finally(()=>ausgepackt(n));d.scene.updateMatrixWorld(true);s[w]=[];d.scene.traverse(m=>{if(!m.isMesh)return;const geo=m.geometry.clone().applyMatrix4(m.matrixWorld).rotateY(Math.PI/2),mat=m.material;if(!MENSCH.includes(w))mat.color.setRGB(...(klein?[1.05,1.27,1]:[.42,.53,.42]));else mat.color.setScalar((klein?1.3:.85)*(w==='offizier'?2:1));if(mat.map)mat.map.anisotropy=klein?4:8;const feind=klein?mat.clone():mat;if(klein&&w==='offizier')mat.color.setRGB(2.55,2.75,1.85);if(klein&&mat.map){feind.map=graublau(mat.map.image);if(!MENSCH.includes(w))feind.color.setRGB(1.45,1.45,1.5)}s[w].push({geo,mat:[mat,feind]})})}));return s.gewehr?s:null}
+const MASS={gewehr:['soldat',1.06],mg:['mg',1.06],rohr:['rohr',1.06],sitz:['sitz',1.06],offizier:['offizier',1.06],granate:['granate',1.06],moerser:['moerser',1.06],pionier:['pionier',1.06],richter:['richter',1.06]},DREH=[0,.35,-.3,.15,-.2,.25,-.1,.3],GROSS=[1,1.027,.98,1.01];
+async function lade(klein){const s={};await Promise.allSettled(Object.entries(MASS).map(async([w,[datei]])=>{const n=`${datei}${klein?'_klein':''}.glb`,b=await laden(n,klein?0:3),d=await(klein?new GLTFLoader().parseAsync(b,''):nacheinander(()=>new GLTFLoader().parseAsync(b,''))).finally(()=>ausgepackt(n));d.scene.updateMatrixWorld(true);s[w]=[];d.scene.traverse(m=>{if(!m.isMesh)return;const geo=m.geometry.clone().applyMatrix4(m.matrixWorld).rotateY(Math.PI/2),mat=m.material;mat.color.setScalar((klein?1.3:.85)*(w==='offizier'?2:1));if(mat.map)mat.map.anisotropy=klein?4:8;const feind=klein?mat.clone():mat;if(klein&&w==='offizier')mat.color.setRGB(2.55,2.75,1.85);if(klein&&mat.map)feind.map=graublau(mat.map.image);s[w].push({geo,mat:[mat,feind]})})}));return s.gewehr?s:null}
 let klein=null,gross=null;/* ohne diese darf keine Einheit gebaut werden, sonst fehlen die Leute */export const soldatenDa=lade(true).then(s=>{klein=s});
 export const grosseDa=()=>gross!==null,ladeGrosse=()=>grosse??=lade(false).then(s=>{gross=s||false});let grosse=null;
 /* im Depot werden sie gleich gebraucht */export const grosseJetzt=()=>{const p=ladeGrosse();vorziehen(n=>n.endsWith('.glb'),1.5);return p};

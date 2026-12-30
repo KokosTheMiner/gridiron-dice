@@ -1,6 +1,6 @@
 # Soldaten aus der Menschen-Werkstatt (Gabi) fürs Spiel: Haltung einfrieren, Teile je Farbbild zusammenfassen, Blick nach glTF +z wie die alten.
 # blender -b -P werkzeug/mensch_soldaten.py -- <Ordner Neue_Soldaten> <Ausgabe>     Maße bleiben Meter; soldaten.js stellt sie auf Spielgröße
-import bpy,bmesh,sys,math
+import bpy,bmesh,sys,math,os
 from mathutils import Matrix
 EIN,AUS=sys.argv[-2:]
 # der Offizier steht in der Turmluke: alles unter dem Boden der Luke fällt weg
@@ -8,14 +8,22 @@ LUKE=('offizier',)
 # Name im Spiel: Datei, Sekunde der Bewegung, Teile (None = alle), Verschiebung danach, Dreiecke der kleinen Fassung
 WAS={'offizier':('offizier',0,None,Matrix.Translation((0,0,-.85)),5000),'mg':('mg_soldat',0,None,Matrix.Translation((-.3,0,0)),6000),'rohr':('stinger_soldat',.25,None,Matrix(),6000),
  'granate':('moerserstellung',0,('Soldat_1','Granate_1'),Matrix.Rotation(-math.pi/2,4,'Z')@Matrix.Translation((.12,.79,0)),5200),
- 'moerser':('moerserstellung',0,None,Matrix(),12000)}
-import os
+ 'moerser':('moerserstellung',0,None,Matrix(),12000),
+ 'soldat':('gewehrschuetze',.3,None,Matrix(),5200),'sitz':('lkw_soldat',0,None,Matrix(),4600),'pionier':('pionier',0,None,Matrix(),6500),'richter':('richtschuetze',0,None,Matrix(),5200)}
+# mehrere Bewegungen im Modell: diese nehmen
+WELCHE={'soldat':os.environ.get('HALTUNG','Ruhe')}
 NUR=os.environ.get('NUR')
 for name,(datei,zeit,teile,M,ziel) in WAS.items():
  if NUR and name!=NUR:continue
  for klein in(False,True):
   bpy.ops.wm.read_factory_settings(use_empty=True);bpy.ops.import_scene.gltf(filepath=f'{EIN}/{datei}_mensch_spiel.glb')
-  sc=bpy.context.scene;f=zeit*sc.render.fps;sc.frame_set(int(f),subframe=f%1);dg=bpy.context.evaluated_depsgraph_get();neu=[]
+  sc=bpy.context.scene
+  if name in WELCHE:
+   for o in sc.objects:
+    if o.type=='ARMATURE' and o.animation_data:
+     for t in o.animation_data.nla_tracks:t.mute=True
+     a=bpy.data.actions[WELCHE[name]];o.animation_data.action=a;o.animation_data.action_slot=a.slots[0]
+  f=zeit*sc.render.fps;sc.frame_set(int(f),subframe=f%1);dg=bpy.context.evaluated_depsgraph_get();neu=[]
   for o in list(sc.objects):
    if o.type!='MESH' or o.name.startswith('Icosphere'):continue
    if teile and o.name.split('.')[0] not in teile:continue
