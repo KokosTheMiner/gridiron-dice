@@ -5,6 +5,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Feldzug</title>
 <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#161c20"><link rel="icon" href="bilder/icon192.png"><link rel="apple-touch-icon" href="bilder/icon192.png">
+<script>
+/* Äußerer Rahmen: Bei jeder neuen Karte lädt sich das Spiel neu, und dabei beendet der Browser das Vollbild. Deshalb läuft es in einem Rahmen, der selbst stehen bleibt und das Vollbild hält (spiel.js). Alles nach <plaintext> überspringt der Browser hier */
+if(window===top&&document.fullscreenEnabled&&!/[?&](test|einsatz|schlacht)\b/.test(location.search)){addEventListener('beforeinstallprompt',e=>{e.preventDefault();window.einbau=e});
+ document.write('<style>html,body{margin:0;height:100%;overflow:hidden;background:#12181c}iframe{position:fixed;inset:0;width:100%;height:100%;border:0}plaintext{display:none}</style><iframe title="Feldzug" allow="fullscreen;autoplay" src="index.html?spiel'+location.search.replace('?','&')+'" onload="this.contentWindow.focus()"></iframe><plaintext hidden>')}
+</script>
 <style>
 :root{--papier:#161c20;--tinte:#e8eae4;--leise:#a2abad;--linie:#3b474e;--rot:#a5371f;--blau:#2459a8;--feld:#26323a;--glut:#f09a35;--gold:#f2cf62;--glas:rgba(18,24,28,.88)}
 *{box-sizing:border-box}
@@ -169,13 +174,13 @@ body:not(.imdepot) :is(#geld,#prestige){display:none}#wetter{border-radius:3px;p
  const setze=w=>{window.grafik=w;film.dataset.film=w==='leicht'?'filme/parade-klein.mp4?v=1':'filme/parade.mp4?v=2'},merke=w=>{try{localStorage.setItem(S,w)}catch{}};
  let alt=null,gleich=null;try{alt=localStorage.getItem(S);gleich=sessionStorage.getItem('feldzugGleich')}catch{}
  setze(!window.istApp&&alt==='leicht'?'leicht':'voll');
- addEventListener('beforeinstallprompt',e=>{e.preventDefault();frage=e;if(wartet)sag('Jetzt ist dein Browser so weit: Klicke noch einmal auf „Installieren“.')});
+ const A=window.parent;frage=A.einbau||null;A.addEventListener('beforeinstallprompt',e=>{e.preventDefault();frage=e;if(wartet)sag('Jetzt ist dein Browser so weit: Klicke noch einmal auf „Installieren“.')});
  const sag=t=>{h.textContent=t;h.hidden=false};
  function nimm(w){merke(w);if(menue){if(w===window.grafik&&!window.istApp)d.close();else location.reload();return}setze(w);gewaehlt=true;d.close();fertig?.()}
  function anleitung(){const u=navigator.userAgent;if(/iPhone|iPad/.test(u))return'Tippe auf Teilen und dann auf „Zum Home-Bildschirm“.';if(/Firefox/.test(u))return'Mit Firefox geht das Installieren hier nicht. Öffne diese Seite in Brave, Chrome oder Edge.';if(/Safari/.test(u)&&!/Chrom/.test(u))return'Klicke oben in der Menüleiste auf „Ablage“ und dann auf „Zum Dock hinzufügen“.';
   return'Dein Browser braucht noch einen Moment, meist unter einer Minute. Sobald es geht, steht es hier. Oder klicke rechts oben in der Adresszeile auf das kleine Symbol zum Installieren. Ist Feldzug schon installiert, öffne es über sein Symbol.'}
- async function installiere(){if(!frage){wartet=true;sag(anleitung());return}const f=frage;frage=null;wartet=false;f.prompt();const{outcome}=await f.userChoice;if(outcome!=='accepted'){sag('Nicht installiert. Du kannst auch gleich im Browser spielen.');return}
-  /* der Browser macht aus dieser Seite das Fenster des Spiels */window.istApp=true;history.replaceState(null,'','?app');nimm('voll')}
+ async function installiere(){if(!frage){wartet=true;sag(anleitung());return}const f=frage;frage=A.einbau=null;wartet=false;f.prompt();const{outcome}=await f.userChoice;if(outcome!=='accepted'){sag('Nicht installiert. Du kannst auch gleich im Browser spielen.');return}
+  /* der Browser macht aus dieser Seite das Fenster des Spiels */window.istApp=true;if(A!==window)A.history.replaceState(null,'','?app');history.replaceState(null,'',A!==window?'?spiel&app':'?app');nimm('voll')}
  d.addEventListener('click',e=>{const w=e.target.closest('[data-weg]')?.dataset.weg;if(w==='app')installiere();else if(w)nimm(w)});z.onclick=()=>d.close();d.addEventListener('cancel',e=>{if(!menue)e.preventDefault()});/* ohne Wahl geht es nicht weiter */d.addEventListener('close',()=>{if(!menue&&fertig&&!gewaehlt)d.showModal()});
  window.grafikFrage=m=>{menue=m;z.hidden=!m;h.hidden=true;for(const b of d.querySelectorAll('[data-weg]')){const ja=m&&b.dataset.weg===window.grafik;b.classList.toggle('jetzt',ja);b.querySelector('i')?.remove();if(ja){const i=document.createElement('i');i.textContent=' Das ist gerade eingestellt.';b.append(i)}}d.showModal();d.querySelector('[data-weg]').focus()};
  window.grafikWahl=window.istApp||alt||gleich||/[?&](test|einsatz|schlacht)\b/.test(location.search)?Promise.resolve():new Promise(f=>{fertig=f;window.grafikFrage(false)})})();
@@ -235,6 +240,7 @@ body:not(.imdepot) :is(#geld,#prestige){display:none}#wetter{border-radius:3px;p
 <li><b>Sold und Loyalität:</b> Übergelaufene Gefangene und Söldner bekommen nach jedem Gefecht 60 Geld. Fehlt es, verlieren sie eines ihrer drei Herzen. Beim letzten wirkt ihre Fähigkeit nicht mehr, ohne Herzen gehen Söldner fort und Gefangene laufen über. Generäle aus Zusatzzielen bleiben dir ohne Sold treu. Baron Rot steigt nur in ein Flugzeug, lackiert es rot und räumt am Himmel auf. Im Büro ist Platz für zwei: Generalin Billanzia holt 25 % mehr Geld heraus, General Methusalem lässt Einheiten schon ab Erfahrung 5 einen General bekommen, Generalin Granata verstärkt deine Artillerie, und General und Generalin Stahl machen größere Panzerklassen billiger. Generalin Zora überlebt einmal je Gefecht einen vernichtenden Treffer und schlägt danach härter zu. Unter den Söldnern ist auch Agent Jim Blond: Fährt er mit in den Einsatz, siehst du beim Aufstellen und in Runde 1 alle Gegner.</li>
 <li><b>Einsatzkarte</b> (Taste K): Das Luftbild vom ganzen Gebiet, mit deinen Einheiten und allen entdeckten Gegnern. Vor jedem Einsatz der Kampagne gibt es dazu eine Besprechung, dort startest du ihn. Die blauen Kreise darin sind Vermutungen.</li>
 <li><b>Kleine Karte:</b> Sie dreht sich mit, oben ist immer deine Blickrichtung, das N zeigt nach Norden. Ein Klick springt hin, Ziehen verschiebt.</li>
+<li><b>Vollbild:</b> Das Spiel startet mit dem ersten Klick im Vollbild und bleibt darin. Mit „Vollbild aus“ oben, oder wenn du Esc lange drückst, wechselst du ins Fenster.</li>
 <li><b>Maus:</b> Linksklick wählt eine Einheit aus, bewegt sie und greift an. Ein kurzer Rechtsklick wählt sie wieder ab, die Taste Esc auch.</li>
 <li><b>Karte:</b> Ziehen verschiebt, das Mausrad zoomt. Rechte Maustaste halten und ziehen dreht die Ansicht. Die Leertaste wählt die nächste Einheit.</li></ul><p class="quellen">Geräusche teilweise von OpenGameArt.org: Motor von Nayckron und qubodup, Propeller von Jakob Thiesen und qubodup (CC BY 3.0, bearbeitet). Porträts, Raumbilder, Filme und 3D-Soldaten sind mit KI erzeugt, alle Personen sind erfunden. <a href="klang.html">Alle Klänge anhören</a></p>
 <div class="knoepfe"><button class="stark" onclick="this.closest('dialog').close()">Los geht's</button><button id="tutorialAuf" hidden>Tutorial zeigen</button><button id="neu">Spielstand neu beginnen</button></div></dialog>
@@ -243,10 +249,10 @@ body:not(.imdepot) :is(#geld,#prestige){display:none}#wetter{border-radius:3px;p
 <dialog id="dlgVergleich" aria-label="Vergleich"><h2></h2><p>Du hast diesen Einsatz zum zweiten Mal geschafft. Mit welchem Ergebnis willst du weiterspielen?</p><table></table><p class="leise">Der andere Versuch bleibt unter „Spielstände“ als anderer Weg erhalten.</p><div class="knoepfe zwei"><button id="vAlt"><b>Bisherigen behalten</b><small></small></button><button id="vNeu"><b>Neuen behalten</b><small></small></button></div></dialog>
 <dialog id="dlgSieg" aria-label="Einsatzziel erreicht"><form method="dialog"><h2>Einsatzziel erreicht!</h2><p></p><p>Du hast gewonnen, es stehen aber noch Gegner im Feld. Willst du weiterspielen und sie bekämpfen?</p><ul><li>Jeder besiegte Gegner bringt weiter Geld und Prestige. Besiegst du alle, sind auch alle Orte befreit.</li><li>Der Sieg ist dir sicher, eigene Verluste zählen aber weiter.</li><li>Oben rechts kannst du mit „Einsatz beenden“ jederzeit aufhören.</li></ul><div class="knoepfe"><button class="stark" value="ja">Ja, weiterspielen</button><button value="nein">Nein, Einsatz beenden</button></div></form></dialog>
 <dialog id="dlgEnde"><h2></h2><p></p><ul></ul><div class="knoepfe"><button class="stark" id="nochmal">Weiter</button><button id="wieder">Gefecht wiederholen</button></div></dialog>
-<link rel="modulepreload" href="spiel.js?v=120"><script type="module">
+<link rel="modulepreload" href="spiel.js?v=121"><script type="module">
 /* Teile einzeln starten, in derselben Reihenfolge wie in spiel.js, dazwischen Luft holen: so läuft der Paradefilm weiter */
 await import("three");await new Promise(r=>setTimeout(r,8));
 for(const n of["einheiten","panzer","eigene","soldaten","karte","regeln","ablage","lage","gelaende","licht","effekte","ton","musik","modelle","jets","bauten","depot","stand"]){await import("./"+n+".js");await new Promise(r=>setTimeout(r,8))}
-import("./spiel.js?v=120")</script>
+import("./spiel.js?v=121")</script>
 </body>
 </html>
