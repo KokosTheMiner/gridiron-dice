@@ -13,10 +13,12 @@ const KOSTEN_NASS={rad:[1.75,2.3,4.2,.62,1.5],kette:[1.15,1.35,2.4,.84,1.05],fus
  KOSTEN_BERG=Object.fromEntries(Object.entries(KOSTEN).map(([k,[w,,,s,p]])=>[k,[w,w,w,s,p]])),kosten=u=>(kann(u,'berg')?KOSTEN_BERG:nass()?KOSTEN_NASS:KOSTEN)[fahrart(u)];
 export const nass=()=>S.wetter==='regen'||S.wetter==='starkregen';
 /* luft: so stark wirken Angriffe aus der Luft */
-export const WETTER={sonne:{name:'Sonne',sicht:1,luft:1,text:'Gute Sicht, trockene Wege.'},nacht:{name:'Klare Nacht',sicht:.8,luft:1,text:'Im Dunkeln sehen alle ein Fünftel kürzer, die Wege sind trocken.'},regen:{name:'Regen',sicht:.8,luft:.75,text:'Räder kommen abseits fester Straßen kaum voran, alle sehen etwas kürzer, Flugzeuge treffen schlechter.'},starkregen:{name:'Starkregen',sicht:.65,luft:.5,text:'Flugzeuge können nicht starten, nur landen, und treffen nur halb so stark. Alle sehen ein Drittel kürzer, Räder kommen kaum voran.'},nebel:{name:'Bodennebel',sicht:.55,luft:.75,text:'Alle sehen nur etwa halb so weit, Flugzeuge treffen schlechter.'}};
+export const WETTER={sonne:{name:'Sonne',sicht:1,luft:1,text:'Gute Sicht, trockene Wege.'},nacht:{name:'Klare Nacht',sicht:.8,luft:1,text:'Im Dunkeln sehen alle ein Fünftel kürzer, die Wege sind trocken.'},regen:{name:'Regen',sicht:.8,luft:.75,text:'Räder kommen abseits fester Straßen kaum voran, alle sehen etwas kürzer, Flugzeuge treffen schlechter.'},starkregen:{name:'Starkregen',sicht:.65,luft:.5,text:'Flugzeuge können weder starten noch angreifen, nur heimfliegen und landen. Alle sehen ein Drittel kürzer, Räder kommen kaum voran.'},nebel:{name:'Bodennebel',sicht:.55,luft:.75,text:'Alle sehen nur etwa halb so weit, Flugzeuge treffen schlechter.'}};
 export const startGrund=u=>luft(u)&&!u.oben&&!u.notland&&S.wetter==='starkregen'?'Bei Starkregen kann kein Flugzeug starten.':'';
+/* Bei Starkregen greift auch niemand an, der schon in der Luft ist; gilt für beide Seiten */
+export const luftSperre=u=>luft(u)&&S.wetter==='starkregen';
 /* was das Wetter für genau diese Einheit bedeutet */
-export function wetterFolge(u){const w=WETTER[S.wetter];if(!w||w.sicht===1||u.art==='bunker')return'';const p=v=>Math.round((1-v)*100)+' %',sicht='sieht '+p(w.sicht)+' kürzer';if(luft(u))return w.name+': '+(startGrund(u)?'kann nicht starten.':'trifft '+p(w.luft)+' schwächer.');if(!nass())return w.name+': '+sicht+'.';if(kann(u,'berg'))return w.name+': '+sicht+', der weiche Boden bremst nicht.';const f=fahrart(u),k=i=>p(KOSTEN[f][i]/KOSTEN_NASS[f][i]);return w.name+': kommt auf Wiesen '+k(0)+' weniger weit, auf festen Straßen '+k(3)+', und '+sicht+'.'}
+export function wetterFolge(u){const w=WETTER[S.wetter];if(!w||w.sicht===1||u.art==='bunker')return'';const p=v=>Math.round((1-v)*100)+' %',sicht='sieht '+p(w.sicht)+' kürzer';if(luft(u))return w.name+': '+(startGrund(u)?'kann nicht starten.':luftSperre(u)?'kein Angriff, nur heimfliegen und landen.':'trifft '+p(w.luft)+' schwächer.');if(!nass())return w.name+': '+sicht+'.';if(kann(u,'berg'))return w.name+': '+sicht+', der weiche Boden bremst nicht.';const f=fahrart(u),k=i=>p(KOSTEN[f][i]/KOSTEN_NASS[f][i]);return w.name+': kommt auf Wiesen '+k(0)+' weniger weit, auf festen Straßen '+k(3)+', und '+sicht+'.'}
 /* Wetterfolge je Gefecht; das erste beginnt immer sonnig */
 /* Längerer Regen wird ab dem zweiten Tag zum Starkregen, höchstens zwei Tage am Stück, danach wechseln Regen und Starkregen ab */
 const guss=(tag,dauer)=>dauer<3||tag===1||tag>3&&tag%2===0?'regen':'starkregen';
@@ -148,7 +150,7 @@ export function strecke(B,x,z){if(B.luft){const u=B.u,L=Math.hypot(x-u.x,z-u.z),
  const P=platz(B.u);for(let r=0;r<8;r++)for(let j=1;j<l.length-1;j++){const a=(l[j-1][0]+2*l[j][0]+l[j+1][0])/4,b=(l[j-1][1]+2*l[j][1]+l[j+1][1])/4;if(P[zelle(a,b)]){l[j][0]=a;l[j][1]=b}}return l}
 
 /* ================= Kampf ================= */
-export const bisGegen=(u,z)=>z.oben?(ART[u.art].luftBis||0)*(kann(u,'scharf')?1.2:1):bis(u),trifft=(u,z)=>!z.oben||u.art==='flak'||u.art==='jaeger';
+export const bisGegen=(u,z)=>z.oben?(ART[u.art].luftBis||0)*(kann(u,'scharf')?1.2:1):bis(u),trifft=(u,z)=>!luftSperre(u)&&(!z.oben||u.art==='flak'||u.art==='jaeger');
 export const inWeite=(u,p,z)=>{const d=abst(p,z);return trifft(u,z)&&d<=bisGegen(u,z)&&d>=ART[u.art].von};
 
 export const ziele=(u,p=u)=>u.geschossen||luft(u)&&!u.oben&&p===u?[]:S.einheiten.filter(e=>e.seite!==u.seite&&bekannt(u.seite,e)&&inWeite(u,p,e));

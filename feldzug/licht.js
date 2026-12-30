@@ -3,22 +3,61 @@
 import * as THREE from 'three';
 import {HX,HZ} from './karte.js';
 const B=2*HX,T=2*HZ,ANZAHL=12;
-const schein=new THREE.DataTexture(new Uint8Array(B*T),B,T,THREE.RedFormat);schein.minFilter=schein.magFilter=THREE.LinearFilter;schein.unpackAlignment=1;schein.needsUpdate=true;
+/* Lichtkarte: r = Helligkeit, g und b = wo die Lampe von hier aus steht (gemittelt, -18 bis 18 m) */
+const schein=new THREE.DataTexture(new Uint8Array(B*T*4),B,T),summe=new Float32Array(B*T*3);schein.minFilter=schein.magFilter=THREE.LinearFilter;schein.needsUpdate=true;
+/* Freie Strecke der Scheinwerfer: je Lampe eine Zeile, je Richtung eine Spalte */
+const SPALTEN=48,WEIT=25,BREIT=.7,frei=new THREE.DataTexture(new Uint8Array(SPALTEN*ANZAHL*2),SPALTEN,ANZAHL*2,THREE.RedFormat);frei.minFilter=frei.magFilter=THREE.LinearFilter;frei.unpackAlignment=1;frei.needsUpdate=true;
+/* ---- Wände: Grundriss aller Häuser in Lampenhöhe, halbe Meter ---- */
+const FEIN=2,WB=B*FEIN,WT=T*FEIN,wand=new Uint8Array(WB*WT);
+const istWand=(x,z)=>{const i=Math.floor((x+HX)*FEIN),j=Math.floor((z+HZ)*FEIN);return i>=0&&j>=0&&i<WB&&j<WT&&wand[j*WB+i]===1};
+/* geo: Netz eines Hauses, plaetze: [x, z, Drehung, Größe, Größe quer]; schneidet das Netz in Höhe HOCH durch */
+const HOCH=1.35;
+export function waende(geo,plaetze){const p=geo.attributes.position,ix=geo.index,n=ix?ix.count:p.count,q=i=>ix?ix.getX(i):i,schnitt=new Map();
+ for(const[x,z,w,k,kz=1]of plaetze){const y=HOCH/k,key=y.toFixed(3);let l=schnitt.get(key);if(!l){l=[];for(let i=0;i<n;i+=3){const e=[q(i),q(i+1),q(i+2)],s=[];for(let a=0;a<3;a++){const u=e[a],v=e[(a+1)%3],yu=p.getY(u)-y,yv=p.getY(v)-y;if(yu<0===yv<0)continue;const t=yu/(yu-yv);s.push(p.getX(u)+(p.getX(v)-p.getX(u))*t,p.getZ(u)+(p.getZ(v)-p.getZ(u))*t)}if(s.length===4)l.push(s)}schnitt.set(key,l)}
+  const c=Math.cos(w),s=Math.sin(w);for(const[x1,z1,x2,z2]of l){const lang=Math.hypot(x2-x1,(z2-z1)*kz)*k,m=Math.ceil(lang/.2)||1;for(let i=0;i<=m;i++){const X=(x1+(x2-x1)*i/m)*k,Z=(z1+(z2-z1)*i/m)*k*kz,a=x+X*c+Z*s,b=z-X*s+Z*c;for(const[d,e]of[[0,0],[.2,0],[0,.2]]){const g=Math.floor((a+d+HX)*FEIN),h=Math.floor((b+e+HZ)*FEIN);if(g>=0&&h>=0&&g<WB&&h<WT)wand[h*WB+g]=1}}}}}
+/* wie weit kommt ein Strahl bis zur ersten Wand? Hängt die Lampe selbst an einer Wand, zählt diese nicht */
+function strecke(x,z,dx,dz,bis){let start=true;for(let d=.15;d<bis;d+=.22)if(istWand(x+dx*d,z+dz*d)){if(!start||d>1.2)return d}else start=false;return bis}
 /* uLampe: Ort x, z und Richtung cos, sin; uLampen: wie viele gerade gelten */
-export const LICHT={uLicht:{value:0},uSchein:{value:schein},uLampe:{value:Array.from({length:ANZAHL},()=>new THREE.Vector4())},uLampeY:{value:new Float32Array(ANZAHL)},uLampen:{value:0}};
+export const LICHT={uLicht:{value:0},uSchein:{value:schein},uLampe:{value:Array.from({length:ANZAHL},()=>new THREE.Vector4())},uLampeY:{value:new Float32Array(ANZAHL)},uLampen:{value:0},uFrei:{value:frei}};
 /* Stärke je Wetter; r, s, n sind die weichen Übergänge aus wetterBild: Regen .2, Starkregen .5, Nebel .4 */
 export const lichtStaerke=(r,s,n)=>Math.max(.2*r+.3*s,.4*n);
-/* festes Licht (Haus, später Laterne) in die Lichtkarte malen */
-export function festesLicht(x,z,r,k){const d=schein.image.data;for(let j=Math.max(0,Math.floor(z+HZ-r));j<Math.min(T,z+HZ+r+1);j++)for(let i=Math.max(0,Math.floor(x+HX-r));i<Math.min(B,x+HX+r+1);i++){const q=1-Math.hypot(i+.5-HX-x,j+.5-HZ-z)/r;if(q>0)d[j*B+i]=Math.min(255,d[j*B+i]+255*k*q*Math.sqrt(q))}schein.needsUpdate=true}
-export const LICHT_KOPF=`uniform float uLicht;uniform sampler2D uSchein;uniform vec4 uLampe[${ANZAHL}];uniform float uLampeY[${ANZAHL}];uniform int uLampen;`;
+/* festes Licht (Haus, Laterne) in die Lichtkarte malen. stopp: Hauswände halten es auf (Laternen) */
+export function festesLicht(x,z,r,k,stopp){const d=schein.image.data;for(let j=Math.max(0,Math.floor(z+HZ-r));j<Math.min(T,z+HZ+r+1);j++)for(let i=Math.max(0,Math.floor(x+HX-r));i<Math.min(B,x+HX+r+1);i++){const q=1-Math.hypot(i+.5-HX-x,j+.5-HZ-z)/r;if(q<=0)continue;const X=i+.5-HX-x,Z=j+.5-HZ-z,l=Math.hypot(X,Z)||.01;let h=k*q*Math.sqrt(q);if(stopp)h*=1-klemm((l-strecke(x,z,X/l,Z/l,l)-.5)/1.2);if(h<=0)continue;const o=j*B+i,a=o*3;summe[a]+=h;summe[a+1]-=X*h;summe[a+2]-=Z*h;d[o*4]=Math.min(255,summe[a]*255);d[o*4+1]=klemm(summe[a+1]/summe[a]/36+.5)*255;d[o*4+2]=klemm(summe[a+2]/summe[a]/36+.5)*255}schein.needsUpdate=true}
+const klemm=v=>Math.min(1,Math.max(0,v));
+export const LICHT_KOPF=`uniform sampler2D uFrei;uniform float uLicht;uniform sampler2D uSchein;uniform vec4 uLampe[${ANZAHL}];uniform float uLampeY[${ANZAHL}];uniform int uLampen;`;
+/* Scheinwerfer i am Punkt lw: Stärke; hinter der ersten Wand ist es dunkel (tiefe: so weit reicht es noch ins getroffene Ding hinein) */
+const KEGEL=tiefe=>`vec2 lp=lw.xz-uLampe[i].xy;float lf=dot(lp,uLampe[i].zw);if(lf<.05||lf>24.)continue;float lq=dot(lp,vec2(-uLampe[i].w,uLampe[i].z)),ly=lw.y-uLampeY[i];
+   /* zwei Kegel nebeneinander, leicht nach außen */
+   float la=(abs(lq)-.62)/(lf+.6),lk=exp(-pow((la-.1)/.12,2.));float lt=lk*smoothstep(.2,2.2,lf)*(1.-smoothstep(12.,24.,lf))/(1.+lf*.09)*(1.-smoothstep(.4,2.6,ly))*smoothstep(-3.5,-1.6,ly);
+   if(lt<.002)continue;float lz=(lq<0.?-1.:1.),lw2=(lq-lz*.72)/lf;lt*=1.-smoothstep(${tiefe},lf-texture2D(uFrei,vec2(clamp(lw2/${2*BREIT}+.5,.01,.99),(float(i)*2.+(lq<0.?.5:1.5))/${ANZAHL*2}.)).r*${WEIT}.);
+   vec3 lr=normalize(vec3(-uLampe[i].z,.35,-uLampe[i].w));`;
 export const LICHT_TEIL=`#include <lights_fragment_end>
  if(uLicht>.004){vec3 lw=cameraPosition+transpose(mat3(viewMatrix))*vMV,ln=transpose(mat3(viewMatrix))*normal;vec2 lu=(lw.xz+vec2(${HX}.,${HZ}.))/vec2(${B}.,${T}.);
   float ls=lu.x>0.&&lu.y>0.&&lu.x<1.&&lu.y<1.?texture2D(uSchein,lu).r*exp(-max(0.,lw.y-1.2)*.6):0.;vec3 lh=vec3(1.,.62,.27)*ls*3.6;
-  for(int i=0;i<${ANZAHL};i++){if(i>=uLampen)break;vec2 lp=lw.xz-uLampe[i].xy;float lf=dot(lp,uLampe[i].zw);if(lf<.05||lf>24.)continue;float lq=dot(lp,vec2(-uLampe[i].w,uLampe[i].z)),ly=lw.y-uLampeY[i];
-   /* zwei Kegel nebeneinander, leicht nach außen */
-   float la=(abs(lq)-.62)/(lf+.6),lk=exp(-pow((la-.1)/.12,2.));float lt=lk*smoothstep(.2,2.2,lf)*(1.-smoothstep(12.,24.,lf))/(1.+lf*.09)*(1.-smoothstep(.4,2.6,ly))*smoothstep(-3.5,-1.6,ly);
-   vec3 lr=normalize(vec3(-uLampe[i].z,.35,-uLampe[i].w));lh+=vec3(1.,.9,.7)*lt*5.5*(.45+.55*max(0.,dot(ln,lr)));}
+  for(int i=0;i<${ANZAHL};i++){if(i>=uLampen)break;${KEGEL('.5,1.3')}lh+=vec3(1.,.9,.7)*lt*5.5*(.45+.55*max(0.,dot(ln,lr)));}
+  /* wo mehrere Lichter zusammenkommen, nicht überstrahlen */lh/=1.+dot(lh,vec3(.33))*.11;
   reflectedLight.directDiffuse+=lh*uLicht*diffuseColor.rgb;}`;
+
+/* ---- Fahrzeuge und Soldaten: dasselbe Licht, aber mit Richtung, damit die Seite zur Lampe hell wird und die andere dunkel bleibt ---- */
+const FAHRZEUG=`#include <lights_fragment_end>
+ if(uLicht>.004){mat3 lm=transpose(mat3(viewMatrix));vec3 lw=cameraPosition+lm*vLicht,ln=lm*normal,lv=normalize(cameraPosition-lw);vec2 lu=(lw.xz+vec2(${HX}.,${HZ}.))/vec2(${B}.,${T}.);vec3 lh=vec3(0.),lg=vec3(0.);
+  if(lu.x>0.&&lu.y>0.&&lu.x<1.&&lu.y<1.){vec4 lk4=texture2D(uSchein,lu);vec3 ld=normalize(vec3((lk4.g-.5)*36.,max(.6,3.4-lw.y),(lk4.b-.5)*36.));float s=lk4.r*exp(-max(0.,lw.y-2.6)*.5),nl=max(0.,dot(ln,ld)*.85+.15);
+   lh+=vec3(1.,.68,.36)*s*nl*6.2;lg+=vec3(1.,.72,.42)*s*pow(max(0.,dot(ln,normalize(ld+lv))),26.)*.5;}
+  for(int i=0;i<${ANZAHL};i++){if(i>=uLampen)break;${KEGEL('4.,6.5')}lh+=vec3(1.,.9,.7)*lt*9.*max(0.,dot(ln,lr)*.92+.08);lg+=vec3(1.,.92,.75)*lt*pow(max(0.,dot(ln,normalize(lr+lv))),26.)*.8;}
+  lh/=1.+dot(lh,vec3(.33))*.09;
+  reflectedLight.directDiffuse+=lh*uLicht*diffuseColor.rgb;reflectedLight.directSpecular+=lg*uLicht;}`;
+export function angestrahlt(m){if(!m.isMeshStandardMaterial||m.userData.angestrahlt)return;m.userData.angestrahlt=true;const vor=m.onBeforeCompile,name=m.customProgramCacheKey();
+ m.onBeforeCompile=(s,r)=>{vor.call(m,s,r);Object.assign(s.uniforms,LICHT);s.vertexShader=s.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vLicht;').replace('#include <project_vertex>','#include <project_vertex>\nvLicht=mvPosition.xyz;');
+  s.fragmentShader=s.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vLicht;'+LICHT_KOPF).replace('#include <lights_fragment_end>',FAHRZEUG)};m.customProgramCacheKey=()=>name+'|angestrahlt';m.needsUpdate=true}
+/* Freie Strecke für alle Lampen: Hauswände (nur neu, wenn das Fahrzeug sich bewegt) und andere Fahrzeuge */
+const wandStrecke=new WeakMap();
+function freieSicht(n,l,alle){const d=frei.image.data;for(let i=0;i<n;i++){const[,u,b]=l[i],L=LICHT.uLampe.value[i],{x,y:z,z:c,w:s}=L,key=x.toFixed(2)+z.toFixed(2)+c.toFixed(3)+s.toFixed(3);let w=wandStrecke.get(b);
+  if(w?.key!==key){w={key,f:new Float32Array(SPALTEN*2)};for(let q=0;q<2;q++)for(let k=0;k<SPALTEN;k++){const t=((k+.5)/SPALTEN-.5)*2*BREIT,g=Math.hypot(1,t),v=q?.72:-.72;/* längs gemessen, wie im Schattierer */w.f[q*SPALTEN+k]=strecke(x-s*v,z+c*v,(c-s*t)/g,(s+c*t)/g,WEIT*g)/g}wandStrecke.set(b,w)}
+  const nah=alle.filter(o=>o.b!==b&&(o.x-x)*c+(o.z-z)*s>0&&Math.hypot(o.x-x,o.z-z)<WEIT+4);
+  for(let q=0;q<2;q++)for(let k=0;k<SPALTEN;k++){let f=w.f[q*SPALTEN+k];if(nah.length){const t=((k+.5)/SPALTEN-.5)*2*BREIT,v=q?.72:-.72,rx=c-s*t,rz=s+c*t;for(const o of nah){const X=x-s*v-o.x,Z=z+c*v-o.z,ax=X*o.c+Z*o.s,az=-X*o.s+Z*o.c,bx=rx*o.c+rz*o.s,bz=-rx*o.s+rz*o.c,t1=(-Math.sign(bx||1)*o.lang-ax)/(bx||1e-6),t2=(Math.sign(bx||1)*o.lang-ax)/(bx||1e-6),t3=(-Math.sign(bz||1)*o.breit-az)/(bz||1e-6),t4=(Math.sign(bz||1)*o.breit-az)/(bz||1e-6),an=Math.max(t1,t3);if(an<Math.min(t2,t4)&&an>0&&an<f)f=an}}d[(i*2+q)*SPALTEN+k]=Math.min(255,f/WEIT*255)}
+  /* der sichtbare Lichtkegel endet auch an der Wand */
+  for(let q=0;q<2;q++){let f=WEIT;for(let k=SPALTEN/2-4;k<SPALTEN/2+4;k++)f=Math.min(f,d[(i*2+q)*SPALTEN+k]/255*WEIT);const K=b.lampen.children[q?0:2],m=Math.min(1,Math.max(.12,(f+.3)/9)),G=9/b.gr*m;K.scale.set(G,G*.17,G*.17)}}
+ frei.needsUpdate=true}
 
 /* ---- Fenster ---- */
 /* Gemalte Fenster: Rechtecke im Bild des Hauses (Tausendstel: links, oben, rechts, unten) */
@@ -83,6 +122,9 @@ const hatLicht=u=>!['infanterie','bunker','jaeger','bomber','hubschrauber'].incl
 /* nach dem Bau eines Modells (umbau in spiel.js) */
 export function lampenAn(u,b,luft){b.lampen=null;if(luft||!hatLicht(u))return;const o=lampenPlatz(b.v);if(!o)return;const G=new THREE.Group(),L=9/b.gr;for(const s of[1,-1]){const k=new THREE.Mesh(kegel,STRAHL);k.position.set(o[0],o[1],o[2]*s);k.scale.set(L,L*.17,L*.17);k.rotation.set(0,-s*.07,-.085);k.renderOrder=6;const p=new THREE.Sprite(PUNKT);p.position.set(o[0]+.06,o[1],o[2]*s);p.scale.setScalar(1.15/b.gr);G.add(k,p)}G.visible=false;b.g.add(G);b.lampen=G;b.lampenX=o[0]*b.gr;b.lampenY=o[1]*b.gr}
 /* jedes Bild: Stärke setzen und die Fahrzeuge nahe der Bildmitte an die Landschaft melden */
-export function lichtBild(staerke,luftDunst,bilder,ziel){LICHT.uLicht.value=staerke;const an=staerke>.004;PUNKT.opacity=Math.min(1,.25+staerke*1.4)*(an?1:0);dunst(an?luftDunst:0);const l=[];
+export function lichtBild(staerke,luftDunst,bilder,ziel){const an=staerke>.004;PUNKT.opacity=Math.min(1,.25+staerke*1.4)*(an?1:0);dunst(an?luftDunst:0);const l=[];
  for(const[u,b]of bilder){if(!b.lampen)continue;const z=an&&b.gruppe.visible&&!u.graben;b.lampen.visible=z;if(z)l.push([Math.hypot(b.gruppe.position.x-ziel.x,b.gruppe.position.z-ziel.z),u,b])}
- if(!an){LICHT.uLampen.value=0;return}l.sort((a,b)=>a[0]-b[0]);const n=Math.min(ANZAHL,l.length);for(let i=0;i<n;i++){const[,u,b]=l[i],c=Math.cos(u.w),s=-Math.sin(u.w),p=b.gruppe.position;LICHT.uLampe.value[i].set(p.x+c*b.lampenX,p.z+s*b.lampenX,c,s);LICHT.uLampeY.value[i]=p.y+b.lampenY}LICHT.uLampen.value=n}
+ if(!an){LICHT.uLampen.value=0;return}l.sort((a,b)=>a[0]-b[0]);const n=Math.min(ANZAHL,l.length);for(let i=0;i<n;i++){const[,u,b]=l[i],c=Math.cos(u.w),s=-Math.sin(u.w),p=b.gruppe.position;LICHT.uLampe.value[i].set(p.x+c*b.lampenX,p.z+s*b.lampenX,c,s);LICHT.uLampeY.value[i]=p.y+b.lampenY}LICHT.uLampen.value=n;
+ const alle=[];for(const[u,b]of bilder)if(b.gruppe.visible&&u.art!=='infanterie'&&!(b.hoch>1)){const r=Math.max(1.4,(b.ring.scale.x-1)*.85),p=b.gruppe.position;alle.push({b,x:p.x,z:p.z,c:Math.cos(u.w),s:-Math.sin(u.w),lang:r,breit:r*.46})}freieSicht(n,l,alle)}
+/* Das Licht gilt nur auf der Karte: im Depot und im Büro stehen dieselben Lacke ohne Laternen */
+export function nurHier(sz){let k=0;sz.onBeforeRender=()=>{LICHT.uLicht.value=k};sz.onAfterRender=()=>{LICHT.uLicht.value=0};return v=>{k=v}}
