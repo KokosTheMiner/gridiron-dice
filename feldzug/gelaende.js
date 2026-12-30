@@ -7,6 +7,7 @@ import {holeHaeuser,stelleHaeuser,stelleBruecken} from './haeuser.js';
 import {pause} from './laden.js';
 import {DEKO} from './dorf.js';
 import {brunnenUhr} from './brunnen.js';
+import {RASEN,KIES,SOCKEL,WIESE,neueWiese,wuchs,baueSockel} from './bewuchs.js';
 import {HX,HZ,hoehe,wolkig,rausch,hash,imWald,feldBei,FELDER,wegAbst,strasseAbst,seeAbst,flussAbst,HAEUSER,WASSER,FLUSS,BRUECKEN,STRASSEN,WEGE,aufBruecke,ORTE,platzAbst,HUETTEN,BAUTEN,HALLE,BANK,FELSEN,LAGER,STADT,inStadt} from './karte.js';
 const korn=(grund,toene,n,lang)=>leinwand(1024,(g,w)=>{g.fillStyle=grund;g.fillRect(0,0,w,w);for(let i=0;i<60;i++)fleck(g,w,zz()*w,zz()*w,30+zz()*90,toene[i%toene.length]+'22');for(let i=0;i<n;i++){g.fillStyle=toene[Math.floor(zz()*toene.length)]+'88';g.fillRect(zz()*w,zz()*w,1+zz()*1.6,1+zz()*lang)}});
 const GRAS=korn('#5b6238',['#6f7343','#4a5430','#7d7a4c','#3f4a2a','#686b3c'],60000,7);
@@ -32,19 +33,22 @@ function decke(s,boden){Object.assign(s.uniforms,DECKE,LICHT);s.vertexShader=s.v
 export const mitDecke=m=>{m.onBeforeCompile=s=>decke(s,false);m.customProgramCacheKey=()=>'decke';return m};
 
 const BODEN=new THREE.MeshStandardMaterial({roughness:1,metalness:0});
-BODEN.onBeforeCompile=s=>{decke(s,true);Object.assign(s.uniforms,{uSplat:{value:splat},uFeld:{value:feldart},uGras:{value:GRAS},uErde:{value:ERDE}});
+BODEN.onBeforeCompile=s=>{decke(s,true);Object.assign(s.uniforms,{uSplat:{value:splat},uFeld:{value:feldart},uGras:{value:RASEN},uErde:{value:ERDE},uKies:{value:KIES},uSockel:{value:SOCKEL}});
  s.vertexShader=s.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vW;').replace('#include <project_vertex>','#include <project_vertex>\nvW=(modelMatrix*vec4(transformed,1.)).xyz;');
- s.fragmentShader=s.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vW;uniform sampler2D uSplat,uFeld,uGras,uErde;').replace('#include <map_fragment>',`
+ s.fragmentShader=s.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vW;uniform sampler2D uSplat,uFeld,uGras,uErde,uKies,uSockel;').replace('#include <map_fragment>',`
  vec2 P=vW.xz;vec2 uvS=P/vec2(${SB}.,${SH}.)+.5;
  vec4 s=texture2D(uSplat,uvS),f=texture2D(uFeld,uvS);bool rand=uvS.x<.004||uvS.x>.996||uvS.y<.004||uvS.y>.996;if(rand)s=vec4(0.,.5,0.,.5);
- vec3 gras=texture2D(uGras,P/6.7).rgb*.55+texture2D(uGras,P.yx/23.+.37).rgb*.45;
- gras*=mix(vec3(.82,.92,.8),vec3(1.32,1.17,.88),s.a);
+ vec3 g1=texture2D(uGras,P/6.1).rgb,g2=texture2D(uGras,mat2(.82,.57,-.57,.82)*P/15.7+.37).rgb;vec3 gras=g1*(.6+dot(g2,vec3(.33))*6.5);gras=mix(vec3(dot(gras,vec3(.3,.55,.15))),gras,.8)*vec3(1.06,1.02,1.12);
+ vec3 kies=texture2D(uKies,P/4.3).rgb;kies=mix(kies,texture2D(uKies,mat2(.6,.8,-.8,.6)*P/9.1+.2).rgb,.35);float kl=dot(kies,vec3(.33))*7.;
+ gras*=mix(vec3(.86,.95,.9),vec3(1.3,1.17,.98),s.a);
  vec3 erde=texture2D(uErde,P/5.1).rgb*.6+texture2D(uErde,P.yx/17.).rgb*.4;
  float el=dot(erde,vec3(.33))*11.;
  float w=f.r*3.14159;float u=dot(P,vec2(cos(w),sin(w)));float fu=sin(u*6.2832/1.25)*(1.-smoothstep(.18,.5,fwidth(u)));
  vec3 korn=f.g<.4?vec3(.27,.22,.115):f.g<.75?vec3(.115,.15,.055):vec3(.115,.088,.055);korn*=(.55+.45*el)*(1.+.2*fu)*(.8+.4*s.a);
  vec3 c=mix(gras,erde*vec3(.72,.8,.55),smoothstep(.15,.75,s.g)*.85);c=mix(c,korn,smoothstep(.35,.62,s.r));
- vec3 str=mix(erde*vec3(1.25,1.2,1.1),vec3(dot(erde,vec3(.4)))*vec3(1.6,1.45,1.22)+.02,smoothstep(.3,.7,f.b));c=mix(c,str,smoothstep(.25,.8,s.b)*.92);
+ vec3 str=mix(mix(erde*vec3(1.25,1.2,1.1),kies,.8),mix(kies,vec3(dot(kies,vec3(.33))),.35)*vec3(1.02,1.,.96),smoothstep(.3,.7,f.b));c=mix(c,str,smoothstep(.25,.8,s.b+((kl-1.)*.3+(el-1.)*.3)*smoothstep(.02,.2,s.b))*.92);
+ /* Haussockel: Kies und Erde, am Mauerfuß dunkel und feucht, nach außen fleckig in die Wiese */
+ {vec4 k=texture2D(uSockel,uvS);float fl=texture2D(uErde,P/9.7).r*4.6+texture2D(uKies,P.yx/3.1).g*1.6;float m=max(smoothstep(.42,.72,k.r+(fl-1.05)*.34),smoothstep(.15,.6,k.g+(fl-1.05)*.25));c=mix(c,mix(kies,erde*vec3(1.05,.95,.8),.3),m*.92);c*=1.-.5*smoothstep(.8,1.,k.r);}
  c=mix(c,erde*vec3(.75,.7,.58),smoothstep(-.6,-1.,vW.y)*step(abs(P.x),${BANK}.));
  diffuseColor.rgb=c;`)};
 /* ---- Pflanzen ---- */
@@ -68,7 +72,7 @@ function nadelkrone(hoch,breit){const l=[];const st=11;for(let s=0;s<st;s++){con
 const buschel=(b,h,n)=>karten(Array.from({length:n},(_,i)=>{const a=i/n*Math.PI,x=Math.cos(a)*b/2,z=Math.sin(a)*b/2;return{e:[[-x,-.04,-z],[x,-.04,z],[x,h,z],[-x,h,-z]],n:[0,1,0],h:1}}));
 const ARTEN=[];for(let i=0;i<3;i++)ARTEN.push({krone:laubkrone(3+i*.25,1.15+i*.12),stamm:new THREE.CylinderGeometry(.07,.13,2,6).translate(0,1,0),mat:MLAUB});for(let i=0;i<2;i++)ARTEN.push({krone:nadelkrone(3.6+i*.5,1.0+i*.1),stamm:new THREE.CylinderGeometry(.04,.11,2.8,6).translate(0,1.4,0),mat:MNADEL});
 const BUSCH={krone:laubkrone(1.1,.62),mat:MLAUB};
-const WEIZEN={krone:buschel(.85,.6,2),mat:MKORN},GRUEN={krone:buschel(.7,.36,2),mat:MRUEBE},GRASB={krone:buschel(.6,.34,2),mat:MGRAS};
+const WEIZEN={krone:buschel(.85,.6,2),mat:MKORN},GRUEN={krone:buschel(.7,.36,2),mat:MRUEBE},GRASB={krone:buschel(.6,.34,2),mat:MGRAS};neueWiese(pflanze);
 const STEINE={krone:(()=>{const g=new THREE.IcosahedronGeometry(.3,1),p=g.attributes.position;for(let i=0;i<p.count;i++){const s=.8+.4*rausch(p.getX(i)*6+9,p.getY(i)*6+p.getZ(i)*5+9);p.setXYZ(i,p.getX(i)*s*1.3,p.getY(i)*s*.7,p.getZ(i)*s)}g.computeVertexNormals();return g})(),mat:FELS};
 
 /* ---- Häuser ---- */
@@ -148,7 +152,7 @@ export async function baueLandschaft(sz,fortschritt=()=>{}){holeHaeuser();let sa
  /* Bodenkarte */
  const D=splat.image.data,F=feldart.image.data,roh=new Float32Array(SW*SHP*3);
  for(let j=0;j<SHP;j++){await luft(.16+.3*j/SHP);for(let i=0;i<SW;i++){const x=((i+.5)/SW-.5)*SB,z=((j+.5)/SHP-.5)*SH,k=j*SW+i,wx=x+(rausch(x*.55,z*.55)-.5)*1.8,wz=z+(rausch(x*.55+40,z*.55)-.5)*1.8,f=feldBei(x*.75+wx*.25,z*.75+wz*.25),w=wegAbst(wx,wz);
-  roh[k*3]=f&&w>3.4&&!wald(x,z)?1:0;roh[k*3+1]=wald(wx,wz)?1:0;roh[k*3+2]=w<(strasseAbst(wx,wz)<=w+.01?2.3:1.7)?1:ORTE.some(o=>Math.hypot(x-o.x,z-o.z)<19)&&rausch(x*.4,z*.4)>.52?.55:inStadt(x,z)&&w<13?(rausch(x*.3,z*.3)>.3?.62:.35):0;F[k*4+2]=strasseAbst(x,z)<4?255:0;
+  roh[k*3]=f&&w>3.4&&!wald(x,z)?1:0;roh[k*3+1]=wald(wx,wz)?1:0;roh[k*3+2]=w<(strasseAbst(wx,wz)<=w+.01?2.3:1.7)?1:ORTE.some(o=>Math.hypot(x-o.x,z-o.z)<19)&&rausch(x*.4,z*.4)>.52?.55:inStadt(x,z)&&w<13?(w<3.1+rausch(x*.5,z*.5)?.62:rausch(x*.3,z*.3)>.66?.5:.12):0;F[k*4+2]=strasseAbst(x,z)<4?255:0;
   if(f){F[k*4]=((FELDER[f[0]][4]/Math.PI+1)%1)*255;F[k*4+1]=FELDER[f[0]][5]*255}F[k*4+3]=255;D[k*4+3]=Math.min(255,Math.max(0,(wolkig(x/19,z/19)-.2)*1.6*255))}}
  for(let j=0;j<SHP;j++){await luft(.46+.14*j/SHP);for(let i=0;i<SW;i++)for(let c=0;c<3;c++){let s=0,n=0;const r=c?2:1;for(let b=-r;b<=r;b++)for(let a=-r;a<=r;a++){const y=j+b,x=i+a;if(x<0||y<0||x>=SW||y>=SHP)continue;s+=roh[(y*SW+x)*3+c];n++}D[(j*SW+i)*4+c]=s/n*255}}
  splat.needsUpdate=feldart.needsUpdate=true;
@@ -159,19 +163,21 @@ export async function baueLandschaft(sz,fortschritt=()=>{}){holeHaeuser();let sa
   else{const f=feldBei(x,z),w=wegAbst(x,z);if(!f&&w>4&&zz()<.018)setze(laub(),x,z,1.5+zz()*.6,2);if(!f&&w>3&&zz()<.045)setze(BUSCH,x,z,.8+zz()*1.1,1);if(f&&f[1]<1.1&&w>4&&zz()<.35)setze(BUSCH,x,z,.8+zz()*.9,1);if(!f&&zz()<.03)setze(STEINE,x,z,.6+zz()*1.1)}}
  for(let a=-196;a<196;a+=7)for(let b=-150;b<150;b+=7){if(b===-150)await luft(.66);const x=a+zz()*6,z=b+zz()*6;if(innen(x,z)||Math.abs(x)<HX+3&&Math.abs(z)<HZ+3)continue;if(aussenWald(x,z)?zz()<.92:zz()<.06&&wegAbst(x,z)>5&&flussAbst(x,z)>12)setze(wolkig(x/30+20,z/30)>.5?nadel():laub(),x,z,1.9+zz()*.8)}
  for(const[mx,mz,w,h,d,so]of FELDER){if(so===1)continue;await luft(.7);const art=so?GRUEN:WEIZEN,c=Math.cos(d),s=Math.sin(d);for(let u=-w/2+.5;u<w/2-.4;u+=so?1.25:.72)for(let v=-h/2+.5;v<h/2-.4;v+=so?.72:.66){const a=u+(zz()-.5)*.2,b=v+(zz()-.5)*.5,x=mx+c*a-s*b,z=mz+s*a+c*b;if(wegAbst(x,z)<3.6||imWald(x,z))continue;const k=.8+wolkig(x/9,z/9)*.45;setze(art,x,z,1.3+zz()*.3,1,k,[k*.92,k*.9,k*.86])}}
- for(let i=0;i<17000;i++){if(i%200===0)await luft(.72+.06*i/17000);const x=(zz()*2-1)*(HX+5),z=(zz()*2-1)*(HZ+5);if(!(inStadt(x,z)&&wegAbst(x,z)<11)&&rausch(x*.3,z*.3)>.42&&!feldBei(x,z)&&wegAbst(x,z)>2.4&&!imWald(x,z))setze(GRASB,x,z,.9+zz()*.8)}
+ for(let i=0;i<17000;i++){if(i%200===0)await luft(.72+.06*i/17000);const x=(zz()*2-1)*(HX+5),z=(zz()*2-1)*(HZ+5);if(!(inStadt(x,z)&&wegAbst(x,z)<11)&&rausch(x*.3,z*.3)>.42&&!feldBei(x,z)&&wegAbst(x,z)>2.4&&!imWald(x,z))setze(wuchs(x,z),x,z,.8+zz()*.65)}
  /* zusätzliches Gras mit eigenem Zufall, damit alles andere an seinem Platz bleibt */
- {let sa=4711;const z2=()=>(sa=(sa*16807)%2147483647)/2147483647;for(let i=0;i<26000;i++){if(i%200===0)await luft(.78+.1*i/26000);const x=(z2()*2-1)*(HX+5),z=(z2()*2-1)*(HZ+5),k=z2(),r=z2(),f=[.8+z2()*.34,.86+z2()*.26,.74+z2()*.3];if(!(inStadt(x,z)&&wegAbst(x,z)<11)&&rausch(x*.3,z*.3)>.34&&!feldBei(x,z)&&wegAbst(x,z)>2.2&&flussAbst(x,z)>6.2&&!imWald(x,z))setze(GRASB,x,z,.7+k*.8,0,.8+r*.5,f,r*6.283)}}
+ {let sa=4711;const z2=()=>(sa=(sa*16807)%2147483647)/2147483647;/* leichte Grafik: weniger davon */const wenig=window.grafik==='leicht',n1=wenig?30000:80000,n2=wenig?10000:26000;for(let i=0;i<n1;i++){if(i%200===0)await luft(.78+.1*i/n1);const x=(z2()*2-1)*(HX+5),z=(z2()*2-1)*(HZ+5),k=z2(),r=z2(),f=[.8+z2()*.34,.86+z2()*.26,.74+z2()*.3];if(!(inStadt(x,z)&&wegAbst(x,z)<2.9+rausch(x*.25+9,z*.25)*2.6)&&rausch(x*.3,z*.3)>.28&&!feldBei(x,z)&&wegAbst(x,z)>2.2&&flussAbst(x,z)>6.2&&!imWald(x,z))setze(wuchs(x,z),x,z,.7+k*.65,0,.7+r*.5,f,r*6.283)}
+  /* in der Stadt wächst es zwischen den Häusern dichter */if(STADT)for(let i=0;i<n2;i++){if(i%200===0)await luft(.88);const x=-52+z2()*150,z=(z2()*2-1)*49,k=z2(),r=z2(),f=[.8+z2()*.34,.86+z2()*.26,.74+z2()*.3];if(rausch(x*.3+5,z*.3)>.3&&wegAbst(x,z)>2.8+rausch(x*.25+9,z*.25)*2.6&&!feldBei(x,z)&&!imWald(x,z))setze(wuchs(x,z),x,z,.6+k*.6,0,.7+r*.45,f,r*6.283)}}
  /* Schilf und Büsche am Ufer */
  for(let i=0;i<5200*BANK/75;i++){if(i%300===0)await luft(.88);const x=(zz()*2-1)*BANK*.64,z=(zz()*2-1)*(HZ+40),f=flussAbst(x,z);if(f<6||f>9.6||wegAbst(x,z)<5||rausch(x*.18+4,z*.18)<.42)continue;if(zz()<.035)setze(BUSCH,x,z,1+zz(),1);else setze(GRASB,x,z,1.5+zz()*1.1,1,1.7+zz()*.9,[.9,.95,.62])}
  const mm=new THREE.Matrix4(),qq=new THREE.Quaternion(),q2=new THREE.Quaternion(),hoch=new THREE.Vector3(0,1,0),vp=new THREE.Vector3(),vs=new THREE.Vector3(),achse=new THREE.Vector3(),RG=4,kacheln=new Map(),laeden=[];const merke=(lad,j)=>{const p=lad.l[j],s=Math.floor(p.x/RG)+','+Math.floor(p.z/RG);if(!kacheln.has(s))kacheln.set(s,[]);kacheln.get(s).push([lad,j])};
  const stelle=(lad,j)=>{const p=lad.l[j];if(p.weg){mm.makeScale(0,0,0).setPosition(p.x,-9,p.z);for(const m of lad.ms){m.setMatrixAt(j,mm);m.instanceMatrix.addUpdateRange(j*16,16);m.instanceMatrix.needsUpdate=true}return}qq.setFromAxisAngle(hoch,p.dreh);let sy=p.s*p.hoch;if(p.lage){if(p.knick===2)qq.premultiply(q2.setFromAxisAngle(achse.set(Math.sin(p.lage),0,-Math.cos(p.lage)).negate(),1.42));else sy*=.2}mm.compose(vp.set(p.x,hoehe(p.x,p.z)-.05+(p.lage&&p.knick===2?.25:0),p.z),qq,vs.set(p.s,sy,p.s));for(const m of lad.ms){m.setMatrixAt(j,mm);if(lad.fertig)m.instanceMatrix.addUpdateRange(j*16,16);m.instanceMatrix.needsUpdate=true}};
- for(const[art,teile]of lager)for(let k=0;k<teile.length;k++){const l=teile[k];if(!l.length)continue;await luft(.92);const ms=[new THREE.InstancedMesh(art.krone,art.mat,l.length)];if(art.stamm)ms.push(new THREE.InstancedMesh(art.stamm,RINDE,l.length));const c=new THREE.Color();l.forEach((p,j)=>ms[0].setColorAt(j,c.setRGB(...p.f)));ms.forEach(m=>{m.castShadow=k>0&&art!==GRASB&&art!==GRUEN&&art!==STEINE;m.receiveShadow=k>0;sz.add(m)});const lad={l,ms};l.forEach((p,j)=>{stelle(lad,j);merke(lad,j)});laeden.push(lad);ms.forEach(m=>m.computeBoundingSphere());lad.fertig=true}
+ for(const[art,teile]of lager)for(let k=0;k<teile.length;k++){const l=teile[k];if(!l.length)continue;await luft(.92);const ms=[new THREE.InstancedMesh(art.krone,art.mat,l.length)];if(art.stamm)ms.push(new THREE.InstancedMesh(art.stamm,RINDE,l.length));const c=new THREE.Color();l.forEach((p,j)=>ms[0].setColorAt(j,c.setRGB(...p.f)));ms.forEach(m=>{m.castShadow=k>0&&art!==GRASB&&!art.flach&&art!==GRUEN&&art!==STEINE;m.receiveShadow=k>0;sz.add(m)});const lad={l,ms};l.forEach((p,j)=>{stelle(lad,j);merke(lad,j)});laeden.push(lad);ms.forEach(m=>m.computeBoundingSphere());lad.fertig=true}
  const dorf=new THREE.Group();/* Zufallsfolge wie früher, damit Bäume und Felsen gleich bleiben */for(const h of HAEUSER){zz();zz()}if(HALLE)hallenjet(dorf);if(LAGER)lagerzaun(dorf);if(STADT?.hq)hqSchmuck(dorf);/* wo Burgruine und Aussichtsturm stehen, liegen keine Blöcke */FELSEN.forEach((f,i)=>{if(!BAUTEN.some(([,x,z,,,a,b])=>Math.hypot(x-f[0],z-f[1])<Math.max(a,b)+1.8))felsblock(dorf,f,i)});sz.add(verschmelze(dorf));fortschritt(1);
  /* eigene Brücken: Stein in Brückstadt, sonst Holz; fehlt die Datei, stehen die einfachen da */
  {const feste=[...BRUECKEN];if(feste.length)await stelleBruecken(sz,feste,mitDecke).catch(f=>{console.warn('Brücken',f);const alt=new THREE.Group();for(const b of feste)bruecke(alt,...b);sz.add(verschmelze(alt))})}
  /* eigene Gebäude */
  let muehlrad=null;await stelleHaeuser(sz,HAEUSER,mitDecke,NASS).then(G=>{muehlrad=G.userData.rad||null}).catch(f=>console.warn('Häuser',f));
+ /* Übergang vom Haus zum Boden */await baueSockel(sz,{busch:BUSCH,stein:STEINE}).catch(f=>console.warn('Sockel',f));
  return{uhr(t){zeit.value=brunnenUhr.value=t;if(muehlrad)muehlrad.rotation.z=-(t*.75%6.2832)},
   /* Neue Schlacht: alles steht wieder */
   frisch(){kacheln.clear();for(const lad of laeden)lad.l.forEach((p,j)=>{if(p.weg||p.lage){p.weg=false;p.lage=0;stelle(lad,j)}merke(lad,j)})},

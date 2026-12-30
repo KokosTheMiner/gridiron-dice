@@ -6,6 +6,7 @@ import {pause} from './laden.js';
 import {hoehe,hash,wegAbst,BRUECKEN,FLUGFELD} from './karte.js';
 import {fenster,festesLicht,laternenGlas,leuchtPunkte} from './licht.js';
 import {holeBrunnen,stelleBrunnen} from './brunnen.js';
+import {merkeSockel} from './bewuchs.js';
 import {ALPEN,HAUSART,DEKO,LATERNEN,WAND,LAMPE} from './dorf.js';
 /* Drehung: von den vier Seiten schaut die Haustür (+x) zum nächsten Weg */
 function richtung(x,z,dreh){let b=1e9,w=dreh;for(let k=0;k<4;k++){const a=dreh+k*Math.PI/2,d=wegAbst(x+Math.cos(a)*5,z-Math.sin(a)*5);if(d<b-.05){b=d;w=a}}return w}
@@ -30,7 +31,7 @@ export async function stelleHaeuser(sz,plaetze,stoff,nass){const brunnen=await b
  const M=new THREE.Matrix4(),Q=new THREE.Quaternion(),O=new THREE.Vector3(),S=new THREE.Vector3(),Y=new THREE.Vector3(0,1,0);
  await Promise.all([...je].map(async([art,l])=>{let glb;try{glb=await dateien.get(ALPEN[art]?.datei||art)}catch(f){console.warn('Haus',art,f);return}const o=glb.scene.children.find(c=>c.name===art);if(!o){console.warn('Haus fehlt',art);return}await pause();const r=new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3()).x*.4;
   o.traverse(m=>{if(!m.isMesh)return;const s=m.material.name,glas=/(Fensterglas|Hallenfenster)$/.test(s),n=stoff(new THREE.MeshStandardMaterial({map:m.material.map,color:m.material.color,roughness:glas?.35:.92,side:m.material.side,transparent:m.material.transparent,opacity:m.material.opacity}));if(n.map)n.map.anisotropy=16;if(s.endsWith('_Licht'))laternenGlas(n);else fenster(n,art,glas,m.geometry,s.includes('_Tafel_'));
-   const I=new THREE.InstancedMesh(m.geometry,n,l.length);l.forEach(([x,z,w,k,kz=1,fest],j)=>{/* am Hang etwas tiefer setzen, damit keine Ecke schwebt */const h=hoehe(x,z),t=Math.min(h,...[0,1,2,3].map(q=>hoehe(x+Math.cos(q*1.571+w)*r*k,z+Math.sin(q*1.571+w)*r*k)));I.setMatrixAt(j,M.compose(O.set(x,fest??(h+t)/2+.02,z),Q.setFromAxisAngle(Y,w),S.set(k,k,k*kz)))});
+   merkeSockel(art,m.geometry,l);const I=new THREE.InstancedMesh(m.geometry,n,l.length);l.forEach(([x,z,w,k,kz=1,fest],j)=>{/* am Hang etwas tiefer setzen, damit keine Ecke schwebt */const h=hoehe(x,z),t=Math.min(h,...[0,1,2,3].map(q=>hoehe(x+Math.cos(q*1.571+w)*r*k,z+Math.sin(q*1.571+w)*r*k)));I.setMatrixAt(j,M.compose(O.set(x,fest??(h+t)/2+.02,z),Q.setFromAxisAngle(Y,w),S.set(k,k,k*kz)))});
    I.castShadow=I.receiveShadow=true;I.computeBoundingSphere();G.add(I);
    if(art==='wassermuehle')muehle(glb,I,n,nass,G)})}));
  /* Lichtschein vor den Häusern */
